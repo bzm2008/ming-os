@@ -11,12 +11,12 @@
  *       策略在 session-power-events.c（可离线单测），总线在 session-logind.c。
  * 负责人：ming-session（会话总管）
  */
-#define _GNU_SOURCE   /* struct ucred / SO_PEERCRED（P1-1 授权校验）；
-                       * RB_POWER_OFF（sys/reboot.h 的 reboot(2) 常量） */
+#define _GNU_SOURCE   /* struct ucred / SO_PEERCRED */
 #define _POSIX_C_SOURCE 200809L
 #define _DEFAULT_SOURCE
 
 #include "session-launch.h"
+#include "session-confirm.h"
 #include "session-proc.h"
 #include "session-probe.h"
 #include "session-ipc.h"
@@ -44,7 +44,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/reboot.h>   /* 关机/重启的最后一层兜底：sync(2) + reboot(2) */
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -55,9 +54,7 @@
 #define MING_SESSION_LOG_DIR  "%s/.local/state/ming"
 #define MING_SESSION_LOG_FILE "session.log"
 #define MING_SESSION_STOP_GRACE_MS 5000  /* 契约 2.6：TERM 后 5s 再 KILL */
-/* 关机/重启前的组件停止窗口比常规重启短：动作在 IPC 服务里同步执行，
- * 不能让一次 Shutdown 请求把方法面阻塞几十秒。超时的组件由
- * ming_stop_child 升级为 SIGKILL。 */
+/* 注销在 IPC 服务里同步执行，保留原有的较短宽限期。 */
 #define MING_SESSION_POWER_STOP_GRACE_MS 2000
 
 /* P1-2：IPC socket 与所在目录的权限。会话 IPC 只服务本用户（以及 root 的
@@ -830,7 +827,7 @@ static int restore_launch_app(const char *app_id, const char *title)
             p = colon + 1;
         }
         for (size_t i = 0; i < nd && ncand < 6; i++)
-            snprintf(candidates[ncand++], 600, "%s/applications/%s", dirs[i], fname);
+            snprintf(candidates[ncand++], 600, "%.255s/applications/%s", dirs[i], fname);
     }
 
     for (size_t i = 0; i < ncand; i++) {
@@ -1324,6 +1321,7 @@ static void sync_locked_state(const char *why)
     if (g_lock_child.running)
         return;
     g_locked = false;
+    (void)ming_logind_locked_hint(g_power.logind, false);
     /* B22：锁屏进程真的没了（用户解锁 / 锁屏崩溃）→ 复位信号层的幂等
      * 标记，否则下一次合盖会被当成"重复信号"吞掉，等于**只锁一次**。
      * 这是幂等标记唯一的复位入口（不是唤醒）：唤醒后屏幕仍然锁着
@@ -1503,6 +1501,36 @@ static void degrade_auto_recover(ming_component comp, int64_t now)
     }
 }
 
+/* A crashed optional component must not stop the session IPC loop.
+ * Zero is idle. Only this thread schedules, cancels and consumes timers. */
+static int64_t g_restart_due[COMP_COUNT];
+
+static void restart_due_tick(void)
+{
+    if (g_shutdown_requested)
+        return;
+    const ming_component_spec *spec = ming_component_table(NULL);
+    int64_t now = now_ms_monotonic();
+    for (int i = 0; i < COMP_COUNT; i++) {
+        if (!g_restart_due[i] || g_restart_due[i] > now)
+            continue;
+        g_restart_due[i] = 0;
+        ming_child *c = &g_children[i];
+        if (c->running || c->sup.given_up)
+            continue;
+        if (ming_spawn(&spec[i], NULL, respawn_args_for((ming_component)i), c) != 0) {
+            log_event("respawn-failed", spec[i].name, "after crash", -1, c->sup.restart_count);
+            return;
+        }
+        peers_add_pid(c->pid, spec[i].name);
+        g_total_restarts++;
+        c->sup.last_restart_ms = now;
+        log_event("respawn", spec[i].name, "after crash", 0, c->sup.restart_count);
+        recheck_ready_after_respawn((ming_component)i);
+        return; /* Service IPC between restarts even for simultaneous exits. */
+    }
+}
+
 static void supervise_once(void)
 {
     const ming_component_spec *spec = ming_component_table(NULL);
@@ -1515,7 +1543,7 @@ static void supervise_once(void)
         ming_child *c = &g_children[i];
         int didx = degrade_index((ming_component)i);
 
-        if (strcmp(spec[i].binary, "(internal)") == 0)
+        if (g_restart_due[i] || strcmp(spec[i].binary, "(internal)") == 0)
             continue;
 
         /* 契约 §4.2 规则 4：**先**处理降级态到期的自动恢复，再处理存活判定。
@@ -1602,25 +1630,7 @@ static void supervise_once(void)
         int64_t backoff = ming_backoff_ms(c->sup.crash_streak);
         log_event("supervise-restart", spec[i].name, "backoff scheduled",
                   exit_code, c->sup.restart_count);
-        /* M2：退避等待放在重启前（阻塞等待期间不监督其他组件——组件数少，
-         * 周期 10s 足够；M6 换 event-driven 定时器）。 */
-        while (backoff > 0) {
-            int64_t chunk = backoff > 200 ? 200 : backoff;
-            usleep((useconds_t)chunk * 1000);
-            backoff -= chunk;
-            if (g_shutdown_requested)
-                return;
-        }
-        /* 契约 §4.1 D2：wm 崩溃重启走 --replace（保留 X 连接与已有窗口）。 */
-        if (ming_spawn(&spec[i], NULL, respawn_args_for((ming_component)i),
-                       c) == 0) {
-            peers_add_pid(c->pid, spec[i].name);  /* 崩溃重启：新 pid 入集合 */
-        }
-        g_total_restarts++;
-        c->sup.last_restart_ms = now_ms_monotonic();
-        log_event("respawn", spec[i].name, "after crash", 0, c->sup.restart_count);
-        /* 重启后必须重新验证就绪：否则 components_up 又会变成假象。 */
-        recheck_ready_after_respawn((ming_component)i);
+        g_restart_due[i] = now + backoff;
 
         /* 契约 §4.1 D2：**连续 3 次崩溃 → 进 D1**。窗口期判定在纯逻辑层
          * （session-degrade.c）：相邻两次崩溃间隔 > 60s 就不算"连续"。
@@ -1657,7 +1667,7 @@ static void supervise_once(void)
  * 决定（纯逻辑、可单测）：**先** stop_all_children，**再** 置退出标志。
  * 以前这里只置 g_shutdown_requested = 1，子进程（WM/shell/lock/greeter…）
  * 全变孤儿继续跑 → 下次登录撞 EXIT_ALREADY_WM。 */
-static void stop_all_children(const char *why);   /* 定义在电源一节 */
+static void stop_all_children(const char *why, unsigned grace_ms);   /* 定义在电源一节 */
 static int logind_call(const char *method, int *exit_code_out);
 /* B22：do_lock() 现在返回成败 —— 合盖路径必须能判断"锁屏到底起没起来"，
  * 起不来就不能静默（要走 D13 兜底并记 event=lid-lock-failed）。
@@ -1668,7 +1678,7 @@ static int lock_fallback_loginctl(void);          /* D13 兜底，定义在 do_l
 static void logout_stop_children(void *ud)
 {
     (void)ud;
-    stop_all_children("SIGTERM before logout");
+    stop_all_children("SIGTERM before logout", MING_SESSION_POWER_STOP_GRACE_MS);
 }
 
 static void logout_request_exit(void *ud)
@@ -1861,6 +1871,7 @@ static bool do_lock(void)
         if (c->running) {
             log_event("lock", "lock", "ming-lock already running", 0, 0);
             g_locked = true;
+            (void)ming_logind_locked_hint(g_power.logind, true);
             return true;
         }
         /* 契约 §0.5：旧锁屏进程已死 → 从 allowed-peers 移除后再拉新的。 */
@@ -1883,6 +1894,7 @@ static bool do_lock(void)
         return false;
     }
     g_locked = true;
+    (void)ming_logind_locked_hint(g_power.logind, true);
     /* 锁屏进程也是会话拉起的组件：同样进 allowed-peers（否则 ming-lock
      * 自己调 Session1（例如"锁屏里点关机"）会被拒）。 */
     peers_add_pid(c->pid, "lock");
@@ -1948,10 +1960,6 @@ static int lock_fallback_loginctl(void)
  * shell 的确认对话框拍过板，logind 这里不需要（也不该）再弹 polkit 交互。 */
 #define LOGIND_INTERACTIVE_ARG "boolean:false"
 
-/* 关机/重启的最后一层兜底超时：poweroff(8) 在 systemd 下可能一直等
- * （等 inhibitor / 等 unit 收尾），不能让 IPC 线程无限挂住。 */
-#define POWER_HELPER_WAIT_MS 5000
-
 /* 调 logind 的 org.freedesktop.login1.Manager.<method>(interactive)。
  * 不引 libsystemd：fork 一个 dbus-send 子进程即可（容器里没有 dbus-send
  * 也没有 logind 时，exec 失败 → 127，调用方据此判定"后端不可用"）。
@@ -1978,7 +1986,7 @@ static int logind_call(const char *method, int *exit_code_out)
         return -1;
     }
     if (p == 0) {
-        execlp("dbus-send", "dbus-send", "--system", "--print-reply",
+        execl("/usr/bin/dbus-send", "dbus-send", "--system", "--print-reply", "--reply-timeout=4000",
                "--dest=org.freedesktop.login1",
                "/org/freedesktop/login1",
                dest_method,
@@ -2000,202 +2008,53 @@ static int logind_call(const char *method, int *exit_code_out)
     return (WIFEXITED(st) && rc == 0) ? 0 : -1;
 }
 
-/* 跑一个外部程序（poweroff(8) / reboot(8)），最多等 wait_ms。
- * 返回 0 = 拉起并退出码 0；-1 = 拉起失败 / 非 0 退出 / 超时仍在跑。
- * 超时不算失败到要杀它：helper 可能正在做合法的收尾工作，只是我们不
- * 再等它（日志里如实写 still-running）。 */
-static int run_power_helper(const char *path, char *const argv[], int *exit_code_out)
-{
-    if (exit_code_out != NULL)
-        *exit_code_out = -1;
-    pid_t p = fork();
-    if (p < 0) {
-        log_event("power-helper-fork-failed", "session", strerror(errno), -1, 0);
-        return -1;
-    }
-    if (p == 0) {
-        execv(path, argv);
-        _exit(127); /* 路径不存在 / 不可执行 */
-    }
-    int waited = 0;
-    for (;;) {
-        int st = 0;
-        pid_t r = waitpid(p, &st, WNOHANG);
-        if (r == p) {
-            int rc = -1;
-            if (WIFEXITED(st))
-                rc = WEXITSTATUS(st);
-            else if (WIFSIGNALED(st))
-                rc = -WTERMSIG(st);
-            if (exit_code_out != NULL)
-                *exit_code_out = rc;
-            return (WIFEXITED(st) && rc == 0) ? 0 : -1;
-        }
-        if (r < 0 && errno != EINTR)
-            return -1;
-        if (waited >= POWER_HELPER_WAIT_MS) {
-            if (exit_code_out != NULL)
-                *exit_code_out = -2; /* -2 = 仍在运行（不是退出码） */
-            return -1;
-        }
-        usleep(50 * 1000);
-        waited += 50;
-    }
-}
-
-/* P1-3 的顺序：关机/重启前**先**给已拉起的组件发 SIGTERM（TERM → 5s →
- * KILL），让它们有机会自己保存状态，而不是被 logind/poweroff 一刀切。
- * 逆启动顺序停止（先停依赖方，后停被依赖方）。 */
-static void stop_all_children(const char *why)
+static void stop_all_children(const char *why, unsigned grace_ms)
 {
     const ming_component_spec *table = ming_component_table(NULL);
+    ming_child *queue[COMP_COUNT + 1];
+    size_t count = 0;
     for (int i = COMP_COUNT - 1; i >= 0; i--) {
         if (!g_children[i].running)
             continue;
         log_event("stop", table[i].name, why, 0, g_children[i].sup.restart_count);
-        ming_stop_child(&g_children[i], MING_SESSION_POWER_STOP_GRACE_MS);
+        queue[count++] = &g_children[i];
     }
     if (g_lock_child.running) {
         log_event("stop", "lock", why, 0, 0);
-        ming_stop_child(&g_lock_child, MING_SESSION_POWER_STOP_GRACE_MS);
+        queue[count++] = &g_lock_child;
     }
+    ming_stop_children(queue, count, grace_ms);
     reap_all_orphans();
-    /* 关机/重启把锁屏也停了：状态位跟着复位（本进程随后就退，但 GetStatus
-     * 在 poweroff 落地前的窗口里仍可能被问到，不能报 locked:true）。 */
     sync_locked_state("lock stopped by stop_all_children");
 }
 
-/* 关机/重启共用的兜底：poweroff(8) / reboot(8) 程序 → 再不行就
- * sync(2) + reboot(2)。两条都失败时返回 -1（真机上要提示用户手动关机）。 */
-static int power_backend_fallback(const char *verb, int rb_flag, int *detail_rc)
+/* Keep the entire session interactive until logind accepts the action.
+ * A rejected request or timeout must never turn into a forced poweroff. */
+static power_action_result request_power(bool reboot_requested)
 {
-    char path[64];
-    char *argv[2];
-    /* poweroff(8)/reboot(8) 在 systemd 发行版里位于 /sbin，老发行版在
-     * /usr/sbin 或 /bin；逐一试（不依赖 PATH，避免被 PATH 前置劫持）。 */
-    static const char *const dirs[] = { "/sbin", "/usr/sbin", "/bin", "/usr/bin" };
-    for (size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++) {
-        snprintf(path, sizeof(path), "%s/%s", dirs[i], verb);
-        if (access(path, X_OK) != 0)
-            continue;
-        argv[0] = (char *)verb;
-        argv[1] = NULL;
-        int rc = -1;
-        if (run_power_helper(path, argv, &rc) == 0) {
-            if (detail_rc != NULL)
-                *detail_rc = rc;
-            char detail[160];
-            snprintf(detail, sizeof(detail), "%s(8) succeeded", verb);
-            log_event("power-backend", "session", detail, rc, 0);
-            return 0;
-        }
-        char detail[192];
-        if (rc == -2)
-            snprintf(detail, sizeof(detail), "%s(8) still running after wait", verb);
-        else
-            snprintf(detail, sizeof(detail), "%s(8) failed exit_code=%d", verb, rc);
-        log_event("power-backend", "session", detail, rc, 0);
-        if (detail_rc != NULL)
-            *detail_rc = rc;
-        break; /* 找到了程序但失败：不再试别的目录，直接进 reboot(2) 兜底 */
+    const char *verb = reboot_requested ? "reboot" : "shutdown";
+    const char *method = reboot_requested ? "Reboot" : "PowerOff";
+    int rc = -1;
+    restore_save(ming_restore_reason_for(reboot_requested ? MING_RESTORE_TRIGGER_REBOOT
+                                                          : MING_RESTORE_TRIGGER_SHUTDOWN), verb);
+    if (logind_call(method, &rc) != 0) {
+        g_restore_saved = false;
+        log_event("power-rejected", "session", method, rc, 0);
+        return POWER_ACTION_FAILED;
     }
-    /* 最后一层：sync(2) 后直接 reboot(2)。需要 CAP_SYS_BOOT；容器里没有
-     * 这个能力 → EPERM，正是"后端不可用"的如实记录。
-     * 安全阀：MING_SESSION_DISABLE_POWER_SYSCALL 非空时跳过 reboot(2) ——
-     * CI/取证环境里绝不能因为一条 IPC 就把宿主机下电。 */
-    const char *kill_switch = getenv("MING_SESSION_DISABLE_POWER_SYSCALL");
-    if (kill_switch != NULL && kill_switch[0] != '\0' &&
-        strcmp(kill_switch, "0") != 0) {
-        if (detail_rc != NULL)
-            *detail_rc = -1;
-        log_event("power-backend", "session",
-                  "reboot(2) skipped: MING_SESSION_DISABLE_POWER_SYSCALL set",
-                  -1, 0);
-        return -1;
-    }
-    sync();
-    if (reboot(rb_flag) == 0) {
-        if (detail_rc != NULL)
-            *detail_rc = 0;
-        log_event("power-backend", "session", "reboot(2) accepted", 0, 0);
-        return 0;
-    }
-    int err = errno;
-    if (detail_rc != NULL)
-        *detail_rc = -1;
-    char detail[160];
-    snprintf(detail, sizeof(detail), "reboot(2) failed: %s", strerror(err));
-    log_event("power-backend", "session", detail, -1, 0);
-    return -1;
+    log_event("power-accepted", "session", method, rc, 0);
+    g_shutdown_requested = 1;
+    return POWER_ACTION_OK;
 }
 
-/* 契约 §2.4 Shutdown()：logind PowerOff → poweroff(8) → sync+reboot(2)。 */
 static power_action_result do_shutdown(void)
 {
-    /* 契约 §4.3：Shutdown 的步骤 5 = 写 session.json(saved_reason=shutdown)，
-     * 必须在停组件与下电**之前**（之后进程就没了）。 */
-    restore_save(ming_restore_reason_for(MING_RESTORE_TRIGGER_SHUTDOWN), "shutdown");
-    log_event("shutdown", "session", ming_save_reason_str(SAVE_REASON_SHUTDOWN), 0, 0);
-    /* P1-3：先让组件自己退，再让机器下电。 */
-    stop_all_children("SIGTERM before shutdown");
-
-    int rc = -1;
-    if (logind_call("PowerOff", &rc) == 0) {
-        log_event("shutdown-backend", "session", "logind PowerOff accepted", 0, 0);
-        g_shutdown_requested = 1;
-        return POWER_ACTION_OK;
-    }
-    /* 容器里没有 systemd/logind：必须走回退，并且把"为什么回退"写清楚。 */
-    log_event("shutdown", "session",
-              "logind-unavailable falling back to poweroff(8)", rc, 0);
-    log_event("shutdown-backend", "session",
-              "logind-unavailable falling back to poweroff(8)", rc, 0);
-    int back_rc = -1;
-    if (power_backend_fallback("poweroff", RB_POWER_OFF, &back_rc) == 0) {
-        g_shutdown_requested = 1;
-        return POWER_ACTION_OK;
-    }
-    log_event("shutdown-failed", "session",
-              "no shutdown backend available (logind/poweroff(8)/reboot(2))",
-              back_rc, 0);
-    /* 已经按 P1-3 把组件停掉了，但机器没下电：如实说明会话仍在跑，
-     * 未降级/未放弃的组件由 10s 监督循环重新拉起（不让"关机失败"
-     * 变成"桌面没了"）。 */
-    log_event("shutdown-failed", "session",
-              "session stays up; supervision respawns non-degraded components",
-              back_rc, 0);
-    return POWER_ACTION_FAILED;
+    return request_power(false);
 }
 
-/* 契约 §2.3 Reboot()：logind Reboot → reboot(8) → sync+reboot(2)。
- * IPC 方法名是 "reboot"；"restart" 作为同一方法的别名保留。 */
 static power_action_result do_reboot(void)
 {
-    /* 契约 §4.3：Reboot 的步骤 5 = 写 session.json(saved_reason=reboot)，
-     * 必须在停组件与重启**之前**。 */
-    restore_save(ming_restore_reason_for(MING_RESTORE_TRIGGER_REBOOT), "reboot");
-    log_event("reboot", "session", ming_save_reason_str(SAVE_REASON_REBOOT), 0, 0);
-    stop_all_children("SIGTERM before reboot");
-
-    int rc = -1;
-    if (logind_call("Reboot", &rc) == 0) {
-        log_event("reboot-backend", "session", "logind Reboot accepted", 0, 0);
-        g_shutdown_requested = 1;
-        return POWER_ACTION_OK;
-    }
-    log_event("reboot", "session",
-              "logind-unavailable falling back to reboot(8)", rc, 0);
-    log_event("reboot-backend", "session",
-              "logind-unavailable falling back to reboot(8)", rc, 0);
-    int back_rc = -1;
-    if (power_backend_fallback("reboot", RB_AUTOBOOT, &back_rc) == 0) {
-        g_shutdown_requested = 1;
-        return POWER_ACTION_OK;
-    }
-    log_event("reboot-failed", "session",
-              "no reboot backend available (logind/reboot(8)/reboot(2))",
-              back_rc, 0);
-    return POWER_ACTION_FAILED;
+    return request_power(true);
 }
 
 /* 契约 §2.5 Suspend()：先 Lock()（安全默认）→ logind Suspend。
@@ -3088,6 +2947,7 @@ static restart_comp_result do_restart_component(const char *name)
         return RESTART_COMP_NOT_FOUND;
     }
     ming_child *c = &g_children[comp];
+    g_restart_due[comp] = 0;
     log_event("restart-component", alias, "manual restart", 0, c->sup.restart_count);
     pid_t old_pid = c->pid;
     if (c->running)
@@ -3351,6 +3211,11 @@ static void ipc_serve_once(void)
                            true, cred.uid, cred.gid, cred.pid);
             resp = ming_ipc_format_error("NotAuthorized",
                                          "caller uid is not the session owner");
+        } else if ((m == MING_METHOD_LOGOUT || m == MING_METHOD_REBOOT ||
+                    m == MING_METHOD_SHUTDOWN) &&
+                   (!g_children[COMP_SHELL].running || cred.pid != g_children[COMP_SHELL].pid ||
+                    !ming_consume_confirmation(getenv("XDG_RUNTIME_DIR"), ipc_method_name(m), req))) {
+            resp = ming_ipc_format_error("NotAuthorized", "explicit confirmation required");
         } else {
             switch (m) {
             case MING_METHOD_LOGOUT:      do_logout(); resp = ming_ipc_format_ok(NULL); break;
@@ -3364,8 +3229,7 @@ static void ipc_serve_once(void)
                            : ming_ipc_format_error("Failed",
                                                    "hibernate backend unavailable");
                 break;
-            /* 契约 §2.3/§2.4/§2.5：后端（logind → poweroff/reboot(8) →
-             * reboot(2)）全都失败时必须如实报 Failed，不能假成功。 */
+            /* A refused logind action must propagate a failure to the UI. */
             case MING_METHOD_SUSPEND:
                 resp = (do_suspend() == POWER_ACTION_OK)
                            ? ming_ipc_format_ok(NULL)
@@ -3580,6 +3444,50 @@ static void on_term(int sig)
     g_shutdown_requested = 1;
 }
 
+/* Configure GTK before launching clients. A per-user choice affects GTK
+ * alone. A one-boot compatibility request also covers OpenGL and Qt Quick.
+ * Video playback policy and the regular boot are independent. */
+static void apply_ui_renderer(void)
+{
+    const char *config = getenv("XDG_CONFIG_HOME");
+    const char *home = getenv("HOME");
+    char path[4096], cmdline[8192] = "";
+    int length = -1;
+    if (config && config[0] == '/')
+        length = snprintf(path, sizeof(path), "%s/ming/settings.json", config);
+    else if (home && home[0] == '/')
+        length = snprintf(path, sizeof(path), "%s/.config/ming/settings.json", home);
+    char *text = length > 0 && (size_t)length < sizeof(path)
+        ? idle_read_file(path, 1024 * 1024) : NULL;
+    ming_session_settings preferences;
+    ming_session_settings_load_json(text, &preferences);
+    free(text);
+
+    FILE *f = fopen("/proc/cmdline", "r");
+    if (f) {
+        if (!fgets(cmdline, sizeof(cmdline), f))
+            cmdline[0] = '\0';
+        fclose(f);
+    }
+    bool usable = false;
+    for (int i = 128; i < 144; i++) {
+        snprintf(path, sizeof(path), "/dev/dri/renderD%d", i);
+        if (access(path, R_OK | W_OK) == 0) {
+            usable = true;
+            break;
+        }
+    }
+    const char *mode = ming_session_ui_mode(cmdline, getenv("GSK_RENDERER"),
+                                            preferences.software_ui, usable);
+    setenv("MING_UI_RENDER_MODE", mode, 1);
+    if (!strcmp(mode, "boot")) {
+        setenv("LIBGL_ALWAYS_SOFTWARE", "1", 0);
+        setenv("QT_QUICK_BACKEND", "software", 0);
+    }
+    if (strcmp(mode, "environment") && strcmp(mode, "automatic"))
+        setenv("GSK_RENDERER", "cairo", 1);
+}
+
 int main(void)
 {
     /* SIGPIPE 防线第 1 层（最先做，早于任何 socket 操作）：
@@ -3600,6 +3508,7 @@ int main(void)
      * OnlyShowIn/NotShowIn 的判断也以它为准。 */
     setenv("XDG_CURRENT_DESKTOP", MING_AUTOSTART_DESKTOP, 1);
     setenv("DESKTOP_SESSION", MING_AUTOSTART_SESSION, 1);
+    apply_ui_renderer();
 
     /* 契约 §1.2：输入法环境变量。**必须在这里**（拉起第一个组件之前），
      * 理由见 ime_apply_at_startup() 的注释 —— 这是 26.5.0 "中文打不了字"的修复点。 */
@@ -3660,6 +3569,15 @@ int main(void)
     for (int i = 0; i < COMP_COUNT; i++) {
         if (g_shutdown_requested)
             break;
+        /* The 27 desktop opens the settings and store GUIs on demand.
+         * The shell owns notifications and checks OOBE completion at login. Starting
+         * another shell here would create a supervised duplicate. */
+        if (i == COMP_SETTINGS || i == COMP_STORE || i == COMP_NOTIFICATIONS ||
+            i == COMP_OOBE) {
+            log_event("spawn-skip", ming_component_table(NULL)[i].name,
+                      (i == COMP_NOTIFICATIONS || i == COMP_OOBE) ? "owned-by-shell" : "on-demand", 0, 0);
+            continue;
+        }
         if (launch_component((ming_component)i) < 0) {
             log_event("fatal", ming_component_table(NULL)[i].name,
                       "critical component failed; session aborts", -1, 0);
@@ -3718,6 +3636,10 @@ int main(void)
         supervise_once();
         for (int i = 0; i < 100 && !g_shutdown_requested; i++) {
             ipc_serve_once();
+            /* 已回复退出请求，跳过本轮锁屏、硬件电源键和定时快照。 */
+            if (g_shutdown_requested)
+                break;
+            restart_due_tick();
             /* 每个 IPC tick 都回收一次：子进程随时可能死，不能等下一轮
              * 监督（10s）才收，否则 ps 里会堆 <defunct>。 */
             reap_all_orphans();
@@ -3746,20 +3668,7 @@ int main(void)
         restore_save(ming_restore_reason_for(MING_RESTORE_TRIGGER_SIGTERM),
                      "session exit");
     log_event("shutdown", "session", "stopping children", 0, 0);
-    const ming_component_spec *table = ming_component_table(NULL);
-    for (int i = COMP_COUNT - 1; i >= 0; i--) {
-        if (g_children[i].running) {
-            log_event("stop", table[i].name, "SIGTERM", 0, 0);
-            ming_stop_child(&g_children[i], MING_SESSION_STOP_GRACE_MS);
-        }
-    }
-    if (g_lock_child.running) {
-        log_event("stop", "lock", "SIGTERM", 0, 0);
-        ming_stop_child(&g_lock_child, MING_SESSION_STOP_GRACE_MS);
-    }
-    /* 最后清一次孤儿：任何残留子进程都必须被回收（不许留 <defunct>）。 */
-    reap_all_orphans();
-    sync_locked_state("lock stopped by session shutdown");
+    stop_all_children("SIGTERM", MING_SESSION_STOP_GRACE_MS);
     /* 空闲引擎收尾：DPMS 交还 On + 背光还原。必须在 log 关闭之前做，
      * 这样失败原因能进日志。 */
     idle_shutdown();

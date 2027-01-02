@@ -1,0 +1,144 @@
+name: Ming 27 release catalog lifecycle
+on:
+  push:
+    branches: [codex/ming-os-27-release]
+    paths: ['tools/qa/catalog-release27/request.json']
+  workflow_dispatch:
+    inputs:
+      shards:
+        description: JSON array of shard indexes
+        required: true
+        default: '[0,1]'
+      shard_size:
+        description: Packages per shard (1–12)
+        required: true
+        default: '6'
+      mode:
+        type: choice
+        default: current
+        options: [current, history, native-history]
+      memory:
+        description: Private container memory
+        required: true
+        default: '2g'
+        type: choice
+        options: ['2g', '4g']
+permissions:
+  contents: read
+jobs:
+  plan:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
+      targets: ${{ steps.plan.outputs.targets }}
+      shard_size: ${{ steps.plan.outputs.shard_size }}
+      memory: ${{ steps.plan.outputs.memory }}
+      mode: ${{ steps.plan.outputs.mode }}
+      suffix: ${{ steps.plan.outputs.suffix }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            assets/ming-store-catalog
+            tools/qa/catalog-release27
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: 840c035ac465630abb3e45ed395cd2292239c8bb
+          path: catalog-baseline
+          sparse-checkout: |
+            assets/ming-store-catalog
+      - id: plan
+        env:
+          DISPATCH_SHARDS: ${{ inputs.shards }}
+          DISPATCH_SIZE: ${{ inputs.shard_size }}
+          DISPATCH_MODE: ${{ inputs.mode }}
+          DISPATCH_MEMORY: ${{ inputs.memory }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+          sys.path.insert(0, 'tools/qa/catalog-release27')
+          from plan import channels, targeted_packages
+          data = json.load(open('tools/qa/catalog-release27/request.json'))
+          if os.environ.get('DISPATCH_SHARDS'):
+              data = {'shards': json.loads(os.environ['DISPATCH_SHARDS']), 'mode': os.environ['DISPATCH_MODE'],
+                      'shard_size': int(os.environ['DISPATCH_SIZE']), 'memory': os.environ['DISPATCH_MEMORY']}
+          mode = data.get('mode', 'current')
+          assert mode in ('current', 'history', 'native-history')
+          shards, size, memory = data['shards'], data['shard_size'], data['memory']
+          assert type(size) is int and 1 <= size <= 12 and memory in {'2g', '4g'}
+          candidates = channels()
+          count = (len(candidates) + size - 1) // size
+          targets = data.get('targets', {})
+          assert isinstance(targets, dict)
+          assert isinstance(shards, list) and 1 <= len(shards) <= min(40, len(candidates))
+          assert all(type(index) is int for index in shards) and len(set(shards)) == len(shards)
+          if targets:
+              assert all(40 <= index <= 999 for index in shards) and size <= 6
+              assert set(targets) == {str(index) for index in shards}
+              seen = set()
+              for index in shards:
+                  names = targeted_packages(candidates, targets[str(index)])
+                  assert not seen.intersection(names) and len(names) <= size
+                  seen.update(names)
+          else:
+              assert all(0 <= index < count for index in shards)
+          if mode == 'native-history':
+              assert 1 <= len(shards) <= 6
+              allowed = json.load(open('tools/qa/catalog-release27/native-history-targets.json'))
+              for index in shards:
+                  batch = targets[str(index)] if targets else candidates[index*size:(index+1)*size]
+                  assert 1 <= len(batch) <= 6 and all(name in allowed for name in batch)
+                  assert len({allowed[name]['snapshot'] for name in batch}) == 1
+          encoded = {i: json.dumps(v, separators=(',', ':')) for i, v in targets.items()}
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              print(f'shards={json.dumps(shards, separators=(",", ":"))}', file=output)
+              print(f'shard_size={size}', file=output)
+              print(f'memory={memory}', file=output)
+              print(f'mode={mode}', file=output)
+              print('suffix=-' + mode if mode != 'current' else 'suffix=', file=output)
+              print('targets=' + json.dumps(encoded, separators=(',', ':')), file=output)
+          PY
+  lifecycle:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        shard: ${{ fromJson(needs.plan.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            assets/ming-store-catalog
+            tools/qa/catalog-release27
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: 840c035ac465630abb3e45ed395cd2292239c8bb
+          path: catalog-baseline
+          sparse-checkout: |
+            assets/ming-store-catalog
+      - name: Verify signed download and launch through actual store backend
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARD_SIZE: ${{ needs.plan.outputs.shard_size }}
+          MEMORY: ${{ needs.plan.outputs.memory }}
+          MODE: ${{ needs.plan.outputs.mode }}
+          MING_CATALOG_TARGETS: ${{ fromJson(needs.plan.outputs.targets)[format('{0}', matrix.shard)] || '' }}
+        run: bash tools/qa/catalog-release27/run "$SHARD" "$SHARD_SIZE" "$MEMORY" "$MODE"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: catalog-release27-${{ matrix.shard }}-${{ needs.plan.outputs.memory }}${{ needs.plan.outputs.suffix }}
+          path: |
+            ${{ runner.temp }}/catalog-release27-${{ matrix.shard }}-${{ needs.plan.outputs.memory }}${{ needs.plan.outputs.suffix }}/**/*.json
+            ${{ runner.temp }}/catalog-release27-${{ matrix.shard }}-${{ needs.plan.outputs.memory }}${{ needs.plan.outputs.suffix }}/**/*.png
+          if-no-files-found: error
+          retention-days: 7

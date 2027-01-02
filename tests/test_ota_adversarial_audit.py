@@ -230,9 +230,8 @@ verify_signed_ota_manifest "${MING_TEST_MANIFEST}"
                         encoding="utf-8",
                     )
                     injected = r'''
-maybe_migrate_update_server() { return 0; }
-check_network() { [[ "${MING_FAILURE_MODE}" != network ]]; }
 curl() {
+    [[ "${MING_FAILURE_MODE}" != network ]] || return 28
     [[ "${MING_FAILURE_MODE}" != transport ]] || return 22
     if [[ "${MING_FAILURE_MODE}" == invalid_json ]]; then
         printf '%s' '<html>bad gateway</html>'

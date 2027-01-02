@@ -1,13 +1,85 @@
-.recorder-root { background: #f5f7f6; color: #222925; }
-.toolbar { padding: 12px 16px; background: #fff; border-bottom: 1px solid #dce3df; }
-.brand { font-weight: 700; color: #247750; margin-right: 8px; }
-.toolbar button { min-height: 34px; padding: 0 12px; }
-.preview-area { padding: 14px 18px; background: #e8eeea; }
-.preview-area > box > label:first-child, .timeline-area > box > label:first-child { font-size: 11px; font-weight: 700; color: #68756e; }
-.preview-picture { background: #17211b; border: 1px solid #cad5ce; }
-.record-indicator { color: #c93636; font-size: 12px; font-weight: 700; }
-.timeline-area { padding: 14px 18px; background: #fff; }
-.clip-list { background: #f5f7f6; }
-.clip-list row { border-bottom: 1px solid #e1e7e3; }
-.clip-list row:selected { background: #d9efe2; color: #173c29; }
-.statusbar { padding: 9px 16px; border-top: 1px solid #dce3df; background: #fff; color: #59655e; font-size: 12px; }
+/* Ming OS 27 native studio. Keep the navigation and title regions aligned. */
+@define-color studio_ink #1a3633;
+@define-color studio_hint #4c6b64;
+@define-color studio_rule #dce9e4;
+@define-color studio_green #08745c;
+.recorder-root {
+  background: #fff;
+  color: @studio_ink;
+  font-family: "Noto Sans CJK SC", sans-serif;
+  font-size: 14px;
+}
+.recorder-root .rail, .recorder-root .brand {
+  min-width: 146px;
+  padding: 10px 14px;
+  background: linear-gradient(115deg, #edf7f3, #edf5f1);
+  border-right: 1px solid @studio_rule;
+}
+.recorder-root .brand { padding: 16px 24px; min-width: 126px; }
+.recorder-root .rail { padding-bottom: 20px; }
+.recorder-root .heading { font-size: 20px; font-weight: 700; }
+.recorder-root .edition { font-weight: 700; font-size: 11px; letter-spacing: 1.3px; color: #52776b; margin-left: 12px; }
+.recorder-root .topbar { padding: 0 12px 0 26px; }
+.recorder-root .page { padding: 6px 26px 16px; }
+/* Leave the native windowcontrols subtree to GTK. */
+.recorder-content button:not(.titlebutton), .recorder-root .topbar > button {
+  background: #ebf5f0;
+  color: #155b4c;
+  border: 0;
+  border-radius: 11px;
+  min-height: 34px;
+  padding: 3px 14px;
+  font-weight: 600;
+  text-shadow: none;
+  box-shadow: none;
+}
+.recorder-content button:not(.titlebutton):hover, .recorder-root .topbar > button:hover { background: #d8eee5; }
+.recorder-root button.nav { background: transparent; min-height: 39px; color: @studio_ink; }
+.recorder-root button.nav:checked { background: #cdebe1; color: #006850; }
+.recorder-root button.primary, .recorder-root button.stop {
+  background: @studio_green;
+  color: white;
+  min-width: 100px;
+  min-height: 39px;
+  font-size: 15px;
+}
+.recorder-root button.primary:hover { background: #055944; }
+.recorder-root button.stop { background: #c53254; }
+.recorder-root button.stop:hover { background: #a62542; }
+.recorder-root button:disabled { background: #f1f5f3; color: #81948c; }
+.recorder-root button:focus-visible, .recorder-root dropdown:focus-visible, .recorder-root checkbutton:focus-visible {
+  outline: 2px solid @studio_green;
+  outline-offset: 2px;
+}
+.recorder-root .preview-frame { background: #173430; border-radius: 18px; }
+.recorder-root .intro { margin: 0 0 25px 40px; }
+.recorder-root .hero { color: #153a32; font-size: 32px; font-weight: 800; }
+.recorder-root .format { font-weight: 700; letter-spacing: 1px; font-size: 13px; color: #0e705d; }
+.recorder-root .hint { color: #295b50; font-size: 16px; }
+.recorder-root .state { color: @studio_green; background: #e5f6ee; padding: 5px 11px; border-radius: 20px; font-weight: 700; }
+.recorder-root .live { color: #aa2945; background: #ffebef; }
+.recorder-root .elapsed, .recorder-root .time { font-family: monospace; font-weight: 700; }
+.recorder-root .elapsed { font-size: 25px; }
+.recorder-root .time { font-size: 15px; }
+.recorder-root .section-title { font-size: 15px; font-weight: 700; }
+.recorder-root separator { background: @studio_rule; }
+.recorder-root dropdown > button { background: #f3f7f5; color: @studio_ink; font-weight: 400; }
+.recorder-root dropdown popover, .recorder-root dropdown list { background: #fff; color: @studio_ink; }
+.recorder-root .subtle, .recorder-root checkbutton, .recorder-root .statusbar {
+  color: @studio_hint;
+  font-size: 13px;
+}
+.recorder-root checkbutton check:checked { background: @studio_green; border-color: @studio_green; color: white; }
+.recorder-root .statusbar { padding: 10px 26px; border-top: 1px solid @studio_rule; }
+.recorder-root .clips { border-radius: 14px; border: 1px solid @studio_rule; }
+.recorder-root .clips, .recorder-root .clip-list { background: #f7fbf9; color: @studio_ink; }
+.recorder-root .clip-list row { padding: 5px 0; }
+.recorder-root .clip-list row + row { border-top: 1px solid @studio_rule; }
+.recorder-root .clip-list row:selected { background: #d8f2e8; color: @studio_ink; }
+.recorder-root .index { color: @studio_green; font-weight: 700; }
+.recorder-root .empty-timeline { color: @studio_hint; padding: 32px 18px; }
+.recorder-root spinbutton { background: #f3f7f5; color: @studio_ink; border: 0; border-radius: 10px; }
+.recorder-root spinbutton > button { min-width: 22px; padding: 0 4px; }
+.recorder-root scale trough { background: #d7eee6; min-height: 10px; border: 0; border-radius: 6px; }
+.recorder-root scale highlight { background: #149878; border: 0; border-radius: 6px; }
+.recorder-root scale slider { background: white; border: 2px solid @studio_green; }

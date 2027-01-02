@@ -5,10 +5,15 @@ on:
     branches:
       - master
       - integration/rc4-next
+      - codex/ming-os-2645-preview-*
+      - feat/de-ming-2650
   pull_request:
     branches:
       - master
       - integration/rc4-next
+      - feat/de-ming-2650
+      # Temporary target for the stacked recorder/CI draft.
+      - codex/ming-recorder-capture-studio
   workflow_dispatch:
 
 permissions:
@@ -22,21 +27,123 @@ jobs:
   unit-and-contract-tests:
     name: unit-and-contract-tests
     runs-on: ubuntu-24.04
+    container: debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f
     timeout-minutes: 20
     steps:
+      - name: Install Debian 13 test dependencies
+        shell: bash
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates git passwd util-linux desktop-file-utils rsync xz-utils jq minisign \
+            python3 python3-qrcode python3-cryptography python3-apt python3-pytest python3-aiohttp python3-websockets python3-yaml \
+            python3-pil python3-xlib python3-typing-extensions python3-gi python3-gi-cairo python3-dbus python3-mlt libmlt-data \
+            python3-docx python3-openpyxl python3-reportlab python3-pypdf \
+            gir1.2-gtk-3.0 gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-gstreamer-1.0 \
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
+            ffmpeg dbus-x11 xvfb xauth python3-xlsxwriter python3-lxml \
+            file fonts-noto-cjk librsvg2-common adwaita-icon-theme poppler-utils tesseract-ocr tesseract-ocr-chi-sim libarchive-tools zstd curl wget openssl
+          useradd --create-home --shell /bin/bash ming-ci
+          install -d -m 0700 -o ming-ci -g ming-ci \
+            /home/ming-ci/tmp /home/ming-ci/runtime
+
       - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          python-version: "3.11"
+          persist-credentials: false
 
-      - name: Run unittest suite
-        run: python -m unittest discover -s tests
+      - name: Check root-owned launcher paths in a temporary directory within the CI container
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(id -u)" = 0
+          test -f /.dockerenv
+          python3 -IB -m unittest discover -s tests -p test_opt_apps_proxy_2641.py -v
 
+      - name: Set up the Ming Agent Node runtime
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22.19.0'
+
+      - name: Supply the same pinned presentation dependency as the candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          wheel=/home/ming-ci/python_pptx-1.0.2-py3-none-any.whl
+          url=https://files.pythonhosted.org/packages/d9/4f/00be2196329ebbff56ce564aa94efb0fbc828d00de250b1980de1a34ab49
+          curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 --max-time 90 "$url/${wheel##*/}" -o "$wheel"
+          echo "160838e0b8565a8b1f67947675886e9fea18aa5e795db7ae531606d68e785cba  $wheel" | sha256sum --check
+          mkdir apps/ming-agent/office/vendor
+          python3 -m zipfile -e "$wheel" apps/ming-agent/office/vendor
+          test -s apps/ming-agent/office/vendor/pptx/__init__.py
+      - name: Install locked Ming Agent test dependencies
+        shell: bash
+        run: |
+          chown ming-ci:ming-ci apps/ming-agent apps/ming-agent/app-editor
+          for prefix in apps/ming-agent apps/ming-agent/app-editor; do
+            runuser -u ming-ci -- env HOME=/home/ming-ci PATH="$PATH" \
+              npm ci --fetch-retries=2 --prefix "$prefix" --ignore-scripts --no-audit --no-fund
+          done
+
+      - name: Check Scallion browser integration in a private user bus
+        shell: bash
+        run: |
+          runuser -u ming-ci -- /usr/bin/python3 -IB tools/qa/skylight27/session.py
+      - name: Run top-level unit and contract tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          run_tests() {
+            runuser -u ming-ci -- env \
+              -u XDG_CACHE_HOME -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME \
+              HOME=/home/ming-ci TMPDIR=/home/ming-ci/tmp PATH="$PATH" \
+              XDG_RUNTIME_DIR=/home/ming-ci/runtime PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$PWD/apps/ming-agent/office/vendor" \
+              xvfb-run -a dbus-run-session -- /usr/bin/python3 -m pytest --tb=short -q -rs \
+              -p no:cacheprovider "$@"
+          }
+
+          # GTK3 and GTK4 cannot load into the same PyGObject process.
+          # GTK process globals, focus and DBus exports must be independent
+          # across the feedback and store application sessions.
+          store=()
+          gtk3=()
+          tests=()
+          # The two independent boot harnesses each contain a run.py.
+          # Keep their module search paths and OS session state disjoint.
+          boot=()
+          for test_file in tests/test_*.py; do
+            case "$test_file" in
+              tests/test_ostree*.py)
+                boot+=("$test_file") ;;
+              tests/test_store27_gui.py|tests/test_store_home_scope27.py)
+                store+=("$test_file") ;;
+              tests/test_taskbar_runtime.py|tests/test_wallpaper_rendering.py)
+                gtk3+=("$test_file") ;;
+              *) tests+=("$test_file") ;;
+            esac
+          done
+          test "${#store[@]}" = 2
+          test "${#boot[@]}" -gt 0
+          for suite in "${boot[@]}"; do run_tests "$suite"; done
+          for suite in "${store[@]}"; do run_tests "$suite"; done
+          # Repeat the cancellation and immediate double-click recovery in
+          # a fresh DBus/GTK session without access to real package state.
+          run_tests tests/test_store27_gui.py::Store27NativeGtkTests::test_discovery_search_and_queue
+          run_tests "${tests[@]}" tools/iso27-apps/test_image_apps.py desktop/greeter/lightdm27/tests/test_software_display.py
+          run_tests \
+            tools/qa/signedab2703/test_probe.py tools/qa/installer2702/test_floor.py tools/qa/usb_wifi2703/test_qualification.py
+          if (( ${#gtk3[@]} )); then
+            run_tests "${gtk3[@]}"
+          fi
+
+      - name: Check adaptive settings on a second private desktop
+        run: |
+          runuser -u ming-ci -- env HOME=/home/ming-ci TMPDIR=/home/ming-ci/tmp PYTHONDONTWRITEBYTECODE=1 \
+            XDG_RUNTIME_DIR=/home/ming-ci/runtime GTK_A11Y=none GSK_RENDERER=cairo MING_SETTINGS_GTK_SMOKE=1 \
+            xvfb-run -a dbus-run-session -- /usr/bin/python3 -m pytest --tb=short -q -rs -p no:cacheprovider \
+            tests/test_qinglan_settings.py tests/test_settings_beta27.py
       - name: Compile Python
-        run: python -m py_compile assets/*.py tests/*.py
+        run: /usr/bin/python3 -m py_compile assets/*.py tests/*.py
 
       - name: Check Shell syntax
         shell: bash
@@ -48,14 +155,20 @@ jobs:
             -print0 | xargs -0 -r -n1 bash -n
 
       - name: Check whitespace
-        run: git diff --check
+        run: git -c safe.directory="$GITHUB_WORKSPACE" -C "$GITHUB_WORKSPACE" diff --check
 
       - name: Scan obvious credential markers
         shell: bash
         run: |
-          if git grep -n -I -E \
+          if git -c safe.directory="$GITHUB_WORKSPACE" -C "$GITHUB_WORKSPACE" grep -l -I -E \
             'BEGIN (RSA|OPENSSH|EC|DSA) PRIVATE KEY|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}' \
             -- ':!tests/fixtures/release-vault/**'; then
             echo "credential marker found outside test fixtures" >&2
             exit 1
+          else
+            result=$?
+            if (( result != 1 )); then
+              echo "credential scan could not read the checked-out repository" >&2
+              exit "$result"
+            fi
           fi

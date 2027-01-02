@@ -6,9 +6,8 @@ import tempfile
 import time
 
 from workbench import ui
-from workbench.core import KINDS, Library
+from workbench.core import KINDS, Library, as_text, blank
 from workbench.sca import decide as decide_sc
-from workbench.export import save_new
 import gi
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gio, GLib, Gtk, Gdk
@@ -59,6 +58,19 @@ def click(win, title):
     matches[0].clicked()
     pump()
 
+def check_size(w, width, height):
+    assert w.get_allocated_width() <= width, (w.get_allocated_width(), width)
+    assert w.get_allocated_height() <= height, (w.get_allocated_height(), height)
+    items = [w.send_button, w.chat, w.query, *w.new_buttons.values()]
+    if w.content.get_child_by_name("edit") is not None:
+        items.append(w.editor_title)
+    for item in items:
+        if item.get_mapped():
+            x, y = item.translate_coordinates(w, 0, 0)
+            assert 0 <= x < x + item.get_allocated_width() <= width, (item, x)
+            assert 0 <= y < y + item.get_allocated_height() <= height, (item, y)
+
+
 def open_window(app, lib):
     w = ui.Workbench(app, lib)
     w.show_all()
@@ -89,19 +101,45 @@ def transport(method, route, params):
                     ]]}}
     return {"choices":[{"message":{"content":json.dumps(decision,ensure_ascii=False)}}]}
 
+ui.desktop_ai_target = lambda: "模拟服务"
 ui.decide = lambda text, context, history: decide_sc(text, context, history, transport=transport)
+# The audit never launches an installed Office suite, including desktopeditors.
+original_which = ui.shutil.which
+ui.shutil.which = lambda name: None if name == "desktopeditors" else original_which(name)
 
 app = Gtk.Application(application_id="cn.scahub.Papyrus.GuiAudit", flags=Gio.ApplicationFlags.NON_UNIQUE)
 assert app.register(None)
 with tempfile.TemporaryDirectory(prefix="papyrus-samples-") as root:
     lib = Library(Path(root) / "buttons")
     w = open_window(app, lib)
+    w.resize(960, 670)
+    assert w.library_views.get_visible_child_name() == "empty"
+    screenshot(w, "papyrus-empty-compact.png")
+    check_size(w, 1024, 768)
     for kind, display in KINDS.items():
         w.new_buttons[kind].clicked()
         pump()
         assert w.record["kind"] == kind and w.content.get_visible_child_name() == "edit"
+        assert w.draft_views.get_visible_child_name() == "draft" and not w.attach.get_active()
+        assert ui.get_text(w.editor) == as_text(kind, blank(kind))
+        w.template_button.clicked()
+        assert w.dirty() and not w.template_button.get_sensitive()
+        assert ui.get_text(w.editor) == ui.TEMPLATES[kind]
+        w.draft_views.set_visible_child_name("preview")
+        assert lib.get(w.record["id"])["revision"] == 1
+        assert w.preview.get_children()
+        if kind == "docx":
+            screenshot(w, "papyrus-preview-compact.png")
+            check_size(w, 1024, 768)
+        w.draft_views.set_visible_child_name("draft")
+        click(w, "保存草稿")
+        assert w.draft_views.get_visible_child_name() == "draft" and not w.dirty()
+        assert lib.get(w.record["id"])["revision"] == 2
+        assert not w.history and not w.attach.get_active()
         click(w, "首页")
     assert len(lib.list()) == 4
+    screenshot(w, "papyrus-compact.png")
+    check_size(w, 1024, 768)
     report.append("四个新建按钮分别创建正确类型")
     w.destroy()
     pump()
@@ -118,8 +156,14 @@ with tempfile.TemporaryDirectory(prefix="papyrus-samples-") as root:
     w = open_window(app, lib)
     assert w.chat_panel.get_parent() == w.home_chat
     assert len(w.documents.get_children()) == 4
+    screenshot(w, "papyrus-home.png")
+    check_size(w, 1280, 800)
+    w.filters["docx"].clicked()
+    assert len(w.documents.get_children()) == 1
     w.query.set_text("预算")
     w.reload_history()
+    assert w.library_views.get_visible_child_name() == "empty"
+    w.filters[None].clicked()
     assert len(w.documents.get_children()) == 1
     w.query.set_text("")
     w.reload_history()
@@ -147,6 +191,7 @@ with tempfile.TemporaryDirectory(prefix="papyrus-samples-") as root:
     w.chat.set_text("修改第 3 页，补充交付时间和负责人")
     click(w, "发送")
     wait_for(lambda: not w.waiting)
+    assert not w.attach.get_active()
     assert lib.get(deck_id)["revision"] == 1
     assert len(lib.proposals(deck_id)) == 1
     nested = []
@@ -181,9 +226,9 @@ with tempfile.TemporaryDirectory(prefix="papyrus-samples-") as root:
     assert lib.get(xlsx["id"])["title"] == "更新后的预算表"
     from openpyxl import load_workbook
     handoffs = []
-    original_which, original_open = ui.shutil.which, ui.open_manual
-    ui.shutil.which = lambda name: "/usr/bin/libreoffice" if name == "libreoffice" else original_which(name)
-    ui.open_manual = lambda path, kind: handoffs.append((path,kind))
+    audit_which, original_open = ui.shutil.which, ui.launch
+    ui.shutil.which = lambda name: "/usr/bin/libreoffice" if name == "libreoffice" else audit_which(name)
+    ui.launch = lambda library, path: handoffs.append((path, path.suffix[1:]))
     try:
         click(w, "用 Calc 编辑")
         wait_for(lambda: not w.office_waiting)
@@ -199,7 +244,7 @@ with tempfile.TemporaryDirectory(prefix="papyrus-samples-") as root:
         assert lib.get(xlsx["id"])["data"]["rows"][0][1] == 480
         screenshot(w,"06-编辑副本和AI草稿.png")
     finally:
-        ui.shutil.which, ui.open_manual = original_which, original_open
+        ui.shutil.which, ui.launch = audit_which, original_open
     report.append("GTK 按钮通过：创建真实 XLSX 办公副本、重新打开同一份；副本改动不覆盖 AI 草稿（应用启动替身）")
     # Exercise the GUI export button with a scripted file dialog, never touch user's files.
     class SaveDialog:
@@ -220,6 +265,46 @@ with tempfile.TemporaryDirectory(prefix="papyrus-samples-") as root:
     finally:
         Gtk.FileChooserNative.new, ui.popup = original_new, original_popup
     report.append("Excel 草稿可以改名并保存；点击导出生成真实 XLSX，回读合计公式通过（仅文件选择器用测试替身）")
+    click(w, "首页")
+    exported = Path(root) / "预算测试.xlsx"
+    before, count = exported.read_bytes(), len(lib.list())
+
+    class OpenDialog:
+        def set_local_only(self, value): assert value
+        def add_filter(self, value): assert value.get_name().startswith("DOCX")
+        def run(self): return Gtk.ResponseType.ACCEPT
+        def get_filename(self): return str(exported)
+        def destroy(self): pass
+
+    answers = []
+    def review_import():
+        dialog = next((x for x in Gtk.Window.list_toplevels()
+                       if x.get_mapped() and x.get_title() == "预览导入内容"), None)
+        if dialog is None:
+            return GLib.SOURCE_CONTINUE
+        try:
+            preview = next(x for x in all_widgets(dialog) if isinstance(x, Gtk.TextView))
+            answers.append(ui.get_text(preview))
+        finally:
+            dialog.response(response)
+        return GLib.SOURCE_REMOVE
+
+    Gtk.FileChooserNative.new = lambda *_: OpenDialog()
+    ui.popup = lambda parent, title, detail, question=False: answers.append(f"{title} {detail}")
+    try:
+        for response in (Gtk.ResponseType.CANCEL, Gtk.ResponseType.ACCEPT):
+            assert len(lib.list()) == count
+            previous = len(answers)
+            GLib.timeout_add(100, review_import)
+            w.import_btn.clicked()
+            wait_for(lambda: len(answers) > previous)
+            assert "场地" in answers[-1] and "480" in answers[-1]
+        assert len(lib.list()) == count + 1 and w.record["id"] != xlsx["id"]
+        assert w.record["data"] == xlsx["data"] and not w.attach.get_active()
+        assert exported.read_bytes() == before
+    finally:
+        Gtk.FileChooserNative.new, ui.popup = original_new, original_popup
+    report.append("Excel 导入预览取消后不写入，确认后只新建本地草稿，原文件不变")
     w.destroy()
     pump()
 

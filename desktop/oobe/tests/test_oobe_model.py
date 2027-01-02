@@ -94,12 +94,15 @@ class BooleanStepGapTests(unittest.TestCase):
         progress = {"version": 1, "answered": ["care"]}
         self.assertEqual(M.next_step(settings, progress), M.STEP_ACCOUNT)
 
-    def test_both_booleans_answered_reaches_done(self):
+    def test_old_storage_progress_is_not_a_scallion_login(self):
         settings = self._through_theme()
         settings["oobe"]["care_choice"] = False
         settings["oobe"]["account_created"] = False
         progress = {"version": 1, "answered": ["care", "account"]}
-        self.assertEqual(M.next_step(settings, progress), M.STEP_DONE)
+        self.assertEqual(M.next_step(settings, progress), M.STEP_SCALLION)
+        self.assertEqual(M.resume_page(settings, progress), (M.STEP_SCALLION, False))
+        settings["oobe"]["completed"] = True
+        self.assertEqual(M.resume_page(settings, progress), (M.STEP_DONE, False))
 
     def test_account_not_marked_keeps_account_step(self):
         settings = self._through_theme()
@@ -281,13 +284,16 @@ class FullWalkthroughTests(unittest.TestCase):
         progress = M.progress_reset()
 
         expected = [M.STEP_LANGUAGE, M.STEP_TIMEZONE, M.STEP_THEME,
-                    M.STEP_CARE, M.STEP_ACCOUNT, M.STEP_DONE]
+                    M.STEP_CARE, M.STEP_STORAGE, M.STEP_SCALLION,
+                    M.STEP_QUICKSTART, M.STEP_DONE]
         answers = {
             M.STEP_LANGUAGE: "zh-CN",
             M.STEP_TIMEZONE: "Asia/Shanghai",
             M.STEP_THEME: "dark",
             M.STEP_CARE: True,
-            M.STEP_ACCOUNT: False,
+            M.STEP_STORAGE: None,
+            M.STEP_SCALLION: None,
+            M.STEP_QUICKSTART: None,
         }
 
         for index, step in enumerate(expected):
@@ -302,6 +308,7 @@ class FullWalkthroughTests(unittest.TestCase):
         self.assertTrue(M.is_completed(settings))
         self.assertEqual(settings["appearance"]["theme"], "dark")
         self.assertIs(settings["care"]["enabled"], True)
+        self.assertNotIn("account_created", settings["oobe"])
         self.assertEqual(M.next_step(settings, progress), M.STEP_DONE)
 
     def test_interrupted_after_theme_resumes_at_care(self):
@@ -325,6 +332,44 @@ class FullWalkthroughTests(unittest.TestCase):
         self.assertEqual(M.step_index(M.STEP_LANGUAGE), 0)
         self.assertEqual(M.step_index(M.STEP_DONE), len(M.STEPS))
         self.assertEqual(M.step_index("nonsense"), -1)
+
+
+class NavigationTests(unittest.TestCase):
+    def test_round_trip_preserves_explicit_back_navigation(self):
+        settings = {"oobe": {"language": "zh-CN", "timezone": "Asia/Tokyo",
+                             "theme_choice": "dark", "care_choice": False}}
+        progress = {"version": 1, "answered": ["care", "account", "scallion"]}
+        page = M.STEP_QUICKSTART
+        for previous in reversed((M.STEP_WELCOME,) + M.STEPS[:-1]):
+            self.assertEqual(M.previous_page(page), previous)
+            self.assertEqual(M.following_page(previous), page)
+            position = M.progress_page(progress, previous)
+            self.assertEqual(M.resume_page(settings, position), (previous, False))
+            self.assertNotIn("page", progress)
+            page = previous
+        self.assertEqual(M.previous_page(M.STEP_TIMEZONE), M.STEP_LANGUAGE)
+
+    def test_shortcuts_return_to_welcome_without_dropping_unanswered_questions(self):
+        for page in M.SHORTCUT_STEPS:
+            progress = M.progress_page(M.progress_reset(), page, shortcut=True)
+            self.assertEqual(M.resume_page({}, progress), (page, True))
+            self.assertEqual(M.previous_page(page, True), M.STEP_WELCOME)
+            self.assertEqual(M.following_page(page, True), M.STEP_WELCOME)
+            self.assertEqual(M.next_step({}, M.progress_mark(progress, page)), M.STEP_LANGUAGE)
+
+    def test_cursor_cannot_skip_or_complete_unanswered_steps(self):
+        for page in (M.STEP_DONE, M.STEP_QUICKSTART, "mystery", {}, None):
+            progress = {"version": 1, "page": page, "answered": []}
+            self.assertEqual(M.resume_page({}, progress), (M.STEP_WELCOME, False))
+        settings = {"oobe": {"language": "zh-CN", "timezone": "Asia/Tokyo",
+                             "theme_choice": "dark"}}
+        progress = {"version": 1, "page": "done", "answered": list(M.STEPS)}
+        self.assertEqual(M.resume_page(settings, progress), (M.STEP_QUICKSTART, False))
+
+    def test_optional_pages_never_rewrite_legacy_account_state(self):
+        for old in ({"oobe": {}}, {"oobe": {"account_created": True, "extra": 17}}):
+            for step in (M.STEP_STORAGE, M.STEP_SCALLION, M.STEP_QUICKSTART):
+                self.assertEqual(M.apply_step(old, step, None), old)
 
 
 # ---------------------------------------------------------------------------

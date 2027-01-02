@@ -37,7 +37,9 @@ tar -xJf "$inputs/node-v22.19.0-linux-x64.tar.xz" -C "$agent/bin" --strip-compon
 
 dependencies='python3 (>= 3.11), python3-aiohttp'
 if [[ $mode = desktop ]]; then
-    dependencies="$dependencies, libgtk-3-0t64, libnss3, libasound2t64, libgbm1, libxss1, xdg-utils"
+    dependencies="$dependencies, python3-pyatspi, libgtk-3-0t64, libnss3, libasound2t64, libgbm1, libxss1, xdg-utils"
+    dependencies="$dependencies, python3-docx, python3-openpyxl, python3-reportlab, python3-lxml, python3-pil, python3-xlsxwriter, python3-typing-extensions, fonts-noto-cjk"
+    sh "$source/bin/stage-office.sh" "$source/office" "$agent/office"
     for dir in app-chat app-editor; do
         while IFS= read -r -d '' path; do
             case "$path" in */test/*|*/tests/*|*.md|*/package-lock.json) continue ;; esac
@@ -51,6 +53,26 @@ if [[ $mode = desktop ]]; then
     cp -p "$source/app-chat/ming-update.mjs" "$agent/app-chat/"
     node "$source/bin/write-update-config.mjs" "$agent/app-chat"
     cp -R "$source/app-editor/dist" "$agent/app-editor/"
+    if [[ -n ${MING_IMAGE_NOTICE:-} ]]; then
+        # Dependency notices are supplied by the reviewed image build,
+        # verified against the actual installed paths after npm ci.
+        [[ $EUID != 0 && "$MING_IMAGE_NOTICE" == /tmp/ming-build/tools/iso27-apps/copyright ]]
+        supplement=/tmp/ming-build/tools/iso27-apps/third-party
+        python3 -IB "$supplement/install-notices.py" "$agent"
+        python3 -IB "$supplement/install-notices.py" "$agent" --check
+        docs="$stage/data/usr/share/doc/$package"
+        install -Dm644 "$MING_IMAGE_NOTICE" "$docs/copyright"
+        install -m644 "$supplement/manifest.json" "$docs/supplemental-notices.json"
+        install -m644 "$supplement/README.md" "$docs/supplemental-notices.md"
+        # All bytes come from the exact verified archive and lockfile used
+        # to build the shipped executable, editor bundle and icon font.
+        tar -xJOf "$inputs/node-v22.19.0-linux-x64.tar.xz" node-v22.19.0-linux-x64/LICENSE >"$docs/LICENSE.node"
+        editor="$source/app-editor/node_modules"
+        install -m644 "$editor/monaco-editor/LICENSE" "$docs/LICENSE.monaco"
+        install -m644 "$editor/monaco-editor/ThirdPartyNotices.txt" "$docs/ThirdPartyNotices.monaco.txt"
+        install -m644 "$editor/esbuild/LICENSE.md" "$docs/LICENSE.esbuild"
+        test -s "$docs/LICENSE.node"
+    fi
     node --input-type=module -e "import fs from 'node:fs'; const [p,v] = process.argv.slice(1);
       const d = JSON.parse(fs.readFileSync(p)); fs.writeFileSync(p, JSON.stringify({...d, productName: 'Ming Tea', version: v}));" \
         "$agent/app-chat/package.json" "$version"
@@ -80,12 +102,16 @@ unset ELECTRON_RUN_AS_NODE
 exec /usr/lib/ming-tea/app-editor/node_modules/electron/dist/electron /usr/lib/ming-tea/app-chat "$@"
 LAUNCH
     chmod 755 "$stage/data/usr/bin/ming-tea"
+    install -Dm644 "$agent/app-chat/assets/ming-tea-icon.png" \
+        "$stage/data/usr/share/icons/hicolor/512x512/apps/ming-tea.png"
     cat > "$stage/data/usr/share/applications/ming-tea.desktop" <<'DESKTOP'
 [Desktop Entry]
 Type=Application
 Name=铭荼
 Exec=ming-tea
-Icon=/usr/lib/ming-tea/app-chat/assets/ming-tea-icon.png
+Icon=ming-tea
+Keywords=AI;助手;聊天;Ming Tea;
+Terminal=false
 Categories=Utility;
 DESKTOP
 else

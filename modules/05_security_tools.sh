@@ -15,10 +15,10 @@ install_security_runtime() {
 
 deploy_security_policy() {
     local candidate
-    candidate="$(mktemp /etc/nftables.conf.ming.XXXXXX)"
+    candidate="$(mktemp /etc/ming-security/.firewall.XXXXXX)"
     install -m 0600 /tmp/ming-build/config/security/nftables.conf "${candidate}"
     nft -c -f "${candidate}"
-    mv -f "${candidate}" /etc/nftables.conf
+    mv -f "${candidate}" /etc/ming-security/firewall.nft
 
     cat > /etc/ming-security/control.json << 'SECURITYSTATE'
 {"firewall": true, "profile": "public", "security_updates": true, "ssh": false}
@@ -45,7 +45,8 @@ PermitEmptyPasswords no
 PasswordAuthentication yes
 SSHDSECURITY
 
-    systemctl enable nftables.service
+    install -Dm644 /tmp/ming-build/config/security/ming-owned-firewall.service /etc/systemd/system/ming-owned-firewall.service
+    systemctl enable ming-owned-firewall.service
     systemctl disable ssh.service
     systemctl enable apt-daily.timer apt-daily-upgrade.timer
 }

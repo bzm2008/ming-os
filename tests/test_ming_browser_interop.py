@@ -37,6 +37,33 @@ def test_capabilities_and_citation_for_sibling_apps():
     assert run_ctl("validate-citation", record) == (2, {"schema": API, "ok": False, "error": "invalid_citation"})
 
 
+@pytest.mark.parametrize("operation, body, deferred", [
+    ("capabilities", "", {"subprocess", "unicodedata", "urllib.parse"}),
+    ("validate-citation",
+     json.dumps({"schema": CITATION, "source": {"url": "https://example.com/", "title": "晨光"},
+                 "quote": {"text": "仅在本地校验。", "truncated": False}}),
+     {"subprocess", "unicodedata"}),
+])
+def test_local_operations_do_not_load_desktop_or_search_dependencies(operation, body, deferred):
+    harness = """
+import sys
+path, operation, *deferred = sys.argv[1:]
+sys.argv = [path, operation]
+with open(path, 'rb') as source:
+    command = compile(source.read(), path, 'exec')
+entry = {'__name__': 'isolated_ctl'}
+exec(command, entry)
+assert entry['main']() == 0
+assert not (set(deferred) & sys.modules.keys()), set(deferred) & sys.modules.keys()
+"""
+    child = subprocess.run(
+        [sys.executable, "-I", "-S", "-c", harness, CTL, operation, *sorted(deferred)],
+        input=body, capture_output=True, text=True, timeout=5,
+    )
+    assert child.returncode == 0, child.stderr
+    assert json.loads(child.stdout)["ok"]
+
+
 @pytest.mark.parametrize("url", [
     "file:///etc/passwd", "http://example.com", "https://localhost", "https://1.2.3.4", "https://[::1]/",
     "https://a.internal/", "https://good.com@bad.com/", "https://good.com:443/", "https://good.com/?secret=1",
@@ -73,7 +100,7 @@ def test_every_open_goes_through_native_dialog(monkeypatch, answer, expected):
     if expected:
         assert len(observed) == 1
     else:
-        assert observed[1] == ["/usr/bin/firefox-esr", "--new-tab", request["url"]]
+        assert observed[1] == ["/usr/bin/firefox-esr", "--class", "ming-browser", "--new-tab", request["url"]]
 
 
 def test_briefing_lists_exact_scope_and_launches_one_firefox_window_request(monkeypatch):
@@ -92,7 +119,8 @@ def test_briefing_lists_exact_scope_and_launches_one_firefox_window_request(monk
     assert "--no-markup" in dialog and "--default-cancel" in dialog
     assert dialog[-1].endswith(f"1. {urls[0]}\n\n2. {urls[1]}")
     assert observed[0][2]["timeout"] == 90
-    assert observed[1][1] == ["/usr/bin/firefox-esr", "--url", urls[0], "--url", urls[1]]
+    assert observed[1][1] == ["/usr/bin/firefox-esr", "--class", "ming-browser",
+                              "--url", urls[0], "--url", urls[1]]
 
 
 @pytest.mark.parametrize("raw,error", [
@@ -153,7 +181,7 @@ def test_search_uses_default_provider_and_passes_an_approved_query_as_one_arg(mo
     assert "--no-markup" in dialog and "--default-cancel" in dialog
     assert "搜索词会发送给该搜索引擎" in dialog[-1] and dialog[-1].endswith("\n\n" + query)
     assert called[0][2]["timeout"] == 90
-    assert called[1][1] == ["/usr/bin/firefox-esr", "--search", query]
+    assert called[1][1] == ["/usr/bin/firefox-esr", "--class", "ming-browser", "--search", query]
     assert called[1][2].get("shell", False) is False
 
 

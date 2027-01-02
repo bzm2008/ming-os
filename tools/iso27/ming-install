@@ -1,0 +1,43 @@
+#!/usr/bin/python3 -I
+"""Launch a verified installation policy from the Live session only."""
+from pathlib import Path
+import runpy
+import subprocess
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Adw, GLib
+
+
+def dispatch(window, mode, failed):
+    if mode not in ("dual_boot_preserve", "blank_ab", "legacy_mbr"):
+        return False
+    if "boot=live" not in Path("/proc/cmdline").read_text().split():
+        return False
+    try:
+        job = subprocess.Popen(["/usr/bin/pkexec", "/usr/local/sbin/ming-live-install", mode])
+    except OSError:
+        return False
+    window.set_visible(False)
+
+    def watch():
+        if job.poll() is None:
+            return True
+        if job.returncode:
+            failed()
+        else:
+            window.close()
+        return False
+    GLib.timeout_add(700, watch)
+    return True
+
+
+if __name__ == "__main__":
+    if "boot=live" not in Path("/proc/cmdline").read_text().split():
+        raise SystemExit(1)
+    GLib.set_prgname("ming-install")
+    view = runpy.run_path("/usr/local/lib/ming-os/ming_install27.py")
+    application = Adw.Application(application_id="os.ming.Installer")
+    application.connect("activate", view["activate"], dispatch)
+    raise SystemExit(application.run(["ming-install"]))

@@ -22,16 +22,23 @@
 """
 
 import os
+import importlib.util
 import sys
 import traceback
 
 import gi
+from gi.repository import GLib
+
+# The launcher is ming-term but the pinned entry is ming-terminal.desktop.
+# GDK derives WM_CLASS on import, before the first window is realized.
+if __name__ == "__main__" or os.path.basename(sys.argv[0]) == "ming-term":
+    GLib.set_prgname("ming-terminal")
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Vte", "3.91")
 gi.require_version("Pango", "1.0")
 
-from gi.repository import Gio, GLib, Gtk, Pango, Vte  # noqa: E402
+from gi.repository import Gio, Gtk, Pango, Vte  # noqa: E402
 
 APP_ID = "os.ming.Terminal"
 APP_NAME = "Ming 终端"
@@ -185,9 +192,19 @@ def wire_child_exited(terminal, window):
 class TerminalWindow(Gtk.ApplicationWindow):
     def __init__(self, application):
         super().__init__(application=application, title=APP_NAME)
+        self.set_icon_name("ming-terminal")
         self.set_default_size(COLS * CELL_W, ROWS * CELL_H)
 
-        self.set_titlebar(make_header_bar(self))
+        header = make_header_bar(self)
+        self.set_titlebar(header)
+        try:
+            spec = importlib.util.spec_from_file_location(
+                "ming_window_controls", "/usr/local/lib/ming-os/ming-cursors27/window_controls.py")
+            csd = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(csd)
+            csd.attach(self, header, gtk_only=True)
+        except (ImportError, OSError, AttributeError, TypeError):
+            pass
 
         self.terminal = Vte.Terminal()
         self.terminal.set_font(Pango.FontDescription.from_string(DEFAULT_FONT))

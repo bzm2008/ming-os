@@ -1,0 +1,54 @@
+#!/bin/bash
+set -euo pipefail
+test $$ == 1 || exit 2
+export PATH=/usr/bin:/usr/sbin:/bin:/sbin LANG=C.UTF-8
+exec </dev/console >/dev/console 2>&1
+trap 'sync; /bin/busybox reboot -f' EXIT
+trap 'echo "MING_ERROR init line $LINENO"' ERR
+echo MING_STAGE setup
+mountpoint -q /proc || mount -t proc proc /proc
+mountpoint -q /sys || mount -t sysfs sysfs /sys
+mountpoint -q /run || mount -t tmpfs tmpfs /run
+mkdir -p /dev/shm /dev/pts /run/dbus /tmp
+mountpoint -q /dev/shm || mount -t tmpfs tmpfs /dev/shm
+mountpoint -q /dev/pts || mount -t devpts devpts /dev/pts
+mount -t tmpfs -o mode=1777,size=350m tmpfs /tmp
+modprobe fuse
+chgrp testuser /dev/fuse
+chmod g+rw /dev/fuse
+ip link set lo up
+hostname publisher-lab
+group=$(sed -n 's/.*ming.group=\([a-z0-9]*\).*/\1/p' /proc/cmdline)
+phase=$(sed -n 's/.*ming.phase=\([a-z]*\).*/\1/p' /proc/cmdline)
+if [[ $phase == prepare || $phase == upgrade ]]; then
+    modprobe virtio_net
+    # The distro initrd can rename the one synthetic virtio NIC before PID 1.
+    mapfile -t adapters < <(ls /sys/class/net | grep -vx lo)
+    [[ ${#adapters[@]} == 1 && ${adapters[0]} =~ ^(eth|en)[a-z0-9]+$ ]]
+    nic=${adapters[0]}
+    [[ $(basename "$(readlink -f "/sys/class/net/$nic/device/driver")") == virtio_net ]]
+    echo "MING_STAGE relay $nic"
+    ip address replace 10.0.2.15/24 dev "$nic"
+    ip link set "$nic" up
+else
+    [[ $(ls /sys/class/net) == lo ]]
+fi
+dbus-uuidgen --ensure
+dbus-daemon --system
+cd /lab
+install -o testuser -g testuser -m700 -d /run/user/1000
+echo "MING_STAGE $group $phase"
+if ! runuser -u testuser -- env HOME=/home/testuser XDG_RUNTIME_DIR=/run/user/1000 XDG_SESSION_TYPE=x11 \
+    GDK_BACKEND=x11 GSK_RENDERER=cairo NO_AT_BRIDGE=1 QT_QPA_PLATFORM=xcb QT_QUICK_BACKEND=software LIBGL_ALWAYS_SOFTWARE=1 \
+    xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' dbus-run-session -- \
+    bash -c 'openbox >/dev/null 2>&1 & exec python3 -u batch.py "$1" "$2"' _ "$group" "$phase" >/run/phase.raw 2>/run/phase.err; then
+    echo "MING_ERROR $phase"
+    grep -E '^(Traceback|  File "/lab/|[a-zA-Z._]+(Error|Exception|Problem):)' /run/phase.err | tail -20 || true
+    exit 1
+fi
+sed -n 's/^MING_PUBLISHER27 //p' /run/phase.raw >/run/events
+test -s /run/events
+install -m 0600 /run/events "/lab/$phase.events"
+sync
+echo "MING_STAGE completed $(sha256sum /run/events | cut -d' ' -f1)"
+sleep 1

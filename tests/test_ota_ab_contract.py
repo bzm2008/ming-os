@@ -3,6 +3,7 @@ import json
 import os
 import pathlib
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -11,12 +12,12 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 AB_PATH = ROOT / "assets" / "ming-ota-ab.py"
 STAGE_PATH = ROOT / "assets" / "ming-ota-ab-stage.sh"
 OTA = ROOT / "modules" / "06_ota_update.sh"
-GIT_BASH = pathlib.Path(r"C:\Program Files\Git\bin\bash.exe")
+GIT_BASH = pathlib.Path("/bin/bash") if sys.platform == "linux" else pathlib.Path(r"C:\Program Files\Git\bin\bash.exe")
 
 
 def git_path(path):
     value = str(path.resolve()).replace("\\", "/")
-    return "/%s%s" % (value[0].lower(), value[2:])
+    return value if sys.platform == "linux" else "/%s%s" % (value[0].lower(), value[2:])
 
 
 def generated_cli_prefix():
@@ -237,6 +238,17 @@ class OtaAbContractTests(unittest.TestCase):
             self.assertIn("root=UUID=11111111-1111-1111-1111-111111111111", grub)
             self.assertIn("root=UUID=22222222-2222-2222-2222-222222222222", grub)
             self.assertNotIn("__MING_", grub)
+            self.assertLess(grub.index("menuentry 'Ming OS slot A'"),
+                            grub.index("menuentry 'Ming OS slot B'"))
+            self.assertLess(grub.index("menuentry 'Ming OS slot B'"),
+                            grub.index("menuentry 'Ming OS slot A - Show startup messages'"))
+            expected_uuids = {"A": "11111111-1111-1111-1111-111111111111",
+                              "B": "22222222-2222-2222-2222-222222222222"}
+            for name, uuid in expected_uuids.items():
+                launch = f"linux /ming-slots/{name}/vmlinuz root=UUID={uuid} ro"
+                self.assertIn(launch + " quiet splash systemd.show_status=auto", grub)
+                self.assertIn(launch + " nosplash systemd.show_status=true", grub)
+                self.assertGreaterEqual(grub.count(f"initrd /ming-slots/{name}/initrd.img"), 2)
             self.assertIn("GRUB_DEFAULT=saved", defaults)
 
     def test_stage_engine_has_destructive_guards_and_one_shot_grub_contract(self):

@@ -611,10 +611,16 @@ def reduced_motion_enabled(path=None):
         return True
     if override in {"0", "false", "no", "off"}:
         return False
-    path = pathlib.Path(path or pathlib.Path.home() / ".config/ming/settings.json")
+    if path is None:
+        base = os.environ.get("XDG_CONFIG_HOME") or pathlib.Path.home() / ".config"
+        path = pathlib.Path(base) / "ming/settings.json"
     try:
-        value = json.loads(path.read_text(encoding="utf-8"))
-        return value.get("reduced_motion") is True if isinstance(value, dict) else False
+        value = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
+        if not isinstance(value, dict):
+            return False
+        appearance = value.get("appearance")
+        return value.get("reduced_motion") is True or (
+            isinstance(appearance, dict) and appearance.get("lightweight") is True)
     except (OSError, ValueError):
         return False
 

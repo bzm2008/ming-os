@@ -1,0 +1,60 @@
+name: Ming 27 desktop application notification area
+on:
+  push:
+    branches: [codex/ming-os-27-release]
+    paths: ['tools/qa/tray27/request']
+permissions:
+  contents: read
+jobs:
+  private-session:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Create a clean GTK desktop with an isolated session bus
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          grep -Eq '^tray [0-9]{2}$' tools/qa/tray27/request
+          install -d -m700 "$RUNNER_TEMP/tray-frames"
+          docker build --build-arg TEST_USER="$(id -u)" -t ming27-tray - <<'DOCKER'
+          FROM debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f
+          ARG TEST_USER
+          RUN apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update -qq && \
+              DEBIAN_FRONTEND=noninteractive apt-get -yqq install --no-install-recommends \
+              python3-gi python3-gi-cairo python3-pil python3-xlib python3-dbus python3-pytest \
+              gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-gdkpixbuf-2.0 libx11-6 libxcb1 \
+              xauth xvfb x11-utils dbus-x11 imagemagick fonts-noto-cjk adwaita-icon-theme \
+              procps librsvg2-common xdotool gsettings-desktop-schemas && \
+              useradd -M -d /tmp/home -u "$TEST_USER" mingci
+          DOCKER
+      - name: Exercise registration, keyboard navigation and withdrawal on three taskbars
+        run: |
+          set -euo pipefail
+          docker run --rm --network=none --cap-drop ALL --security-opt=no-new-privileges --read-only \
+            --user "$(id -u):$(id -g)" --pids-limit 200 --memory 2g --cpus 2 \
+            --tmpfs /tmp:rw,nosuid,nodev,mode=1777,size=320m \
+            -v "$PWD:/code:ro" -v "$RUNNER_TEMP/tray-frames:/frames:rw" -w /code \
+            -e HOME=/tmp/home -e XDG_RUNTIME_DIR=/tmp/session -e LANG=C.UTF-8 \
+            -e GSK_RENDERER=cairo -e GTK_A11Y=none -e MING_DISPOSABLE_X11=1 \
+            -e PYTHONDONTWRITEBYTECODE=1 -e MING_UI_EVIDENCE_DIR=/frames ming27-tray \
+            bash -euc '
+              mkdir -m700 "$HOME" "$XDG_RUNTIME_DIR"
+              python3 -B desktop/shell/tests/test_tray27.py
+              timeout -k 5s 100s xvfb-run -a -s "-screen 0 1024x768x24 -nolisten tcp" \
+                dbus-run-session -- python3 -B desktop/shell/tests/test_tray27_session.py
+              for layout in split classic unified; do test -s "/frames/tray-$layout.png"; done
+            '
+          cd "$RUNNER_TEMP/tray-frames"
+          sha256sum tray-{split,classic,unified}.png > SHA256SUMS
+          printf '%s\n' "$GITHUB_SHA" > verified-source.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming27-tray-session
+          path: ${{ runner.temp }}/tray-frames/
+          if-no-files-found: warn
+          retention-days: 14

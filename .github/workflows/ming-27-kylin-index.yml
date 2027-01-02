@@ -1,0 +1,47 @@
+name: Ming 27 read-only Kylin archive signature comparison
+on:
+  push:
+    branches: [codex/ming-os-27-release]
+    paths: ['tools/qa/brands27/kylin-request']
+permissions:
+  contents: read
+jobs:
+  metadata:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Read pinned metadata and public verification data only
+        run: |
+          set -euo pipefail
+          grep -Exq '20261230-partner-review [0-9]{2}' tools/qa/brands27/kylin-request
+          python3 -IB -m unittest discover -s tests -p 'test_kylin_snapshot27.py'
+          timeout -k 5s 320s env -i PATH=/usr/bin:/bin RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
+            GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" RUNNER_TEMP="$RUNNER_TEMP" \
+            /usr/bin/python3 -IB tools/qa/brands27/kylin_snapshot.py capture
+      - name: Check InRelease against the packaged public key without changing system trust
+        run: |
+          set -euo pipefail
+          docker build -t ming-archive-compare - <<'DOCKER'
+          FROM debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f
+          RUN apt-get -o Acquire::Retries=2 -o APT::Update::Error-Mode=any update -qq && \
+              apt-get install -yqq --no-install-recommends python3 gpgv
+          DOCKER
+          docker run --rm --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges \
+            --tmpfs /tmp:rw,nosuid,nodev,noexec,size=16m --pids-limit=48 --memory=768m \
+            --user "$(id -u):$(id -g)" -v "$RUNNER_TEMP/kylin-snapshot:/snapshot:ro" \
+            -v "$PWD/tools/qa/brands27/kylin_snapshot.py:/compare.py:ro" \
+            ming-archive-compare python3 -IB /compare.py verify > "$RUNNER_TEMP/verified-index.json"
+          jq -e '.comparison_complete and .consistent_with_packaged_key and .applications_fetched==0 and
+             .independently_trusted==false and .publisher_authorization==false and .repository_added==false' \
+             "$RUNNER_TEMP/verified-index.json" >/dev/null
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming27-kylin-index
+          path: ${{ runner.temp }}/verified-index.json
+          if-no-files-found: warn
+          retention-days: 14

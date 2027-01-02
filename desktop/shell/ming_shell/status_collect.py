@@ -27,7 +27,7 @@
 #         —— 两者都没有就显示"未知"。
 #   电池：/sys/class/power_supply/*/type == "Battery" → capacity + status
 #         —— 台式机没有该目录 = 无电池 = 隐藏（契约 §2.2 show_battery 语义）。
-#   动作：Session1 D-Bus（Gio），**不**直接 systemctl/loginctl
+#   动作：由 ming-session 父进程提供 Session1 本地 IPC，保留独立的 D-Bus 适配器
 #         —— 契约 §2 第 246 行：本接口是唯一允许发起会话终止动作的入口。
 #
 # --- 轮询频率（"不要轮询狂转"）---
@@ -40,16 +40,19 @@
 # 或一次 pactl），并且 panel 侧"状态没变就不碰控件"（status_model.changed_slots）
 # 把重绘降到 0。想升级成信号推送时，只需替换本模块的 read_* 实现。
 import os
+import stat
 import subprocess
 import xml.etree.ElementTree as ElementTree
 
 from . import status_model
+from .levels27 import BACKLIGHT as BRIGHTNESS_SYSFS, read_control, write_control
+from .session27 import NativeSessionClient
 
 # 轮询间隔（毫秒）。改小之前请先读文件头"轮询频率"一节。
 NETWORK_POLL_MS = 2000
 VOLUME_POLL_MS = 2000
 BATTERY_POLL_MS = 30000
-# 会话探测（NameHasOwner + 内省）比网络慢一档：它是一次总线往返，
+# 会话探测（get_status）比网络慢一档：它是一次本地 IPC 往返，
 # 10 s 足够让"会话服务刚起来/刚挂掉"在菜单上及时反映出来。
 SESSION_POLL_MS = 10000
 
@@ -200,6 +203,7 @@ def _run_command(argv):
     try:
         completed = subprocess.run(
             argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            env={**os.environ, "LC_ALL": "C"},
             timeout=max(0.05, COMMAND_TIMEOUT_MS / 1000.0))
     except (OSError, subprocess.SubprocessError):
         return -1, ""
@@ -289,129 +293,24 @@ def read_volume(runner=None):
     return {"available": False, "reason": "；".join(reasons)}
 
 
-#: 音量写命令的超时（毫秒）。与采集同口径：pactl 在 broken pipe 上会卡住。
-VOLUME_WRITE_TIMEOUT_MS = 1500
+def _control_pair(result):
+    return result["ok"], result["reason"] or "%d%%" % result["level"]
 
 
 def set_volume(percent, runner=None, muted=None):
-    """把默认 sink 的音量设成 `percent`（0–100）。返回 (ok, detail)。
-
-    **为什么要写这块**：M7 之前音量只能读不能写 —— 顶栏显示音量，
-    但按音量键什么都不发生（WM 没 grab XF86，shell 也没写任何东西）。
-    OSD 的实现必须有"真的改了音量"这一步，否则又是"显示成功但没做事"。
-
-    `muted is not None` 时顺带设静音状态（取消静音规则：音量 >0 就解静音）。
-    """
-    runner = runner or _run_command
-    try:
-        n = int(percent)
-    except (TypeError, ValueError):
-        return False, "音量不是数字：%r" % (percent,)
-    n = 0 if n < 0 else (100 if n > 100 else n)
-
-    if muted is not None:
-        rc, out = runner(["pactl", "set-sink-mute", "@DEFAULT_SINK@",
-                          "1" if muted else "0"])
-        if rc != 0:
-            return False, "pactl set-sink-mute 失败（rc=%d）" % rc
-
-    rc, out = runner(["pactl", "set-sink-volume", "@DEFAULT_SINK@", "%d%%" % n])
-    if rc == 0:
-        return True, "%d%%" % n
-
-    # pactl 不可用 → 退 wpctl（纯 PipeWire）。wpctl 用 0.0–1.0 的小数。
-    rc2, _out2 = runner(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@",
-                         "%.2f" % (n / 100.0)])
-    if rc2 == 0:
-        return True, "%d%% via wpctl" % n
-    return False, "pactl(rc=%d) 与 wpctl(rc=%d) 都失败" % (rc, rc2)
+    return _control_pair(write_control("volume", percent, runner, muted=muted))
 
 
 def set_muted(muted, runner=None):
-    """设置默认 sink 的静音状态。返回 (ok, detail)。"""
-    runner = runner or _run_command
-    rc, _out = runner(["pactl", "set-sink-mute", "@DEFAULT_SINK@",
-                       "1" if muted else "0"])
-    if rc == 0:
-        return True, "muted=%r" % bool(muted)
-    rc2, _out2 = runner(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@",
-                         "1" if muted else "0"])
-    if rc2 == 0:
-        return True, "muted=%r via wpctl" % bool(muted)
-    return False, "pactl(rc=%d) 与 wpctl(rc=%d) 都失败" % (rc, rc2)
-
-
-#: 亮度写路径：先试 sysfs（需要 root 或 video 组），再试 brightnessctl。
-BRIGHTNESS_SYSFS = "/sys/class/backlight"
+    return _control_pair(write_control("volume", None, runner, muted=muted))
 
 
 def read_brightness_percent(fs_root=BRIGHTNESS_SYSFS):
-    """读背光百分比 → int 或 None（无背光设备返回 None）。
-
-    **为什么口径是百分比而不是原始值**：不同机器的 max_brightness 差很多
-    （937 / 1200 / 15000…），契约 §1.6 的 `brightness` kind 是 0–100。
-    """
-    import os as _os
-    try:
-        entries = sorted(_os.listdir(fs_root))
-    except OSError:
-        return None
-    for name in entries:
-        base = _os.path.join(fs_root, name)
-        try:
-            with open(_os.path.join(base, "max_brightness")) as fp:
-                mx = int(fp.read().strip())
-            with open(_os.path.join(base, "brightness")) as fp:
-                cur = int(fp.read().strip())
-        except (OSError, ValueError):
-            continue
-        if mx <= 0:
-            continue
-        pct = int(round(cur * 100.0 / mx))
-        return max(0, min(100, pct))
-    return None
+    return read_control("brightness", fs_root=fs_root)["level"]
 
 
 def set_brightness_percent(percent, runner=None, fs_root=BRIGHTNESS_SYSFS):
-    """把背光设成 `percent`（0–100）。返回 (ok, detail)。
-
-    **写失败是常态**（sysfs 通常要 root）：所以退化到 `brightnessctl`，
-    再失败就如实返回 False —— **不要假装调成了**。
-    """
-    import os as _os
-    try:
-        n = int(percent)
-    except (TypeError, ValueError):
-        return False, "亮度不是数字：%r" % (percent,)
-    n = 0 if n < 0 else (100 if n > 100 else n)
-
-    errors = []
-    try:
-        for name in sorted(_os.listdir(fs_root)):
-            base = _os.path.join(fs_root, name)
-            try:
-                with open(_os.path.join(base, "max_brightness")) as fp:
-                    mx = int(fp.read().strip())
-            except (OSError, ValueError):
-                continue
-            if mx <= 0:
-                continue
-            raw = int(round(mx * n / 100.0))
-            try:
-                with open(_os.path.join(base, "brightness"), "w") as fp:
-                    fp.write("%d\n" % raw)
-                return True, "sysfs %d%%" % n
-            except OSError as exc:
-                errors.append("sysfs: %s" % exc)
-    except OSError as exc:
-        errors.append("listdir: %s" % exc)
-
-    runner = runner or _run_command
-    rc, _out = runner(["brightnessctl", "set", "%d%%" % n])
-    if rc == 0:
-        return True, "brightnessctl %d%%" % n
-    errors.append("brightnessctl rc=%d" % rc)
-    return False, "；".join(errors)
+    return _control_pair(write_control("brightness", percent, runner, fs_root=fs_root))
 
 
 # ---------------------------------------------------------------------------
@@ -494,28 +393,34 @@ def issue_token(directory=None, token_text=None):
     """
     directory = directory or tokens_dir()
     text = token_text or new_token_text()
-    try:
-        os.makedirs(directory, mode=0o700, exist_ok=True)
-        os.chmod(directory, 0o700)
-    except OSError as exc:
-        return None, "建 token 目录失败：%s" % exc
-    path = os.path.join(directory, text)
-    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
-    if hasattr(os, "O_NOFOLLOW"):
-        flags |= os.O_NOFOLLOW
-    try:
-        fd = os.open(path, flags, 0o600)
-    except OSError as exc:
-        return None, "创建 token 文件失败：%s" % exc
+    if not text or os.path.basename(text) != text or text in (".", ".."):
+        return None, "创建 token 文件失败"
     try:
         try:
-            os.fchmod(fd, 0o600)
-        except OSError:
+            os.mkdir(directory, mode=0o700)
+        except FileExistsError:
             pass
-        os.write(fd, b"")
+        directory_fd = os.open(directory, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        return None, "建 token 目录失败"
+    try:
+        info = os.fstat(directory_fd)
+        if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
+            return None, "确认凭证目录权限异常"
+        with os.scandir(directory_fd) as entries:
+            if any(i >= 256 for i, _ in enumerate(entries, 1)):
+                return None, "确认凭证数量已达上限"
+        flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW
+        fd = os.open(text, flags, 0o600, dir_fd=directory_fd)
+        try:
+            os.fchmod(fd, 0o600)
+        finally:
+            os.close(fd)
+    except OSError:
+        return None, "创建 token 文件失败"
     finally:
-        os.close(fd)
-    return text, "token 已签发：%s" % path
+        os.close(directory_fd)
+    return text, "token 已签发"
 
 
 # ---------------------------------------------------------------------------
@@ -740,7 +645,7 @@ class StatusCollector:
                  token_directory=None, login1=None):
         self.fs = fs or RealFS()
         self.runner = runner or _run_command
-        self.session = session or SessionClient()
+        self.session = session if session is not None else NativeSessionClient()
         self.login1 = login1 or Login1Client()
         self.show_battery = bool(show_battery)
         self.low_pct = int(low_pct)
@@ -762,7 +667,7 @@ class StatusCollector:
 
     def volume(self):
         try:
-            return read_volume(self.runner)
+            return read_control("volume", self.runner)
         except Exception as exc:                 # noqa: BLE001
             return {"available": False, "reason": "采集异常：%s" % exc}
 
@@ -782,6 +687,15 @@ class StatusCollector:
 
     def session_state(self):
         return self._session_raw
+
+    def accept_ready_session(self, baseline, reply):
+        """Apply a read-only probe only if a newer poll has not replaced it."""
+        if (self._session_raw is not baseline or not isinstance(reply, dict)
+                or reply.get("reachable") is not True or not isinstance(reply.get("methods"), list)):
+            return None
+        self._session_raw = dict(reply)
+        return status_model.menu_view(self._session_raw, self._battery_raw, low_pct=self.low_pct,
+                                      critical_pct=self.critical_pct, power_raw=self._power_raw)
 
     def probe_power(self):
         """查 logind 的 CanSuspend/CanHibernate（契约 §7.2：只决定按钮可用性）。"""
@@ -827,6 +741,8 @@ class StatusCollector:
         method = self.method_for(key)
         if method is None:
             return False, "未知的菜单动作：%r" % (key,)
+        if isinstance(self.session, NativeSessionClient):
+            return self.session.dispatch(method, issue_token)
         token = None
         if method in status_model.TOKEN_REQUIRED_METHODS:
             token, detail = issue_token(self.token_directory)

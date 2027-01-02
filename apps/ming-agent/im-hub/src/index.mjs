@@ -3,6 +3,8 @@ import { BindingDO } from './binding-do.mjs';
 import { WorkspaceDO, bodyJson } from './workspace-do.mjs';
 import { constantTimeEqual, requestToken, validId } from './protocol.mjs';
 import { conversationName, verifyImSessionToken } from './session-auth.mjs';
+import { androidDownload } from './android-download.mjs';
+import { filePathPattern } from './workspace-files.mjs';
 
 function jsonError(status, code, message) { return Response.json({error: code, message}, {status}); }
 const seoulPlacement = { locationHint: 'apac-ne' };
@@ -18,6 +20,7 @@ async function principal(request, env) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === '/downloads/ming-assistant.apk') return androidDownload(request);
     if (url.pathname === '/' || (!url.pathname.startsWith('/api/') && url.pathname !== '/ws' && url.pathname !== '/relay')) {
       return env.ASSETS?.fetch(request) ?? new Response('Ming IM Hub');
     }
@@ -58,7 +61,11 @@ export default {
       }
     }
     const workspacePaths = new Set(['/ws', '/api/sessions', '/api/hosts', '/api/history', '/api/workspace', '/api/workspace/action', '/api/relay/sync', '/api/feedback']);
-    if (workspacePaths.has(url.pathname)) {
+    const fileRequest = filePathPattern.test(url.pathname);
+    if (fileRequest && (!identity.scope || !request.headers.get('Authorization')?.startsWith('Bearer '))) {
+      return jsonError(401, 'unauthorized', '附件需要有效的 SCA 会话。');
+    }
+    if (workspacePaths.has(url.pathname) || fileRequest) {
       if (url.pathname === '/api/feedback' && identity.scope !== 'im:connect') {
         return jsonError(403, 'forbidden', '问题反馈需要用户会话。');
       }

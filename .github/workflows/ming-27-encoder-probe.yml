@@ -1,0 +1,43 @@
+name: Ming 27 CPU video recording controls
+on:
+  push:
+    branches: [codex/ming-os-27-rc2]
+    paths: ['tools/qa/encode27/request']
+permissions:
+  contents: read
+jobs:
+  encoder:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-rc2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check package source and set up a synthetic offline encoder experiment
+        run: |
+          set -euo pipefail
+          echo '0e04fccb91909e3d751c6a27d31f7b19a1645c6d807ab0f82a71cfc2d084e032  apps/ming-recorder/lib/encoder.py' | sha256sum -c
+          mkdir -m700 "$RUNNER_TEMP/encoder-proof"
+          docker build -t ming27-encoder-only - <<'DOCKER'
+          FROM debian:13
+          RUN apt-get -o Acquire::Retries=3 update -qq && DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -yqq --no-install-recommends \
+              python3 python3-pil qemu-user ffmpeg gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good
+          DOCKER
+      - name: Exercise the packaged command without a display, home directory, media or network
+        run: |
+          set -euo pipefail
+          timeout -k 10s 11m docker run --init --rm --network=none --cap-drop=ALL --security-opt=no-new-privileges \
+            --user "$(id -u):$(id -g)" -e HOME=/tmp \
+            -v "$PWD/tools/vm27/playback_proof.py:/lab/playback_proof.py:ro" \
+            -v "$PWD/apps/ming-recorder/lib/encoder.py:/source/encoder.py:ro" \
+            -v "$PWD/tools/qa/encode27:/check:ro" -v "$RUNNER_TEMP/encoder-proof:/proof" \
+            ming27-encoder-only python3 -IBu /check/check.py
+          jq -e '.collection_complete==true and (.results|length)==12' "$RUNNER_TEMP/encoder-proof/encode.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ming27-offline-encode
+          path: ${{ runner.temp }}/encoder-proof/encode.json
+          retention-days: 7
+          if-no-files-found: warn

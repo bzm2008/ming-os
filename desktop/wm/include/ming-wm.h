@@ -18,6 +18,7 @@
 #include <stdint.h>
 
 #include <xcb/xcb.h>
+#include "window-motion.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -41,6 +42,7 @@ extern "C" {
 #define MING_FRAME_LEFT     1
 #define MING_FRAME_RIGHT    1
 #define MING_FRAME_TOP     28
+extern int ming_frame_height; /* Fixed per session before the first window. */
 #define MING_FRAME_BOTTOM   1
 
 /* DE-MING-2650 P2-5：自适应 CSD 判定的抖动观察窗口与阈值。
@@ -61,15 +63,7 @@ extern "C" {
 /* 省略号 U+2026（超长标题截断时追加）。 */
 #define MING_TEXT_ELLIPSIS  0x2026u
 
-/* 标题栏文字颜色（近似取 ming-ui-tokens：text=#1B2320 / muted=#5B6B64）。
- * 标题栏底色是深色 #2E3440，token 的深色文字在深底上不可读，因此取
- * 同一套 Ming Mint 色系里对比度足够的浅色变体并在此注明来源：
- *   焦点窗口   #F2F7F5 ≈ tokens["surface_elevated"] #FBFDFB 向 surface_subtle 靠
- *   非焦点窗口 #A9B7B1 ≈ tokens["muted"] #5B6B64 提亮到深底可读
- * 硬编码是刻意的：合成器不链接 libming-ui（那是 GTK 侧共享库），
- * M3 接入 tokens 生成的头文件后这两行会被替换。 */
-#define MING_TB_TEXT_FOCUSED  0xF2F7F5u
-#define MING_TB_TEXT_UNFOCUSED 0xA9B7B1u
+
 
 /* 契约 §2.5/§2.6：工作区默认数量。 */
 #define MING_DEFAULT_DESKTOPS 4
@@ -111,6 +105,7 @@ enum ming_wm_exit_code {
     XN(NET_DESKTOP_GEOMETRY)                                     \
     XN(NET_DESKTOP_VIEWPORT)                                     \
     XN(NET_CLOSE_WINDOW)                                         \
+    XN(NET_WM_MOVERESIZE)                                       \
     XN(NET_MOVERESIZE_WINDOW)                                    \
     XN(NET_RESTACK_WINDOW)                                       \
     XN(NET_REQUEST_FRAME_EXTENTS)                                \
@@ -163,6 +158,7 @@ enum ming_wm_exit_code {
     XN(NET_WM_STRUT_PARTIAL)                                     \
     XN(NET_WM_PID)                                               \
     XN(NET_WM_ICON)                                              \
+    XN(NET_WM_ICON_GEOMETRY)                                     \
     XN(NET_WM_USER_TIME)                                         \
     XN(NET_WM_USER_TIME_WINDOW)                                  \
     XN(NET_WM_OPAQUE_REGION)                                     \
@@ -179,9 +175,11 @@ enum ming_wm_exit_code {
      * wm.c 的 client_is_csd() 两个判定恒为 false，所有 CSD 应用被多套 28px 外框。 */ \
     XN(MOTIF_WM_HINTS)                                            \
     XN(GTK_FRAME_EXTENTS)                                         \
+    XN(GTK_APPLICATION_ID)                                        \
     XRAW(UTF8_STRING)                                             \
     /* --- EWMH（带 _NET_ 前缀）--- */ \
     XN(NET_WM_PING)                                              \
+    XN(MING_WM_HUNG)                                              \
     XN(NET_WM_CM_S0)                                             \
     XN(NET_WM_BYPASS_COMPOSITOR)                                 \
     /* --- WM 选择所有者（契约 §4.1 D2：--replace 的接管握手）---
@@ -339,6 +337,7 @@ void geometry_apply_size_hints(int32_t *w, int32_t *h,
 
 /* 契约 §6.2：把矩形约束在给定屏幕内（窗口不越界，T-MON-04/06）。 */
 ming_rect_t geometry_clamp_to_screen(const ming_rect_t *rect, const ming_rect_t *screen);
+bool geometry_center_initial(ming_rect_t *client, const ming_rect_t *area);
 
 /* ---------------------------------------------------------------------------
  * strut.c —— _NET_WM_STRUT(_PARTIAL) 的收集与汇总（纯逻辑，无 X 依赖）
@@ -734,8 +733,17 @@ const char *composite_profile_name(void);
 bool composite_is_active(void);
 /* 合成器主循环钩子：由 wm_run 在事件轮空闲时调用（damage 合并 + 60fps 节流）。 */
 void composite_poll(void);
+/* 毫秒，空闲时不改变主循环的维护定时器。 */
+int composite_wait_ms(int idle_ms);
+void composite_note_configure(xcb_window_t win, xcb_window_t below, bool unsafe_bounds);
+void composite_invalidate_layout(void);
+void composite_focus_frame(xcb_window_t frame, const char *settings_path);
+void composite_transition(xcb_window_t top, ming_motion_kind_t kind, const ming_rect_t *monitor,
+                          const ming_rect_t *icon, const char *settings_path, bool framed);
+void composite_prepare_close(xcb_window_t frame, const char *settings_path);
+void composite_end_motion(void);
 /* 合成器：管理/放弃一个客户端窗口（wm.c 的 manage/unmanage 调用）。 */
-void composite_track_window(xcb_connection_t *c, xcb_window_t win, bool tracked);
+void composite_track_window(xcb_connection_t *c, xcb_window_t win, bool tracked, bool local_csd);
 /* 合成器：窗口几何/映射/全屏状态同步（wm.c 在几何变化后调用）。 */
 void composite_update_window(xcb_connection_t *c, xcb_window_t win,
                              const ming_rect_t *geom, bool mapped, bool fullscreen);
@@ -758,6 +766,7 @@ void composite_set_showing_desktop_hidden(xcb_connection_t *c, xcb_window_t win,
  * Configure/Circulate/Unmap/Destroy/Damage）→ 下一帧重建绘制序列。
  * OR 窗口不进 manage 流程，这是合成器看见它们的唯一入口（DE-MING-2650）。 */
 void composite_note_root_change(void);
+void composite_note_popup_change(xcb_window_t win);
 /* 合成器：连接断开前释放全部离屏资源（离屏 pixmap/picture/damage）。 */
 void composite_shutdown(void);
 
@@ -772,6 +781,11 @@ void composite_wallpaper_fit_rect(const char *fit, int32_t img_w, int32_t img_h,
                                   ming_rect_t *out);
 /* 帧预算（60fps 节流；可注入时钟单测）。 */
 bool composite_frame_budget(uint64_t *last_ms, uint64_t now_ms);
+int composite_frame_wait(uint64_t last_ms, uint64_t now_ms);
+bool composite_intersects(const ming_rect_t *a, const ming_rect_t *b);
+bool composite_motion_allowed(const char *text);
+#define MING_FOCUS_TRANSITION_MS 160u
+unsigned composite_focus_step(unsigned level, bool gain, uint64_t elapsed);
 /* 壁纸路径解析（"default"/相对 → assets 默认壁纸；绝对路径原样）。 */
 char *composite_wallpaper_path(const char *config_value, const char *assets_dir);
 /* settings.json 两层键的字符串/布尔值提取（零依赖 JSON 读取）。 */
@@ -803,7 +817,7 @@ typedef struct ming_text_renderer ming_text_renderer_t;
 /* 初始化：fontconfig 选字体（Noto Sans CJK SC 优先）→ FreeType 建 face →
  * 建 A8 glyphset。返回 NULL 表示文字渲染不可用（标题栏退化为无文字，
  * 不影响 WM 其它功能；日志会写明原因）。 */
-ming_text_renderer_t *ming_text_init(xcb_connection_t *c, uint8_t win_depth);
+ming_text_renderer_t *ming_text_init(xcb_connection_t *c, uint8_t win_depth, unsigned font_px);
 /* 释放 glyphset / picture / FreeType / fontconfig 资源。 */
 void ming_text_shutdown(ming_text_renderer_t *tr);
 /* 在窗口 win 上绘制 UTF-8 文本（基线坐标），返回绘制的像素宽度。
@@ -884,7 +898,7 @@ typedef struct {
 
 void ming_press_plan(ming_hit_t hit, bool can_drag, ming_press_plan_t *out);
 
-/* ICCCM 4.1.7：声明了 WM_TAKE_FOCUS 的客户端走 ClientMessage，否则强设 input focus。 */
+/* ICCCM 4.1.7：WM_TAKE_FOCUS 决定是否发送消息，InputHint 另行判定。 */
 typedef enum {
     MING_FOCUS_SET_INPUT = 0,   /* xcb_set_input_focus */
     MING_FOCUS_SEND_TAKE_FOCUS  /* 发 WM_TAKE_FOCUS ClientMessage */

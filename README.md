@@ -1,188 +1,69 @@
-# Ming OS 26.3.2 Home Edition
+# 铭 OS 27 · 青岚流光（Ming OS）
 
-Ming OS is a Debian 13 / Trixie based Chinese desktop system for older PCs, family machines, and users who prefer buttons over terminal commands. The current candidate release is `26.3.2`, focused on reliable BIOS/UEFI boot, a branded installer, Chinese defaults, old 64-bit PC compatibility, and a small but polished desktop experience.
+**简体中文** | [繁體中文](README.zh-TW.md) | [English](README.en.md)
 
-开发者请先阅读 [Ming OS 开发者全方位手册](docs/MING_OS_DEVELOPER_GUIDE.md)，其中包含仓库结构、分支边界、构建续跑、安全约束、测试门禁和发布验收流程。
+**让老电脑重新好用，也让 Linux 更适合中文用户。**
 
-## Current Release
+铭 OS 是基于 Debian 13（Trixie）的开源桌面操作系统。我们希望即使是一台十几年前的电脑，也能拥有轻快、整洁、美观的桌面，日常操作不必依赖终端。
 
-| Item | Value |
+[官方网站 / 下载](https://ming.sca-hub.cn/) · [最新正式版本与校验信息](https://ming.sca-hub.cn/api/onion-update/iso-release?channel=stable) · [发行与源码](https://github.com/bzm2008/ming-os/releases) · [问题反馈](https://github.com/bzm2008/ming-os/issues)
+
+## 认识铭 OS 27
+
+- **轻量而美观**：自研 Ming 桌面、窗口管理器和设置中心，支持三段式、经典菜单式及一体式 Dock，提供随设备能力调整的动效与透明效果。
+- **为中文日常使用设计**：中文界面、拼音输入、图形化设置、驱动诊断、应用商店和文件管理；优先关注国内用户真正需要的软件和官方软件渠道。
+- **多盘统一管理**：统一入口浏览和管理存储设备，减少在不同盘符之间来回查找的麻烦；实际文件分配受设备与存储设置约束。
+- **系统应用与 AI**：内置铭荼助手、浏览器、文件管理、办公、录屏、截图、音乐等应用。铭荼支持 Scallion 账户授权；第三方服务和应用的可用性以对应版本和授权为准。
+- **安全更新**：支持 A/B 双槽更新与回退；OSTree 增量更新用于适用的升级路径。系统更新尽可能保持用户文件、应用状态和设置，首次引导不会因正常升级反复出现。
+- **照顾旧设备**：兼顾传统 BIOS 和 UEFI 引导，提供无线网络、声音、显示、打印及其他硬件诊断入口。具体设备仍取决于 Linux 驱动与固件支持。
+
+## 下载与安装
+
+| 项目 | 说明 |
 | --- | --- |
-| Version | 26.3.2 Home Edition |
-| Base | Debian 13 / Trixie |
-| Kernel | Debian 6.12 LTS family in the current ISO |
-| Desktop | Xfce + Plank Dock + Ming desktop tools |
-| ISO | `ming-os-26.3.2-home-amd64.iso` |
-| Size | Build output TBD |
-| SHA256 | Build output TBD |
-| CPU target | Debian amd64 baseline; old 64-bit CPUs without AVX2 remain in scope |
-| 32-bit status | Deferred; no i386 ISO in this release |
+| 当前产品系列 | 铭 OS 27 · 青岚流光 |
+| 系统基础 | Debian 13 / Trixie |
+| 内核 | Linux 6.12 LTS 系列 |
+| 正式安装镜像 | amd64（64 位 x86，Intel / AMD） |
+| 引导方式 | 传统 BIOS / Legacy 与 UEFI |
+| 硬盘空间 | 27.0.2 双槽安装最低 28 GiB；27.0.3 候选已验收 26 GiB（包含标称 28 GB 磁盘）。以官网当前镜像的安装器要求为准，建议预留更多空间用于应用和文件。 |
 
-Official download:
+1. 在 [官方网站](https://ming.sca-hub.cn/) 选择最新正式版。支持 R2 直连及网页种子等下载方式，以官网显示为准。
+2. 下载后核对官方提供的 SHA-256，使用 Rufus、Ventoy 等工具制作启动 U 盘。
+3. 从 U 盘进入 Live 桌面体验，确认显示、网络和输入设备等，再启动图形化安装器。
+4. 选择目标磁盘或受支持的手动分区方式。安装前请备份重要文件，尤其是已有 Windows/Linux 的磁盘。
+5. 安装完成后移除 U 盘，重启进入系统，按首次设置向导配置。
 
-```text
-https://ming.scallion.uno/iso/ming-os-26.3.2-home-amd64.download
-```
+正式版号、镜像下载地址、文件大小和 SHA-256 统一以 [稳定发布清单](https://ming.sca-hub.cn/api/onion-update/iso-release?channel=stable) 为准，不在 README 写死历史镜像链接。32 位 x86、ARM64 及其他架构不应使用 amd64 ISO，相关适配另行发布。
 
-OTA endpoint:
+## 更新与恢复
 
-```text
-https://ming.scallion.uno/api/onion-update/check?version=26.2.0&channel=stable
-```
+已安装用户可在 **设置中心 → 系统更新** 检查并安装官方更新。旧版本可能按照官方兼容路径逐步升级，不必自行跳过中间版本或关闭完整性检查。
 
-GitHub release:
+27.0.3 的发布候选增加了离线更新包检查、R2 与种子下载的切换/恢复，以及 Scallion 账户找回与故障自动回退等改进；这些功能须在相应正式版本发布后使用。离线更新必须使用官方签名的更新包，并以系统提示为准，不能将任意 ISO 当作可直接覆盖安装的更新。
 
-```text
-https://github.com/bzm2008/ming-os/releases/tag/v26.3.2
-```
+密码找回需要提前完成设置。升级到支持 Scallion 账户找回的版本后，趁能够正常登录时绑定这台设备，并妥善保存离线恢复码。
 
-## What Ming OS Is
+## 应用与硬件兼容
 
-- A complete desktop system, not just a theme pack.
-- A Chinese-friendly daily-use system for older 64-bit hardware.
-- A button-first interface that hides command-line complexity behind clear controls.
-- A branded installer and installed system, so users do not feel they installed plain Debian.
-- A system line that prioritizes bootability, installation success, and easy support diagnostics.
+应用商店区分官方 Linux 软件包、官方网页入口及需要继续验证的应用。不会将仅有 Windows/macOS 版本的应用宣传为 Linux 原生版本，也不会把第三方音乐平台的网页入口当成已实现的平台内播放。
 
-## 26.3.2 Highlights
+铭 OS 面向旧电脑，但不同显卡、无线网卡、打印机、触控和指纹设备的支持程度取决于具体型号。可通过设置中心的兼容报告和硬件诊断查看实际状态。发现问题时，建议提供系统版本、设备型号、故障截图和脱敏诊断信息，便于复现。
 
-- Repaired the ISO boot chain and requires BIOS, UEFI, Rufus, Ventoy, and desktop checks before release.
-- Keeps BIOS/Legacy and UEFI El Torito boot entries in the ISO.
-- Removes problematic GRUB `splash` / `install` kernel parameters while keeping the Ming installer session marker.
-- Uses a stable ISO volume label: `MING_OS_2632`.
-- Points Calamares `unpackfs.conf` at `/run/ming-installer/filesystem.squashfs`.
-- Defaults installer locale/timezone to Chinese usage, including Asia/Shanghai behavior.
-- Uses Microsoft Edge as the default browser through a stable Ming launcher.
-- Enables Fcitx5 pinyin input by default for GTK, Qt, and X11 applications.
-- Hardens Wi-Fi and Bluetooth support with NetworkManager, wpa_supplicant, ModemManager, BlueZ, Blueman, RF kill unblocking, and broad firmware coverage.
-- Keeps the desktop installer branded as Ming OS instead of Debian.
-- Publishes OTA metadata only after the final ISO size and SHA256 are known.
-- Keeps older 64-bit CPUs such as first/second/third-generation i3/i5 and E3 V1/V2 class machines in the support target.
+## 开发与贡献
 
-## Core Experience
+Ming OS 源码按照 [GPL-3.0](LICENSE) 发布，第三方组件遵循各自许可证。正式镜像在官网分发，GitHub Releases 保留源码与发行材料。
 
-- Dock-centered workflow with the top taskbar removed.
-- Ming Settings as the main control center for common user actions.
-- App library and desktop entries designed for users who prefer visible buttons.
-- Microsoft Edge is the default browser entry on the desktop and Dock.
-- Android-like desktop folders for grouping applications.
-- All Disks entry to reduce anxiety around separate C/D-style partitions.
-- Network, driver, printer, and diagnostic tools grouped in Settings rather than scattered on the desktop.
-- Low-memory strategy with zram, lighter effects, cleanup helpers, and optional WeChat/WPS installers instead of preinstalling them.
-- OTA update flow with readable status, checksum, size, and error messages.
+- [开发者手册](docs/MING_OS_DEVELOPER_GUIDE.md)
+- [贡献指南](CONTRIBUTING.md) · [安全问题报告](SECURITY.md)
+- [27.0.2 正式发行源码及材料](https://github.com/bzm2008/ming-os/releases/tag/ming-os-27.0.2-sources-9bf7a20f919e)
+- [27 系桌面和升级技术文档（27.0.2 源码快照）](https://github.com/bzm2008/ming-os/blob/9bf7a20f919e00005965d8754c2124c396be555e/docs/build/ming-27-qinglan.md)
+- [27.0.3 候选完整镜像验收](https://github.com/bzm2008/ming-os/actions/runs/53295079072)
 
-## Install
+请以具体版本对应的源码和构建文档为准。默认分支中的历史构建脚本不一定与 27 系正式镜像一致。提交代码前先运行对应的单元和契约测试，涉及安装、升级或权限的改动需补充真机或虚拟机验收；不得提交密钥、凭据及用户隐私数据。
 
-For most users, download the ISO from the official website and write it with Rufus, Ventoy, or `dd`.
+欢迎在 [Issues](https://github.com/bzm2008/ming-os/issues) 提交可复现的反馈，或通过 Pull Request 参与改进。
 
-The one-click blank-disk A/B installation requires at least a 32 GiB disk. It creates two root slots, a shared `/boot`, and a separate `/home`; disks larger than 32 GiB provide more room for applications and user data.
+---
 
-The installer also offers a traditional BIOS/MBR A/B mode for older machines. Boot the ISO in Legacy/CSM mode to use it; the target disk is created with an `msdos` partition table, shared `/boot`, two root slots, and `/home`, and it keeps the same major OTA and rollback contract as GPT installs.
-
-Supported test paths:
-
-- Rufus ISO mode
-- Rufus DD mode
-- Ventoy Live boot
-- VirtualBox DVD boot
-- Direct disk write with `dd`
-
-```bash
-sudo dd if=ming-os-26.3.2-home-amd64.iso of=/dev/sdX bs=4M status=progress conv=fsync
-```
-
-Live/installer mode should enter the Ming OS installer without stopping at a Debian-branded desktop or a username/password prompt. If an old machine fails, record whether it stops before GRUB, at GRUB, while loading the kernel, or inside Calamares.
-
-## OTA
-
-Normal users should click the desktop update button. Advanced users can still use:
-
-```bash
-onion-update check
-onion-update download
-sudo onion-update install
-```
-
-### Already installed Ming OS 26.4.1 or earlier: run one update
-
-Images built before 2026-10-05 shipped **without a window manager** (`xfwm4`).
-On such an installation the desktop has no window decorations, windows cannot be
-dragged by their title bar, clicking a window does not give it focus, and the
-Ming taskbar may never become visible.
-
-Run one update (the desktop update button, or `sudo onion-update install`) and
-then log out and back in. Patch-level updates install packages named in the
-signed manifest (`apt_packages`), which is how the window manager reaches
-already-installed systems; see `docs/ota/README.md`.
-
-Expected public OTA response:
-
-```json
-{
-  "version": "26.3.2",
-  "ready": true,
-  "status": "ready",
-  "download_url": "https://ming.scallion.uno/iso/ming-os-26.3.2-home-amd64.download",
-  "checksum": "09f8f8493a539b37ad1973e5cbcb74db138c33eb3c01fd77f0ee6ad1b61f220c",
-  "checksum_type": "sha256",
-  "size": 1984790528
-}
-```
-
-## GitHub Assets
-
-If the ISO is split for GitHub Release assets, merge the parts before writing to USB.
-
-```bash
-cat ming-os-26.3.2-home-amd64.iso.part* > ming-os-26.3.2-home-amd64.iso
-sha256sum -c ming-os-26.3.2-home-amd64.iso.sha256
-```
-
-Windows PowerShell:
-
-```powershell
-cmd /c copy /b ming-os-26.3.2-home-amd64.iso.part01+ming-os-26.3.2-home-amd64.iso.part02 ming-os-26.3.2-home-amd64.iso
-Get-FileHash ming-os-26.3.2-home-amd64.iso -Algorithm SHA256
-```
-
-The merged file must match the SHA256 generated after the final build.
-
-## Ming Tea GitHub collaboration and preview mirror
-
-Ming Tea desktop and Android packages use the signed update manifest in this order: Gitee, the GitHub `ming-tea-preview` channel, then the SCA production endpoint. When more than one signed source is reachable, the highest verified version wins, which lets GitHub carry a newer preview while Gitee remains the normal channel. The current `26.4.3-preview` package set can be published as a GitHub prerelease mirror after its production URLs and hashes have been checked:
-
-```bash
-node apps/ming-agent/bin/publish-github-preview.mjs state/release-26.4.3-preview
-```
-
-The publisher verifies `latest.json` with `assets/trusted-keys/ming-tea-update-public.pem`, checks every platform package, uploads a versioned GitHub Release with the four installers, and refreshes the `ming-tea-preview` channel with the signed manifest. It accepts a complete bundle in one directory or the repository's split layout, where the manifest and Windows package are under `state/release-26.4.3-preview` and the other packages are under `state/releases/26.4.3-preview`. It never needs or accepts a signing private key. The GitHub channel is a signed preview source and collaboration mirror, while the SCA URL remains the final direct fallback.
-
-Hosted coding agents can start from an issue, create a focused branch, run the pull request checks, and hand back a reviewable PR. See [`CONTRIBUTING.md`](CONTRIBUTING.md) and the pull request template for the exact workflow.
-
-```text
-09f8f8493a539b37ad1973e5cbcb74db138c33eb3c01fd77f0ee6ad1b61f220c
-```
-
-## Verification Status
-
-Required validation for the 26.3.2 ISO:
-
-- `xorriso -report_el_torito` shows BIOS and UEFI boot images.
-- `/live/vmlinuz` is a valid Linux kernel, not zeroed data.
-- BIOS isolinux and UEFI GRUB menus show Ming OS 26.3.2.
-- VirtualBox BIOS smoke test reaches the Ming OS 26.3.2 installer, installs, and reboots into the hard disk.
-- VirtualBox UEFI smoke test reaches the Ming OS 26.3.2 installer, installs, and reboots into the hard disk.
-
-Recommended remaining field tests:
-
-- Rufus ISO mode and DD mode on a first/second/third-generation Intel machine.
-- Ventoy on older BIOS machines.
-- A full install to a blank disk, followed by reboot into the installed system.
-- Desktop update button check from an older installed Ming/Onion version.
-
-## User Communication
-
-- Ming OS can run on low-memory machines, but optional WeChat/WPS installs may become the largest memory consumers.
-- The normal user path should be buttons, Settings, update UI, app folders, and graphical repair tools.
-- Command-line usage is for advanced support, not daily operation.
-- Current official release is Ming OS 26.3.2. Do not recommend older 26.2.x or failed 26.3.0-r builds to new users.
+**Ming OS 27** is a lightweight, Chinese-first desktop Linux distribution built on Debian 13. It focuses on older 64-bit PCs, an approachable native desktop, localized daily-use applications, and reliable system updates. Download the current public release and view release details on the [official website](https://ming.sca-hub.cn/).

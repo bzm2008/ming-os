@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+<symbol id="library" viewBox="0 0 24 24"><path d="M4 4V20M9 4V20M14 5L20 19"/></symbol>
+<symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></symbol>
+<symbol id="list" viewBox="0 0 24 24"><path d="M3 6h17M3 12h9M3 18h6M16 12l6 4-6 4z"/></symbol>
+<symbol id="album" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/><path d="M6 12q0-4 5-6"/></symbol>
+<symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+<symbol id="bars" viewBox="0 0 24 24"><path d="M3 10v4m5-8v12m4-15v18m5-14v10m4-7v4"/></symbol>
+<symbol id="more" viewBox="0 0 24 24"><path d="M5 12h.2m6.8 0h.2m6.8 0h.2" stroke-width="3.4"/></symbol>
+<symbol id="menu" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></symbol>
+<symbol id="settings" viewBox="0 0 24 24"><path d="M4 7h3m6 0h7M4 17h8m6 0h2"/><circle cx="10" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></symbol>
+<symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+<symbol id="play" viewBox="0 0 24 24"><path fill="currentColor" d="M6 4l13 8-13 8z"/></symbol>
+<symbol id="pause" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" stroke-width="4"/></symbol>
+<symbol id="prev" viewBox="0 0 24 24"><path fill="currentColor" d="M5 5v14M18 5L8 12l10 7z"/></symbol>
+<symbol id="next" viewBox="0 0 24 24"><path fill="currentColor" d="M19 5v14M6 5l10 7-10 7z"/></symbol>
+<symbol id="volume" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 9q3 3 0 6m3-9q6 6 0 12"/></symbol>
+<symbol id="mute" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zm13 0 6 6m0-6-6 6"/></symbol>
+<symbol id="loop" viewBox="0 0 24 24"><path d="M3 11V9q0-3 3-3h14m-3-3 3 3-3 3m4 4v2q0 3-3 3H4m3 3-3-3 3-3"/></symbol>
+<symbol id="one" viewBox="0 0 24 24"><path d="M3 11V8q0-3 3-3h14m-3-3 3 3-3 3m4 5v3q0 3-3 3H4m3 3-3-3 3-3m3-5 2-1v6"/></symbol>
+<symbol id="order" viewBox="0 0 24 24"><path d="M3 6h18M3 12h11M3 18h17m-3-3 3 3-3 3"/></symbol>
+<symbol id="shuffle" viewBox="0 0 24 24"><path d="M3 6h3c5 0 7 12 12 12h3m-3-3 3 3-3 3M3 18h3c5 0 7-12 12-12h3m-3-3 3 3-3 3"/></symbol>
+<symbol id="heart" viewBox="0 0 24 24"><path d="M12 21 3.8 13C-2 7 6 0 12 6c6-6 14 1 8.2 7Z"/></symbol>
+<symbol id="sources" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="6" rx="2"/><rect x="2" y="14" width="20" height="6" rx="2"/><path d="M6 7h1m-1 10h1"/></symbol>
+</svg>

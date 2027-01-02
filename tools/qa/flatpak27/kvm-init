@@ -1,0 +1,51 @@
+#!/bin/bash
+# PID 1 only in the private diskless lab. No device, account or data from a host.
+set -euo pipefail
+test $$ == 1 || exit 2
+export PATH=/usr/bin:/usr/sbin:/bin:/sbin LANG=C.UTF-8
+mkdir -p /dev /proc /sys /run
+if [[ ${1:-} != real-root ]]; then
+    mount -t devtmpfs devtmpfs /dev
+    exec </dev/console >/dev/console 2>&1
+    trap '/bin/busybox reboot -f' EXIT
+    # bubblewrap needs pivot_root support. A bare Linux initramfs cannot
+    # supply it. Use a normal tmpfs root in this diskless private VM.
+    mount -t proc proc /proc
+    mkdir /memory
+    mount -t tmpfs -o size=1750m tmpfs /memory
+    cp -a /bin /lib /lib64 /sbin /usr /opt /home /etc /root /var /lab /init /memory/
+    mkdir -p /memory/{dev,run,proc,sys,tmp}
+    cd /memory
+    mount --move /dev /memory/dev
+    mount --move /proc /memory/proc
+    mount --move . /
+    exec /usr/sbin/chroot . /init real-root
+fi
+trap '/bin/busybox reboot -f' EXIT
+mount -t sysfs sysfs /sys
+mount -t tmpfs tmpfs /run
+mkdir -p /dev/shm /dev/pts /run/dbus /tmp
+mount -t tmpfs tmpfs /dev/shm
+mount -t devpts devpts /dev/pts
+mount -t tmpfs -o mode=1777,size=1050m tmpfs /tmp
+# This initramfs has no udev daemon. Grant only the synthetic VM account
+# access to its private document portal, just as a normal user seat would.
+if [[ ! -c /dev/fuse ]]; then insmod /lab/fuse.ko*; fi
+test -c /dev/fuse
+chgrp sandboxuser /dev/fuse
+chmod g+rw /dev/fuse
+ip link set lo up
+hostname pkg-lab
+dbus-uuidgen --ensure
+dbus-daemon --system
+test "$(ls /sys/class/net)" = lo
+cd /lab
+if runuser -u sandboxuser -- env HOME=/home/sandboxuser timeout --kill-after=5s 170s \
+    bash tools/qa/flatpak27/offline.sh >/run/flatpak.log 2>&1; then
+    grep -E '^(PASS|DOC):' /run/flatpak.log
+    echo MING_FLATPAK_OK
+else
+    # Only diagnostics from trusted, synthetic test objects. Exclude ephemeral key data.
+    grep -viE 'GPG|gnupg|trustdb|^pub |^uid |fingerprint|[0-9a-fA-F]{40}' /run/flatpak.log | tail -32 || true
+    echo MING_FLATPAK_ERROR
+fi

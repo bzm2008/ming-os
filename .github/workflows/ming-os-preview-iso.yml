@@ -1,0 +1,334 @@
+name: Ming OS 26.4.5 internal preview ISO
+run-name: Internal preview non-stable, ${{ inputs.profile || 'release' }}, Xiahai omitted
+
+on:
+  push:
+    branches: ['codex/ming-os-2645-preview-*']
+    tags: ['v26.4.5-preview']
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: 'Build profile (internal preview, non-stable; Xiahai omitted)'
+        type: choice
+        required: true
+        default: release
+        options: [fast-test, release]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ming-os-preview-iso-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'bzm2008/ming-os'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      BUILD_PROFILE: ${{ inputs.profile || 'release' }}
+      EXPECTED_SHA: ${{ github.sha }}
+      EXPECTED_VERSION: '26.4.5-preview.1'
+      OTA_PUBLIC_KEY_FILE: assets/trusted-keys/ota-release.minisign.pub
+      OTA_PUBLIC_KEY_SHA256: a6b66e6d1c7891479ac30e9ef79691a7b036f122421941b966c8295ddf91798a
+      OFFICIAL_PUBLIC_KEY_SHA256: 624b170440d8819398594b2eb83cdebe410aa4376bc6c2760f84c7769adc0976
+      RELEASE_INPUTS: inputs/release-26.4.5-preview
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Initialize runner-local paths
+        run: echo "PREVIEW_ROOT=$RUNNER_TEMP/ming-os-2645-preview" >> "$GITHUB_ENV"
+
+      - name: Checkout exact event commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Validate checkout and pinned public inputs
+        run: |
+          set -Eeuo pipefail
+          mkdir -p "$PREVIEW_ROOT"/{output,logs,work}
+          exec > >(tee "$PREVIEW_ROOT/logs/preflight.log") 2>&1
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import subprocess
+
+          root = Path.cwd()
+          inputs = Path(os.environ['RELEASE_INPUTS'])
+          profile = os.environ['BUILD_PROFILE']
+          if profile not in {'fast-test', 'release'}:
+              raise SystemExit('Unsupported preview build profile')
+          script = (root / 'build_onion_os.sh').read_text()
+          for name, expected in [('MING_OS_VERSION', os.environ['EXPECTED_VERSION']),
+                                 ('MING_OS_BUILD_SUFFIX', 'preview1'),
+                                 ('ISO_VOLUME_ID', 'MING_OS_2645_PREVIEW')]:
+              match = re.search(r'^readonly ' + name + r'="([^"]+)"$', script, re.M)
+              if not match or match[1] != expected:
+                  raise SystemExit(f'Checkout must define {name}="{expected}" before building')
+          public_files = {
+              'ming-official.json', 'ming-official.json.minisig',
+              'ming-official-catalog.minisign.pub',
+              'ming-official-catalog.minisign.pub.sha256',
+          }
+          required = {str(inputs / name) for name in public_files}
+          # SHA256SUMS uses repository-relative paths for public inputs and vendor files.
+          tracked = set(subprocess.check_output(['git', 'ls-files', '-z']).decode().split('\0'))
+          manifest = inputs / 'SHA256SUMS'
+
+          def regular_tracked(relative):
+              path = Path(relative)
+              if path.is_absolute() or '..' in path.parts or relative not in tracked:
+                  raise SystemExit(f'Input must be a tracked repository-relative file: {relative}')
+              if any((root / parent).is_symlink() for parent in (path, *path.parents)):
+                  raise SystemExit(f'Input must not traverse a symlink: {relative}')
+              target = root / path
+              if not target.is_file() or target.stat().st_size == 0:
+                  raise SystemExit(f'Missing or empty public build input: {relative}')
+              return target
+
+          ota_key = regular_tracked(os.environ['OTA_PUBLIC_KEY_FILE'])
+          if hashlib.sha256(ota_key.read_bytes()).hexdigest() != os.environ['OTA_PUBLIC_KEY_SHA256']:
+              raise SystemExit('Repository OTA public key SHA256 mismatch')
+          entries = {}
+          rows = regular_tracked(str(manifest)).read_text().splitlines()
+          for row in rows:
+              match = re.fullmatch(r'([0-9a-fA-F]{64}) [ *](.+)', row)
+              if not match:
+                  raise SystemExit('Invalid SHA256SUMS row; use sha256sum with repository-relative paths')
+              digest, relative = match.groups()
+              if relative in entries:
+                  raise SystemExit(f'Duplicate pinned input: {relative}')
+              if relative != os.environ['OTA_PUBLIC_KEY_FILE'] and not relative.startswith((str(inputs) + '/', 'assets/vendor/')):
+                  raise SystemExit(f'Unexpected manifest input: {relative}')
+              path = regular_tracked(relative)
+              hasher = hashlib.sha256()
+              with path.open('rb') as stream:
+                  for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+                      hasher.update(chunk)
+              actual = hasher.hexdigest()
+              if actual != digest.lower():
+                  raise SystemExit(f'Pinned input SHA256 mismatch: {relative}')
+              entries[relative] = actual
+          if not required <= entries.keys():
+              raise SystemExit('Missing required SHA256SUMS entries: ' + ', '.join(sorted(required - entries.keys())))
+          key_name = str(inputs / 'ming-official-catalog.minisign.pub')
+          key_hash = (root / inputs / 'ming-official-catalog.minisign.pub.sha256').read_text().strip()
+          if key_hash.lower() != entries[key_name]:
+              raise SystemExit('Catalog public key hash anchor mismatch')
+          if entries[key_name] != os.environ['OFFICIAL_PUBLIC_KEY_SHA256']:
+              raise SystemExit('Catalog public key differs from pinned OFFICIAL_PUBLIC_KEY_SHA256')
+          catalog = json.loads((root / inputs / 'ming-official.json').read_text())
+          if not isinstance(catalog.get('applications'), list) or not catalog['applications']:
+              raise SystemExit('Signed official catalog must contain applications')
+          print(f'Pinned inputs verified; profile={profile}; signed catalog required')
+          PY
+          df -h "$PREVIEW_ROOT" | tee "$PREVIEW_ROOT/logs/disk-before.log"
+          available=$(df -B1 --output=avail "$PREVIEW_ROOT" | tail -n 1)
+          if (( available < 30 * 1024 * 1024 * 1024 )); then
+            echo '::error::ISO build requires 30 GiB free disk; use a runner with more space.'
+            exit 1
+          fi
+
+      - name: Install verification tools and verify required catalog
+        run: |
+          set -Eeuo pipefail
+          exec > >(tee "$PREVIEW_ROOT/logs/tools-and-signature.log") 2>&1
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends minisign xorriso squashfs-tools
+          minisign -Vm "$RELEASE_INPUTS/ming-official.json" \
+            -x "$RELEASE_INPUTS/ming-official.json.minisig" \
+            -p "$RELEASE_INPUTS/ming-official-catalog.minisign.pub"
+          PYTHONDONTWRITEBYTECODE=1 python3 - <<'PY'
+          import importlib.util
+          import json
+          import os
+          from pathlib import Path
+
+          inputs = Path(os.environ['RELEASE_INPUTS']).resolve()
+          spec = importlib.util.spec_from_file_location('ming_store_preview_preflight', 'assets/ming-store-core.py')
+          core = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(core)
+          # Use the real runtime verifier, including canonicalization and key anchoring.
+          provider = core.MingOfficialProvider(
+              catalog_root=inputs,
+              public_key_path=inputs / 'ming-official-catalog.minisign.pub',
+              public_key_sha256=(inputs / 'ming-official-catalog.minisign.pub.sha256').read_text().strip(),
+          )
+          applications = json.loads((inputs / 'ming-official.json').read_text())['applications']
+          if not applications:
+              raise SystemExit('Runtime provider preflight requires a nonempty official catalog')
+          for application in applications:
+              item = provider.resolve(application['app_id'])
+              if item['resolved_architecture'] != 'amd64' or item['resolved_version'] != application['version']:
+                  raise SystemExit('Runtime provider resolved an unexpected architecture/version')
+              print(f"Runtime provider verified: {item['app_id']} {item['resolved_version']}")
+          PY
+
+      - name: Build checkout HEAD in Debian 13
+        timeout-minutes: 150
+        run: |
+          set -Eeuo pipefail
+          # The source is read-only. All generated files stay on the runner temp filesystem.
+          docker run --rm --privileged --platform linux/amd64 \
+            --mount "type=bind,source=$GITHUB_WORKSPACE,target=/source,readonly" \
+            --mount "type=bind,source=$PREVIEW_ROOT/work,target=/var/tmp/ming-os-build" \
+            --mount "type=bind,source=$PREVIEW_ROOT/output,target=/output" \
+            -w /source -e BUILD_PROFILE -e EXPECTED_SHA -e RELEASE_INPUTS -e OTA_PUBLIC_KEY_FILE \
+            -e MING_OUTPUT_DIR=/output -e NODE_OPTIONS=--max-old-space-size=1536 \
+            debian:13-slim bash -Eeuo pipefail -c '
+              export LC_ALL=C DEBIAN_FRONTEND=noninteractive
+              . /etc/os-release
+              test "$VERSION_ID" = 13
+              apt-get update
+              apt-get install -y --no-install-recommends git ca-certificates python3 util-linux mount
+              git config --global --add safe.directory /source
+              test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+              test -z "$(git status --porcelain --untracked-files=all)"
+              export MING_OTA_RELEASE_PUBLIC_KEY_SOURCE="/source/$OTA_PUBLIC_KEY_FILE"
+              export MING_OFFICIAL_CATALOG_SOURCE="/source/$RELEASE_INPUTS/ming-official.json"
+              export MING_OFFICIAL_CATALOG_SIGNATURE_SOURCE="/source/$RELEASE_INPUTS/ming-official.json.minisig"
+              export MING_OFFICIAL_PUBLIC_KEY_SOURCE="/source/$RELEASE_INPUTS/ming-official-catalog.minisign.pub"
+              export MING_OFFICIAL_PUBLIC_KEY_SHA256="$(cat "/source/$RELEASE_INPUTS/ming-official-catalog.minisign.pub.sha256")"
+              export MING_SKIP_XIAHAI=1
+              bash build_onion_os.sh --profile "$BUILD_PROFILE" --fresh
+              test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+              test -z "$(git status --porcelain --untracked-files=all)"
+            ' 2>&1 | tee "$PREVIEW_ROOT/logs/build.log"
+
+      - name: Verify receipt and ISO trust inputs
+        run: |
+          set -Eeuo pipefail
+          exec > >(tee "$PREVIEW_ROOT/logs/verification.log") 2>&1
+          cd "$PREVIEW_ROOT/output"
+          sha256sum --check --strict SHA256SUMS
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import subprocess
+
+          output = Path.cwd()
+          source = Path(os.environ['GITHUB_WORKSPACE'])
+          inputs = source / os.environ['RELEASE_INPUTS']
+          profile = os.environ['BUILD_PROFILE']
+          version = os.environ['EXPECTED_VERSION']
+          images = list(output.glob('*.iso'))
+          receipts = list(output.glob('*.build.json'))
+          if len(images) != 1 or len(receipts) != 1:
+              raise SystemExit('Expected exactly one ISO and one build receipt')
+          image, = images
+          receipt = json.loads(receipts[0].read_text())
+          suffix = '' if profile == 'release' else '-fast-test'
+          if image.name != f'ming-os-{version}-home-amd64-preview1{suffix}.iso':
+              raise SystemExit('ISO filename does not match preview version/profile')
+          expected = {
+              'source_commit': os.environ['EXPECTED_SHA'], 'version': version,
+              'profile': profile, 'release_eligible': profile == 'release',
+              'xiahai_included': False, 'ota_release_key_present': True,
+              'iso_size': image.stat().st_size,
+          }
+          for field, value in expected.items():
+              if type(receipt.get(field)) is not type(value) or receipt[field] != value:
+                  raise SystemExit(f'Build receipt mismatch: {field}')
+          hasher = hashlib.sha256()
+          with image.open('rb') as stream:
+              for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+                  hasher.update(chunk)
+          digest = hasher.hexdigest()
+          if receipt.get('iso_sha256') != digest:
+              raise SystemExit('ISO SHA256 differs from build receipt')
+          if receipt.get('xiahai_sha256') != 'missing':
+              raise SystemExit('Preview must record omitted Xiahai as missing')
+          subprocess.run(['sha256sum', '--check', '--strict', str(image) + '.sha256'], check=True)
+          report = subprocess.run(
+              ['xorriso', '-indev', str(image), '-find', '/live/filesystem.squashfs',
+               '-exec', 'report_lba', '--'], check=True, capture_output=True, text=True)
+          matches = re.findall(r'File data lba:\s*0\s*,\s*(\d+)\s*,', report.stdout + report.stderr)
+          if len(matches) != 1:
+              raise SystemExit('Expected a single contiguous squashfs extent')
+          offset = int(matches[0]) * 2048
+
+          def iso_file(name):
+              return subprocess.check_output(
+                  ['unsquashfs', '-offset', str(offset), '-cat', str(image), name])
+
+          pairs = {
+              'etc/ming-update/ota-release.minisign.pub': source / os.environ['OTA_PUBLIC_KEY_FILE'],
+          }
+          pairs.update({
+              'etc/ming-os/store/ming-official-catalog.minisign.pub': inputs / 'ming-official-catalog.minisign.pub',
+              'usr/share/ming-os/store/catalog/ming-official.json': inputs / 'ming-official.json',
+              'usr/share/ming-os/store/catalog/ming-official.json.minisig': inputs / 'ming-official.json.minisig',
+          })
+          for name, path in pairs.items():
+              if iso_file(name) != path.read_bytes():
+                  raise SystemExit(f'ISO trust input mismatch: {name}')
+          actual = iso_file('etc/ming-os/store/ming-official-catalog.minisign.pub.sha256').decode().strip().lower()
+          expected_hash = hashlib.sha256((inputs / 'ming-official-catalog.minisign.pub').read_bytes()).hexdigest()
+          if actual != expected_hash:
+              raise SystemExit('ISO catalog key hash anchor mismatch')
+          identity = json.loads(iso_file('etc/ming-os-build.json'))
+          for field in ('source_commit', 'version'):
+              if identity.get(field) != expected[field]:
+                  raise SystemExit(f'ISO embedded build identity mismatch: {field}')
+          build_id = receipt.get('build_id', '')
+          if not re.fullmatch(r'2645-preview1-' + re.escape(os.environ['EXPECTED_SHA'][:12]) + r'-\d{8}T\d{6}Z', build_id):
+              raise SystemExit('Build receipt build_id mismatch')
+          if identity.get('build_id') != build_id:
+              raise SystemExit('ISO embedded build_id mismatch')
+          Path(os.environ['PREVIEW_ROOT'], 'logs', 'verified.txt').write_text(
+              f'Verified profile={profile}; release_eligible={profile == "release"}; Xiahai omitted=true\n')
+          print(f'Verified internal preview, non-stable; profile={profile}; Xiahai omitted=true')
+          PY
+
+      - name: Upload verified internal preview ISO
+        uses: actions/upload-artifact@v4
+        with:
+          name: ming-os-26.4.5-internal-preview-non-stable-no-xiahai-${{ env.BUILD_PROFILE }}-${{ github.sha }}
+          path: |
+            ${{ env.PREVIEW_ROOT }}/output/*.iso
+            ${{ env.PREVIEW_ROOT }}/output/*.sha256
+            ${{ env.PREVIEW_ROOT }}/output/SHA256SUMS
+            ${{ env.PREVIEW_ROOT }}/output/*.build.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+      - name: Summarize internal preview attempt
+        if: always()
+        env:
+          BUILD_STATUS: ${{ job.status }}
+        run: |
+          set -Eeuo pipefail
+          mkdir -p "$PREVIEW_ROOT/logs"
+          df -h "$PREVIEW_ROOT" > "$PREVIEW_ROOT/logs/disk-after.log"
+          {
+            echo '## Ming OS 26.4.5 internal preview — non-stable'
+            printf '\nBuild status: `%s`\n\nProfile: `%s`\n\nCheckout: `%s`\n' "$BUILD_STATUS" "$BUILD_PROFILE" "$EXPECTED_SHA"
+            echo 'Xiahai omitted explicitly (MING_SKIP_XIAHAI=1); xiahai_included=false; xiahai_sha256=missing.'
+            echo 'Required checks cover OTA public key, signed official catalog, receipt and ISO trust inputs.'
+            if [[ -s "$PREVIEW_ROOT/logs/verified.txt" ]]; then
+              cat "$PREVIEW_ROOT/logs/verified.txt"
+            fi
+          } | tee "$PREVIEW_ROOT/logs/summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload build logs on every outcome
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ming-os-26.4.5-internal-preview-non-stable-${{ env.BUILD_PROFILE }}-logs-${{ github.sha }}
+          path: ${{ env.PREVIEW_ROOT }}/logs/
+          if-no-files-found: warn
+          retention-days: 14

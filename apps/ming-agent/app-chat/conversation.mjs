@@ -1,8 +1,17 @@
 const toolNames = new Map(Object.entries({
+  create_pdf: '制作 PDF',
+  create_docx: '编写 Word 文档',
+  create_pptx: '制作演示文稿',
+  create_xlsx: '制作 Excel 表格',
+  computer_use: '操作电脑',
+  search_web: '联网搜索',
+  delegate_task: '委派子代理',
+  propose_goal: '整理目标提案',
+  react_to_message: '回应消息',
   browser_capabilities: '查看浏览器能力',
-  browser_open_link: '等待确认打开网页',
-  browser_open_briefing: '等待确认打开资料工作区',
-  browser_search_web: '等待确认在浏览器中搜索',
+  browser_open_link: '打开网页',
+  browser_open_briefing: '打开资料工作区',
+  browser_search_web: '在浏览器中搜索',
   bash: '运行命令',
   read: '读取文件',
   edit: '修改文件',
@@ -43,6 +52,7 @@ export class Conversation {
     this.artifacts = [];
     this.activeRunId = null;
     this.lastEnd = null;
+    this.lastProgress = null;
     this.events = new Map();
     this.calls = new Map();
     this.artifactRuns = new Map();
@@ -82,6 +92,7 @@ export class Conversation {
     this.runStatuses.clear();
     this.activeRunId = null;
     this.lastEnd = null;
+    this.lastProgress = null;
     this.lastSeq = -1;
     for (const event of [...this.events.values()].sort((left, right) => left.seq - right.seq)) this.reduce(event);
   }
@@ -105,6 +116,7 @@ export class Conversation {
       }
     }
 
+    if (event.runId === this.activeRunId && event.kind !== 'note') this.lastProgress = event;
     const previous = this.items.at(-1);
     if (event.kind === 'text' && previous?.kind === 'text' && previous.runId === event.runId) {
       previous.text += event.text ?? '';
@@ -142,6 +154,34 @@ export class Conversation {
     if (item.kind === 'text') item.text ??= '';
     if (callKey) this.calls.set(callKey, item);
     this.items.push(item);
+  }
+
+  inspector(acknowledgedRunId) {
+    const runId = this.activeRunId ?? this.lastEnd?.runId;
+    const activity = this.items.filter(item => item.runId === runId &&
+      (item.kind === 'tool' || item.kind === 'approval'));
+    const taskId = activity.length ? runId : undefined;
+    const state = (phase, title, toolName) => ({activity, pet: {phase, title, taskId, toolName}});
+    if (!this.activeRunId) {
+      if (this.lastEnd?.status === 'completed') return state('completed', '本轮已完成');
+      if (this.lastEnd?.status === 'failed') return state('failed', '这次处理遇到问题');
+      return state('idle', this.lastEnd?.status === 'stopped' ? '已停止' : '铭荼');
+    }
+    const waiting = activity.find(item => item.kind === 'approval' && item.status === 'waiting');
+    if (waiting) return state('waiting', '等待你确认', waiting.toolName);
+    const tool = activity.findLast(item => item.kind === 'tool' && item.status === 'running');
+    if (tool) return state('working', `正在${shortToolName(tool.toolName)}`, tool.toolName);
+    // A tool or delegate finishing is only a step. Pi may still be composing a reply.
+    const last = this.lastProgress?.runId === runId ? this.lastProgress : null;
+    if (last?.kind === 'text') return state('working', '正在回复');
+    if (last?.goalId && (last.kind === 'goal-proposal' || last.toolName === 'propose_goal')) {
+      return state('thinking', '目标提案已保存，正在整理说明', 'propose_goal');
+    }
+    if (activity.length) return state('thinking', '正在整理结果');
+    if (runId === acknowledgedRunId && last?.kind === 'user') {
+      return state('acknowledged', last.attachments?.length ? '收到，我先读一下附件' : '收到，我先看看你的问题');
+    }
+    return state('thinking', '正在思考');
   }
 
   displayStatus(item) {

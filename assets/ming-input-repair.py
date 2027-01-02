@@ -50,6 +50,10 @@ Layout=
 Name=rime
 Layout=
 
+[Groups/0/Items/3]
+Name=wbx
+Layout=
+
 [GroupOrder]
 0=Default
 """
@@ -62,6 +66,15 @@ Vertical Candidate List=True
 
 CONFIG = """[Behavior]
 DefaultPageSize=7
+AllowInputMethodForPassword=False
+ShowPreeditForPassword=False
+
+[Behavior/DisabledAddons]
+0=cloudpinyin
+1=clipboard
+
+[Hotkey/EnumerateForwardKeys]
+0=Control+Shift+space
 """
 
 
@@ -143,6 +156,10 @@ def repair_home(home, owner=None):
         (".config/fcitx5/config", CONFIG),
     ):
         path = home / relative
+        # The profile and all per-user preferences belong to the user. Only
+        # ming-ime --migrate can recognise and replace exact factory seeds.
+        if relative.startswith(".config/fcitx5/") and (path.exists() or path.is_symlink()):
+            continue
         changed, backup = _write_if_changed(path, content, backup_existing=path.exists())
         result["changed"] = result["changed"] or changed
         if backup:

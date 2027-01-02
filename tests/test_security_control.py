@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import pathlib
 import tempfile
 import unittest
@@ -22,6 +23,50 @@ class SecurityControlTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.api = load_asset()
+
+    def test_policy_is_only_read_from_the_expected_input_hook(self):
+        original = dict(family="inet", table="ming_filter", name="input",
+                        type="filter", hook="input", policy="drop")
+        def inspect(items):
+            def runner(command):
+                self.assertEqual(command, ["nft", "-j", "list", "chain", "inet", "ming_filter", "input"])
+                return 0, json.dumps({"nftables": [{"metainfo": {}}] + [{"chain": c} for c in items]}), ""
+            return self.api.probe_input_policy(runner, True)
+        self.assertEqual(inspect([original]), ("drop", "inspected"))
+        self.assertEqual(inspect([dict(original, policy="accept")]), ("accept", "inspected"))
+        for attr, value in (("type", "nat"), ("policy", "maybe"), ("hook", "forward"),
+                            ("table", "other"), ("family", "ip"), ("name", "output")):
+            with self.subTest(attr=attr):
+                self.assertEqual(inspect([dict(original, **{attr: value})]), ("unknown", "unavailable"))
+        for values in ([], [original, original], [None]):
+            self.assertEqual(inspect(values), ("unknown", "unavailable"))
+
+    def test_policy_unavailable_is_distinct_from_absent(self):
+        def probe(rc, output):
+            def runner(cmd):
+                self.assertEqual(cmd, ["nft", "-j", "list", "tables"])
+                return rc, output, "test-only private exception"
+            return self.api.probe_input_policy(runner, False)
+        listing = '{"nftables":[{"table":{"family":"inet","name":"different_table"}}]}'
+        self.assertEqual(probe(0, listing), ("unknown", "absent"))
+        for rc, body in ((1, listing), (0, "invalid"), (0, "{}"), (0, '{"nftables":[null]}'),
+                         (0, listing.replace("different_table", "ming_filter"))):
+            self.assertEqual(probe(rc, body), ("unknown", "unavailable"))
+
+    def test_forward_drop_does_not_confirm_input_protection(self):
+        def runner(cmd):
+            if cmd == ["nft", "list", "table", "inet", "ming_filter"]:
+                return 0, "chain forward { policy drop; } chain input { policy accept; }", ""
+            if cmd[:4] == ["nft", "-j", "list", "chain"]:
+                return 0, json.dumps({"nftables":[{"chain":dict(family="inet", table="ming_filter", name="input",
+                                                                  type="filter", hook="input", policy="accept")}]}), ""
+            if cmd == ["systemctl", "is-active", "nftables.service"]:
+                return 0, "active", ""
+            return 1, "", ""
+        firewall = self.api.build_status(probes=self.api.runtime_probes(runner))["firewall"]
+        self.assertEqual(firewall["policy"], "accept")
+        self.assertTrue(firewall["rules_loaded"])
+        self.assertFalse(firewall["effective"])
 
     def test_firewall_only_manages_ming_owned_table(self):
         rules = self.api.firewall_rules(self.api.DEFAULT_STATE)
@@ -130,6 +175,113 @@ class SecurityControlTests(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertTrue(result["rolled_back"])
         self.assertIn("readback mismatch", result["error"])
+
+    def test_firewall_policy_effective_even_if_generic_service_inactive(self):
+        observed = self.api.build_status(
+            state=dict(self.api.DEFAULT_STATE),
+            probes={"nftables_active": False, "nft_rules_loaded": True,
+                    "nft_policy": "drop", "input_probe": "inspected",
+                    "ming_firewall_enabled": True})
+        self.assertTrue(observed["firewall"]["effective"])
+        self.assertTrue(observed["firewall"]["persistent"])
+        self.assertTrue(self.api.desired_matches("firewall", True, observed))
+        disabled = self.api.build_status(
+            state=dict(self.api.DEFAULT_STATE, firewall=False),
+            probes={"nft_rules_loaded": True, "nft_policy": "accept",
+                    "input_probe": "inspected", "ming_firewall_enabled": True})
+        self.assertTrue(self.api.desired_matches("firewall", False, disabled))
+
+    def test_firewall_mutation_succeeds_with_verified_kernel_and_inactive_generic_service(self):
+        calls = []
+        installed = False
+        def runner(command, input_text=None):
+            nonlocal installed
+            calls.append((command, input_text))
+            if command == ["nft", "list", "table", "inet", "ming_filter"]:
+                return (0, "table inet ming_filter {}", "") if installed else (1, "", "absent")
+            if command == ["nft", "list", "tables"]:
+                return 0, "table inet foreign", ""
+            if command == ["nft", "-f", "-"]:
+                installed = True
+            if command[:4] == ["nft", "-j", "list", "chain"]:
+                return 0, json.dumps({"nftables":[{"chain":{
+                    "family":"inet", "table":"ming_filter", "name":"input",
+                    "type":"filter", "hook":"input", "policy":"drop"}}]}), ""
+            if command[:2] == ["systemctl", "is-active"]:
+                return 3, "inactive", ""
+            return 0, "", ""
+        with tempfile.TemporaryDirectory() as tempdir:
+            root = pathlib.Path(tempdir)
+            other = root/"nftables.conf"
+            other.write_text("table inet foreign {}")
+            result = self.api.mutate("firewall", "on", path=root/"state.json",
+                rules_path=root/"ming.nft", apt_path=root/"apt.conf", runner=runner)
+            self.assertTrue(result["ok"])
+            self.assertTrue(result["firewall"]["effective"])
+            self.assertFalse(result["firewall"]["persistent"])
+            self.assertEqual(other.read_text(), "table inet foreign {}")
+            self.assertTrue((root/"ming.nft").exists())
+        self.assertTrue(installed)
+        self.assertFalse(any(command[:2] in (["systemctl","start"],["systemctl","stop"],
+                             ["systemctl","enable"]) for command, _ in calls))
+
+    def test_failed_initial_firewall_readback_removes_only_newly_created_table(self):
+        calls = []
+        present = False
+        def runner(command, input_text=None):
+            nonlocal present
+            calls.append((command, input_text))
+            if command == ["nft", "list", "table", "inet", "ming_filter"]:
+                return (0, "table inet ming_filter {}", "") if present else (1, "", "absent")
+            if command == ["nft", "list", "tables"]:
+                return 0, "table inet foreign", ""
+            if command == ["nft", "-f", "-"]:
+                present = "delete table inet ming_filter" not in input_text
+                return 0, "", ""
+            if command == ["nft", "-c", "-f", "-"]:
+                return 0, "", ""
+            return 1, "", "unavailable"
+        with tempfile.TemporaryDirectory() as tempdir:
+            root = pathlib.Path(tempdir)
+            result = self.api.mutate("firewall", "on", path=root/"state.json",
+                rules_path=root/"ming.nft", apt_path=root/"apt.conf", runner=runner)
+            self.assertFalse(result["ok"])
+            self.assertTrue(result["rolled_back"])
+            self.assertFalse(present)
+            self.assertFalse((root/"state.json").exists())
+            self.assertFalse((root/"ming.nft").exists())
+        writes = [body for command, body in calls if command == ["nft", "-f", "-"]]
+        self.assertEqual(writes[-1], "delete table inet ming_filter\n")
+        self.assertNotIn("flush ruleset", "\n".join(writes))
+        self.assertFalse(any(command[:2] in (["systemctl", "start"], ["systemctl", "stop"])
+                             for command, body in calls))
+
+    def test_boot_restore_uses_scoped_table_and_no_service_changes(self):
+        calls = []
+        present = False
+        def runner(command, input_text=None):
+            nonlocal present
+            calls.append((command, input_text))
+            if command == ["nft", "list", "table", "inet", "ming_filter"]:
+                return (0, "table inet ming_filter {}", "") if present else (1, "", "absent")
+            if command == ["nft", "list", "tables"]:
+                return 0, "table inet foreign", ""
+            if command == ["nft", "-f", "-"]:
+                present = True
+            if command[:4] == ["nft", "-j", "list", "chain"]:
+                return 0, json.dumps({"nftables":[{"chain":{
+                    "family":"inet", "table":"ming_filter", "name":"input",
+                    "type":"filter", "hook":"input", "policy":"drop"}}]}), ""
+            if command == ["systemctl", "is-enabled", "ming-owned-firewall.service"]:
+                return 0, "enabled", ""
+            return 0, "", ""
+        with tempfile.TemporaryDirectory() as tempdir:
+            result = self.api.restore_firewall_at_boot(path=pathlib.Path(tempdir)/"state.json", runner=runner)
+        self.assertTrue(result["ok"])
+        self.assertTrue(present)
+        self.assertFalse(any("flush ruleset" in body for _,body in calls if body))
+        self.assertFalse(any(command[:2] in (["systemctl","start"], ["systemctl","stop"])
+                             for command,_ in calls))
 
     def test_ssh_readback_requires_service_and_firewall_layers(self):
         observed = self.api.build_status(
@@ -290,6 +442,14 @@ class SecurityDeploymentContracts(unittest.TestCase):
             "py_compile",
         ):
             self.assertIn(marker, source)
+
+    def test_factory_install_does_not_replace_global_nftables_config(self):
+        source = (ROOT / "modules" / "05_security_tools.sh").read_text(encoding="utf-8")
+        self.assertNotIn("/etc/nftables.conf", source)
+        self.assertIn("/etc/ming-security/firewall.nft", source)
+        self.assertIn("systemctl enable ming-owned-firewall.service", source)
+        configure = (ROOT / "tools" / "iso27" / "configure").read_text(encoding="utf-8")
+        self.assertIn("systemctl enable ming-owned-firewall.service", configure)
 
     def test_main_build_runs_security_module_before_ota_and_settings(self):
         build = (ROOT / "build_onion_os.sh").read_text(encoding="utf-8")

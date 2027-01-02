@@ -1,0 +1,25 @@
+#!/bin/bash
+# Install only into a separate tree supplied by a package or image builder.
+set -Eeuo pipefail
+[[ $# == 1 && $1 == /* && -d $1 && ! -L $1 && $(realpath "$1") != / ]] || exit 2
+root="$(realpath "$1")"
+src="$(dirname "$(realpath "$0")")"
+lib="$root/usr/lib/systemd/system"
+for path in usr/local/sbin usr/local/lib/ming-os etc/systemd/timesyncd.conf.d \
+            etc/NetworkManager/dispatcher.d usr/lib/systemd/system-sleep \
+            usr/share/polkit-1/actions usr/lib/systemd/system \
+            etc/systemd/system/paths.target.wants etc/systemd/system/multi-user.target.wants; do
+    mkdir -p "$root/$path"
+    [[ $(realpath "$root/$path") == "$root/$path" ]]
+done
+install -m755 "$src/../ming_time27.py" "$root/usr/local/sbin/ming-time-sync"
+install -m644 "$src/../ming_datetime27.py" "$root/usr/local/lib/ming-os/ming_datetime27.py"
+install -m644 "$src/20-ming.conf" "$root/etc/systemd/timesyncd.conf.d/20-ming.conf"
+install -m755 "$src/network" "$root/etc/NetworkManager/dispatcher.d/90-ming-time-sync"
+install -m755 "$src/resume" "$root/usr/lib/systemd/system-sleep/90-ming-time-sync"
+install -m644 "$src/os.ming.clock.policy" "$root/usr/share/polkit-1/actions/os.ming.clock.policy"
+for name in ming-clock-check.service ming-clock-save.service ming-clock-save.path; do
+    install -m644 "$src/$name" "$lib/$name"
+done
+ln -s /usr/lib/systemd/system/ming-clock-save.path "$root/etc/systemd/system/paths.target.wants/ming-clock-save.path"
+ln -s /usr/lib/systemd/system/ming-clock-check.service "$root/etc/systemd/system/multi-user.target.wants/ming-clock-check.service"

@@ -1,15 +1,11 @@
 """Papyrus workbench and local, versioned interface for Ming Tea."""
 import argparse
 import json
-import os
 from pathlib import Path
-import stat
-import tempfile
 import sqlite3
 import sys
 
 from .core import Library, WorkbenchError
-from .export import save_new
 
 
 DESIGN_COMMANDS = ("design-list", "design-get", "design-create", "design-revise",
@@ -37,6 +33,10 @@ def dispatch_design(command, data, library):
         return studio.revise(identifier, data.get("rev"), data.get("document"))
     if command in ("design-asset", "design-reuse"):
         return studio.copy(identifier, "asset" if command == "design-asset" else "project")
+    import os
+    import stat
+    import tempfile
+
     item = studio.get(identifier)
     fmt = data.get("format")
     if fmt not in ("html", "svg", "pdf", "png", "pptx", "mp4"):
@@ -57,9 +57,30 @@ def dispatch_design(command, data, library):
     return {"id": identifier, "revision": item["rev"], "format": fmt, "path": str(dest)}
 
 
+def render_docx(data):
+    """Render and independently reopen a DOCX in memory. Never create a library record or path."""
+    import base64
+    from hashlib import sha256
+    from io import BytesIO
+    from .export import render
+    if (not isinstance(data, dict) or set(data) != {"kind", "title", "data"} or data["kind"] != "docx"
+            or not isinstance(data["data"], dict) or set(data["data"]) != {"blocks"}):
+        raise WorkbenchError("仅接受结构化 DOCX 草稿。")
+    payload = render(data)
+    from docx import Document
+    actual = [p.text for p in Document(BytesIO(payload)).paragraphs]
+    expected = [data["title"].strip(), *(b["text"] for b in data["data"]["blocks"])]
+    if actual != expected or len(payload) > 350000:
+        raise WorkbenchError("文档回读不一致或文件过大，没有保存。")
+    return {"kind": "docx", "content": base64.b64encode(payload).decode(),
+            "bytes": len(payload), "sha256": sha256(payload).hexdigest()}
+
+
 def dispatch(command, data, library):
     if not isinstance(data, dict):
         raise WorkbenchError("接口参数必须是 JSON 对象。")
+    if command == "render-docx":
+        return render_docx(data)
     if command in DESIGN_COMMANDS:
         return dispatch_design(command, data, library)
     if command == "list":
@@ -73,8 +94,14 @@ def dispatch(command, data, library):
     if command == "export":
         doc = library.get(data.get("id"))
         export_path = library.exports / f'{doc["id"]}-v{doc["revision"]}.{doc["kind"]}'
-        # Returning a file of the same revision on retry is safe; do not rewrite it.
-        if not export_path.is_file():
+        # Retries may use a previous export, never a symlink or another user's file.
+        from .office import _existing_file, _private_dir
+        _private_dir(library.exports)
+        if data.get("revision", doc["revision"]) != doc["revision"]:
+            raise WorkbenchError("草稿版本已变化，请重新预览。")
+        if not _existing_file(export_path):
+            from .export import save_new
+
             save_new(doc, export_path)
         return {"id": doc["id"], "kind": doc["kind"], "revision": doc["revision"], "path": str(export_path)}
     raise WorkbenchError("不支持的文档操作。")
@@ -82,11 +109,23 @@ def dispatch(command, data, library):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", nargs="?", choices=("ui", "account", "list", "get", "create", "propose", "export", *DESIGN_COMMANDS),
+    parser.add_argument("command", nargs="?", choices=("ui", "account", "list", "get", "create", "propose", "export", "render-docx", *DESIGN_COMMANDS),
                         default="ui")
+    parser.add_argument("--open", dest="local_file", type=Path, help="在本地界面以工作副本打开文件")
+    parser.add_argument("filename", nargs="?", type=Path)
     args = parser.parse_args()
+    source = args.local_file or args.filename
+    if (source and args.command != "ui") or (args.local_file and args.filename):
+        parser.error("只有本地界面允许指定单个文件。")
     if args.command in ("ui", "account"):
+        if args.command == "ui":
+            # Set the X11 identity before importing GTK, which would otherwise
+            # derive it from the generic Python module entry point.
+            from gi.repository import GLib
+            GLib.set_prgname("papyrus-workbench")
         from .ui import main as show
+        if source is not None:
+            return show(account=False, source=source)
         return show(account=args.command == "account")
     try:
         raw = sys.stdin.buffer.read(256_001)
@@ -94,7 +133,7 @@ def main():
             raise WorkbenchError("请求过大。")
         params = json.loads(raw or b"{}")
         print(json.dumps({"version": 1, "ok": True,
-                          "result": dispatch(args.command, params, Library())}, ensure_ascii=False))
+                          "result": dispatch(args.command, params, None if args.command == "render-docx" else Library())}, ensure_ascii=False))
         return 0
     except (ValueError, OSError, sqlite3.Error) as error:
         print(json.dumps({"version": 1, "ok": False, "error": str(error)[:500]}, ensure_ascii=False))

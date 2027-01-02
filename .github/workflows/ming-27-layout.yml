@@ -1,0 +1,62 @@
+name: Ming 27 offline first-login and Dock VM
+on:
+  push:
+    branches: [codex/ming-os-27-rc3]
+    paths: ['tools/vm27/layout-candidate', 'tools/vm27/layout-checkpoint']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  layout:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the pinned image job, commit and digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          pin=tools/vm27/layout-candidate
+          [[ $(awk 'NF {n++} END {print n}' "$pin") == 1 ]]
+          read -r run sha digest rest <<< "$(cat "$pin")"
+          [[ -z "$rest" && "$run" =~ ^[0-9]+$ && "$sha" =~ ^[0-9a-f]{40}$ && "$digest" =~ ^[0-9a-f]{64}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" --arg repo "$GITHUB_REPOSITORY" \
+            '.head_sha==$sha and .head_branch=="codex/ming-os-27-rc3" and .head_repository.full_name==$repo
+             and .path==".github/workflows/ming-27-iso.yml"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e \
+            'any(.jobs[]; .name=="image" and .conclusion=="success")'
+          gh run download "$run" -n "ming27-beta-$sha" --dir "$RUNNER_TEMP/media"
+          jq -e --arg hash "$digest" --arg sha "$sha" \
+            '.iso_sha256==$hash and .source_commit==$sha and .profile=="beta-candidate" and
+             .version=="27.0.0-rc.3" and .architecture=="amd64" and .release_eligible==true' \
+            "$RUNNER_TEMP/media/build.json"
+          echo "CANDIDATE_SHA=$sha" >> "$GITHUB_ENV"
+      - name: Install offline in a new 2 GiB KVM guest and drive the actual user interface
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -o Acquire::Retries=3 -yqq install --no-install-recommends qemu-system-x86 qemu-utils fdisk e2fsprogs \
+            python3-pil tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng python3-guestfs
+          sudo env CI=true GITHUB_ACTIONS=true CANDIDATE_SHA="$CANDIDATE_SHA" LIBGUESTFS_BACKEND=direct \
+            /usr/bin/python3 -B tools/vm27/run.py "$RUNNER_TEMP/media" "$RUNNER_TEMP/frames" bios --memory 2048 --layout-check
+          jq -e '.passed==true and .first_readback.layout=="unified" and .second_readback.layout=="unified"
+            and .pending_readback.pending==true and .pending_readback.layout=="classic"
+            and .unfinished_resumed==true and .report_centered==true and .pinned_browser_indicator==true' \
+            "$RUNNER_TEMP/frames/layout-summary.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ming27-layout
+          path: |
+            ${{ runner.temp }}/frames/layout-summary.json
+            ${{ runner.temp }}/frames/layout-verified-*.png
+            ${{ runner.temp }}/frames/live-media.json
+            ${{ runner.temp }}/frames/installed-media.json
+            ${{ runner.temp }}/frames/setup-resume-media.json
+            ${{ runner.temp }}/frames/restarted-media.json
+            ${{ runner.temp }}/frames/reboot-events.json
+            ${{ runner.temp }}/frames/shutdown-events.json
+            ${{ runner.temp }}/frames/passed.txt
+          retention-days: 7

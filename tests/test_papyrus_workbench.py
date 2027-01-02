@@ -2,21 +2,93 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 APP = Path(__file__).resolve().parents[1] / "apps/papyrus"
 sys.path.insert(0, str(APP))
 from workbench.core import KINDS, Library, WorkbenchError, as_text, blank, from_text, normalize
 from workbench.export import render, save_new
-from workbench.__main__ import dispatch
+from workbench.__main__ import dispatch, main
 from workbench.sca import decide, login_proof
 
 
 def mock_model(output):
     return Mock(return_value={"choices":[{"message":{"content":json.dumps(output, ensure_ascii=False)}}]})
+
+
+class LauncherTests(unittest.TestCase):
+    def test_shell_load_does_not_preload_document_features(self):
+        # Test Python entry-point loading without opening a desktop session.
+        script = """
+import sys
+from types import ModuleType, SimpleNamespace
+
+sys.path.insert(0, sys.argv[1])
+gi = ModuleType("gi")
+gi.require_version = lambda *_: None
+gi.repository = ModuleType("gi.repository")
+for name in ("Gio", "GLib", "Pango", "Gdk", "GdkPixbuf"):
+    setattr(gi.repository, name, SimpleNamespace())
+gi.repository.Gtk = SimpleNamespace(ApplicationWindow=type("ApplicationWindow", (), {}))
+sys.modules.update({"gi": gi, "gi.repository": gi.repository})
+from workbench import __main__, ui
+from workbench.core import Library
+from pathlib import Path
+assert __main__.dispatch("list", {}, Library(Path(sys.argv[2]))) == []
+assert callable(ui.main) and callable(ui.Workbench.file_desk)
+unused = {"workbench.documents", "workbench.office", "workbench.readback",
+          "workbench.export", "difflib"}
+loaded = unused & sys.modules.keys()
+assert not loaded, loaded
+
+# The first actual import still loads the reader and reports an error from it,
+# rather than failing during startup or silently publishing an invalid draft.
+from threading import Event
+from unittest.mock import Mock
+chosen = Path(sys.argv[2]) / "损坏.docx"
+chosen.write_bytes(b"invalid Office contents")
+chooser = Mock()
+chooser.run.return_value = 1
+chooser.get_filename.return_value = str(chosen)
+ui.Gtk.FileChooserNative = SimpleNamespace(new=lambda *_: chooser)
+ui.Gtk.FileChooserAction = SimpleNamespace(OPEN=0)
+ui.Gtk.ResponseType = SimpleNamespace(ACCEPT=1)
+ui.Gtk.FileFilter = Mock
+ui.GLib.idle_add = lambda function, *args: function(*args)
+window = SimpleNamespace(closed=False, import_btn=Mock(), review_document=Mock())
+callback, messages = Event(), []
+def record_error(parent, title, message):
+    messages.append((title, message))
+    callback.set()
+ui.popup = record_error
+ui.Workbench.import_document(window)
+assert callback.wait(2), "first import did not return its error"
+assert "workbench.readback" in sys.modules
+assert messages[0][0] == "无法导入文档" and "无法读取此文件" in messages[0][1]
+window.review_document.assert_not_called()
+assert chosen.read_bytes() == b"invalid Office contents"
+"""
+        with tempfile.TemporaryDirectory() as root:
+            child = subprocess.run([sys.executable, "-I", "-S", "-c", script, APP, root],
+                                   capture_output=True, text=True, timeout=5)
+        self.assertEqual(child.returncode, 0, child.stderr)
+
+    def test_only_workbench_claims_the_document_window_class(self):
+        for args in ([], ["ui"], ["account"]):
+            with self.subTest(args=args):
+                repository, ui = Mock(), Mock()
+                with patch.dict(sys.modules, {"gi.repository": repository, "workbench.ui": ui}), \
+                        patch.object(sys, "argv", ["__main__.py", *args]):
+                    main()
+                ui.main.assert_called_once_with(account=args == ["account"])
+                if args == ["account"]:
+                    repository.GLib.set_prgname.assert_not_called()
+                else:
+                    repository.GLib.set_prgname.assert_called_once_with("papyrus-workbench")
 
 
 class LibraryTests(unittest.TestCase):
@@ -30,6 +102,15 @@ class LibraryTests(unittest.TestCase):
             dispatch("create", {"kind": k, "title": f"演示%{k}", "data": blank(k)}, self.lib)
         self.assertEqual(len(dispatch("list", {"query": "%"}, self.lib)), 4)
         self.assertEqual(dispatch("list", {"query": "_"}, self.lib), [])
+
+    def test_kind_and_literal_title_filters_compose_before_limit(self):
+        doc = self.lib.create("docx", "A_50%预算", blank("docx"))
+        self.lib.create("xlsx", "A_50%预算", blank("xlsx"))
+        self.lib.create("docx", "A150%预算", blank("docx"))
+        self.assertEqual([d["id"] for d in self.lib.list("a_50%", kind="docx")], [doc["id"]])
+        self.assertEqual(len(self.lib.list(kind="xlsx")), 1)
+        self.assertEqual(self.lib.list(kind="pdf"), [])
+        self.assertEqual(len(dispatch("list", {}, self.lib)), 3)
 
     def test_proposal_leaves_original_unchanged_and_revisioned(self):
         doc = self.lib.create("pptx", "原始汇报", blank("pptx"))

@@ -1,0 +1,160 @@
+#!/bin/bash
+set -Eeuo pipefail
+[[ -f /.dockerenv && $PWD == /src && ! -e /target && -d /out && $SOURCE_COMMIT =~ ^[a-f0-9]{40}$ ]]
+export DEBIAN_FRONTEND=noninteractive
+export MING_ISO_PROFILE=${MING_ISO_PROFILE:-vm-test}
+case "$MING_ISO_PROFILE" in
+    vm-test) candidate=false ;;
+    beta-candidate|release-candidate) candidate=true ;;
+    *) exit 64 ;;
+esac
+if [[ $candidate == true ]]; then
+    [[ $SOURCE_DATE_EPOCH =~ ^[1-9][0-9]{9}$ && $MING_BUILD_RUN =~ ^[0-9]+$ ]]
+    test ! -e /out/build.json
+    test ! -e /out/profile.json
+    sha256sum --check /cache/base.sha256
+fi
+apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update -qq
+apt-get -o Acquire::Retries=3 install -yqq --no-install-recommends zstd xorriso grub-pc-bin grub-efi-amd64-bin grub-common mtools squashfs-tools \
+    rsync jq minisign ca-certificates gnupg gpgv apt-utils qt6-l10n-tools python3-gi python3-gi-cairo python3-pil meson ninja-build build-essential pkg-config libcmocka-dev \
+    libxcb1-dev libxcb-res0-dev libxcb-randr0-dev libxcb-render0-dev libxcb-composite0-dev libxcb-damage0-dev \
+    libfreetype-dev libfontconfig-dev libsystemd-dev libx11-dev libxkbcommon-dev libpam0g-dev libaudit-dev libcap-ng-dev \
+    libselinux1-dev libcairo2-dev libpango1.0-dev libgtk-4-dev libadwaita-1-dev desktop-file-utils
+if [[ $MING_ISO_PROFILE == release-candidate ]]; then
+    apt-get -o Acquire::Retries=3 install -yqq --no-install-recommends ovmf python3-virt-firmware sbsigntool
+fi
+mkdir -p /target /disc/live /disc/boot/grub /disc/.disk
+tar --zstd -C /target -xf /cache/base.tar.zst
+bash tools/qa/stage-desktop27.sh /stage
+cp -a /stage/root/. /target/
+login=desktop/greeter/lightdm27
+install -Dm755 "$login/ming-lightdm-greeter" /target/usr/libexec/ming-lightdm-greeter
+install -Dm644 "$login/ming-lightdm-greeter.desktop" /target/usr/share/xgreeters/ming-lightdm-greeter.desktop
+install -d /target/usr/lib/ming-os/lightdm27/art
+install -m644 "$login/"*.py /target/usr/lib/ming-os/lightdm27/
+install -m644 "$login/art/"* /target/usr/lib/ming-os/lightdm27/art/
+python3 tools/iso27/install-assets.py /target
+for cue in login notify warning volume test screenshot storage-ready storage-ejected task-complete; do
+    install -Dm644 "assets/sounds27/$cue.wav" "/target/usr/share/sounds/ming/$cue.wav"
+done
+install -Dm644 assets/sounds27/README.md /target/usr/share/doc/ming-os/sound-assets.md
+stage=/target/tmp/ming-build
+mkdir -p "$stage/apps" "$stage/tools"
+cp -a tools/iso27-apps "$stage/tools/"
+cp -a LICENSE modules assets system tools/iso27 "$stage/"
+install -Dm644 config/security/ming-owned-firewall.service "$stage/config/security/ming-owned-firewall.service"
+touch "$stage/iso27/.building"
+cp -a apps/{ming-browser,ming-music,ming-recorder,ming-calculator,ming-checksum,ming-agent,papyrus,ming-updates,ming-search,ming-care,ming-backup,ming-mirrors,ming-compat,ming-reader,ming-share,ming-tools,ming-media-assist} "$stage/apps/"
+mount -t proc proc /target/proc
+mount -t sysfs -o ro sysfs /target/sys
+mount --bind /dev /target/dev
+cp /etc/resolv.conf /target/etc/resolv.conf
+chroot /target apt-get -o Acquire::Retries=3 update -o APT::Update::Error-Mode=any -qq
+chroot /target apt-get -o Acquire::Retries=3 -yqq --no-install-recommends full-upgrade
+if [[ $MING_ISO_PROFILE == release-candidate ]]; then
+    # Keep signed wrappers installed for source/notice accounting and recovery.
+    chroot /target apt-get -o Acquire::Retries=3 install -yqq --no-install-recommends \
+        shim-signed shim-helpers-amd64-signed grub-efi-amd64-signed
+fi
+chroot /target bash /tmp/ming-build/iso27/configure
+if [[ ${MING_BUILD_REF:-} == refs/heads/codex/ming-os-27-0-[23] && $MING_ISO_PROFILE == release-candidate ]]; then
+    python3 -IB tools/iso27/fingerprint-profile apply /target
+fi
+bash tools/iso27/stage-partition-module
+python3 -IB tools/qa/calamares_zh27.py /target
+cp /target/etc/ming-release /target/etc/os-release.new
+mv -f /target/etc/os-release.new /target/etc/os-release
+chroot /target bash /tmp/ming-build/tools/iso27-apps/install
+bash tools/iso27/local-repo
+if [[ $candidate == true ]]; then
+    bash tools/iso27/source-map
+    python3 -IB tools/iso27/media_identity.py
+    chroot /target dpkg-query -W -f='${Package}\t${Version}\t${Architecture}\n' > /out/versions.tsv
+    dpkg-query -W > /out/build-tools.txt
+fi
+umount /target/dev /target/sys /target/proc
+mv "$stage" /used-inputs
+rm -f /target/usr/sbin/policy-rc.d /target/var/lib/dbus/machine-id /target/var/lib/systemd/random-seed
+# The Debian skeleton may create an empty root SSH directory. Only rmdir
+# on this disposable, freshly debootstrapped root is allowed. Neither a
+# linked directory nor one containing a file may be emptied or shipped.
+if [[ $candidate == true && -d /target/root/.ssh ]]; then
+    [[ ! -L /target/root && ! -L /target/root/.ssh ]]
+    rmdir -- /target/root/.ssh
+fi
+: >/target/etc/machine-id
+ln -s /etc/machine-id /target/var/lib/dbus/machine-id
+: >/target/etc/resolv.conf
+version=$(cat tools/iso27/version)
+if [[ $MING_ISO_PROFILE == release-candidate ]]; then
+    [[ $version == 27.0.0 || $version == 27.0.1 || $version == 27.0.2 || $version == 27.0.3 ]]
+    title="Ming OS $version"
+else
+    [[ $version =~ ^27[.]0[.]0-(alpha|beta|rc)[.]([0-9]{1,2})$ ]]
+    channel=${BASH_REMATCH[1]}
+    number=${BASH_REMATCH[2]}
+    label=${channel^}
+    if [[ $channel == rc ]]; then label=RC; fi
+    title="Ming OS 27.0.0 $label $number"
+fi
+echo "$title amd64" >/disc/.disk/info
+root=/target
+if [[ $candidate == true ]]; then
+    python3 -IB tools/iso27/beta_profile.py issue
+else
+    id="2700-${channel}${number}-${SOURCE_COMMIT:0:12}-$(date -u +%Y%m%dT%H%M%SZ)"
+    jq -n --arg id "$id" --arg sha "$SOURCE_COMMIT" --arg version "$version" '{build_id:$id,version:$version,source_commit:$sha,profile:"vm-test",release_eligible:false,architecture:"amd64",xiahai_included:false}' >/target/etc/ming-os-build.json
+fi
+python3 tools/qa/audit-desktop27.py --rootfs /target --format json > /out/audit.json
+jq -e '.ok and .rootfs.errors==[]' /out/audit.json
+chroot /target dpkg-query -W > /out/packages.txt
+cp -L /target/vmlinuz /disc/live/vmlinuz
+cp -L /target/initrd.img /disc/live/initrd.img
+test -s /disc/live/vmlinuz
+test -s /disc/live/initrd.img
+python3 -IB tools/iso27/initrd-check.py /target /disc/live/initrd.img
+# Confirm the actual signed-package DMC payload and Apple SPI boot contents.
+python3 -IB tools/iso27/mac-compat-check.py /target > /out/mac-compat-proof.json
+# Provide a conservative unpacked size for the authenticated A/B preflight.
+du -s --apparent-size --block-size=1 --count-links /target | cut -f1 >/disc/live/filesystem.size
+# Spend additional build CPU on a smaller image without increasing the
+# existing 128 KiB decompression/read unit on memory-constrained devices.
+mksquashfs /target /disc/live/filesystem.squashfs -noappend -no-progress -comp zstd -b 131072 -Xcompression-level 15 -processors 3 -e var/cache/apt/archives var/log/installer
+python3 -IB tools/iso27/squash-profile.py /disc/live/filesystem.squashfs > /out/squash-profile.json
+cat /out/squash-profile.json
+install -m644 tools/iso27/bootsplash/live-grub.cfg /disc/boot/grub/grub.cfg
+sed -i "s|__MING_TITLE__|$title|g" /disc/boot/grub/grub.cfg
+grub-script-check /disc/boot/grub/grub.cfg
+if [[ $MING_ISO_PROFILE == release-candidate ]]; then
+    python3 -IB tools/iso27/signed_live.py prepare
+fi
+bash tools/iso27/package-check
+bash tools/iso27/desktop-check /package-check
+iso=ming-os-${version}-amd64.iso
+if [[ $MING_ISO_PROFILE == release-candidate ]]; then
+    # Preserve the existing BIOS generator. Never use its unsigned EFI image here.
+    grub-mkrescue -d /usr/lib/grub/i386-pc -o "/out/$iso" /disc --efi-boot efi.img \
+        -efi-boot-part --efi-boot-image -- -volid "MING_OS_${version//./}"
+else
+    grub-mkrescue -o "/out/$iso" /disc -- -volid MING_OS_2700
+fi
+cd /out
+xorriso -indev "$iso" -report_el_torito plain >boot.txt
+grep 'BIOS' boot.txt
+grep 'UEFI' boot.txt
+sha256sum "$iso" >SHA256SUMS
+if [[ $candidate == true ]]; then
+    # Compare the image we will actually hand off, not just the staging root.
+    for component in filesystem.squashfs filesystem.size vmlinuz initrd.img; do
+        xorriso -osirrox on -indev "$iso" -extract "/live/$component" "/tmp/read-$component" >/dev/null 2>&1
+        cmp "/disc/live/$component" "/tmp/read-$component"
+        (cd /disc/live && sha256sum "$component") >> /out/live.sha256
+    done
+    if [[ $MING_ISO_PROFILE == release-candidate ]]; then
+        (cd /src && python3 -IB tools/iso27/signed_live.py readback)
+    fi
+    jq -e '.security_candidates == 0 and .installed > 0' index-check.json > /dev/null
+    jq -e '.compressed_readback and (.ship_authorized == false) and (.production_signed == false)' profile.json >/dev/null
+fi
+jq --arg hash "$(cut -d' ' -f1 SHA256SUMS)" --argjson size "$(stat -c%s "$iso")" '.+{iso_sha256:$hash,iso_size:$size}' /target/etc/ming-os-build.json > build.json
+cat build.json

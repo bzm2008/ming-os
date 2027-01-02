@@ -1,0 +1,46 @@
+/* GTK4 CSD opt-in. Keep native action names, symbols, sizing and focus ring.
+ * Load for compatible Ming windows only, below user styles. Omit in high contrast. */
+.ming-jade-controls windowcontrols button image,
+.ming-settings-window headerbar windowcontrols button image {
+    -gtk-icon-filter: none;
+    border-radius: 9px;
+}
+.ming-jade-controls windowcontrols button.minimize image,
+.ming-settings-window headerbar windowcontrols button.minimize image { color: #815309; }
+.ming-jade-controls windowcontrols button.maximize image,
+.ming-settings-window headerbar windowcontrols button.maximize image { color: #006b57; }
+.ming-jade-controls windowcontrols button.close image,
+.ming-settings-window headerbar windowcontrols button.close image { color: #9d303d; }
+.ming-jade-controls.ming-jade-dark windowcontrols button.minimize image,
+.ming-settings-window.ming-settings-dark headerbar windowcontrols button.minimize image { color: #ffcd73; }
+.ming-jade-controls.ming-jade-dark windowcontrols button.maximize image,
+.ming-settings-window.ming-settings-dark headerbar windowcontrols button.maximize image { color: #6be1be; }
+.ming-jade-controls.ming-jade-dark windowcontrols button.close image,
+.ming-settings-window.ming-settings-dark headerbar windowcontrols button.close image { color: #ffa4ac; }
+.ming-jade-controls windowcontrols button.minimize:not(:hover):not(:active) image,
+.ming-settings-window headerbar windowcontrols button.minimize:not(:hover):not(:active) image { background: alpha(#e49a20, .125); }
+.ming-jade-controls windowcontrols button.maximize:not(:hover):not(:active) image,
+.ming-settings-window headerbar windowcontrols button.maximize:not(:hover):not(:active) image { background: alpha(#009977, .125); }
+.ming-jade-controls windowcontrols button.close:not(:hover):not(:active) image,
+.ming-settings-window headerbar windowcontrols button.close:not(:hover):not(:active) image { background: alpha(#d54458, .125); }
+.ming-jade-controls windowcontrols button.minimize:hover image,
+.ming-settings-window headerbar windowcontrols button.minimize:hover image { background: alpha(#e49a20, .25); }
+.ming-jade-controls windowcontrols button.maximize:hover image,
+.ming-settings-window headerbar windowcontrols button.maximize:hover image { background: alpha(#009977, .25); }
+.ming-jade-controls windowcontrols button.close:hover image,
+.ming-settings-window headerbar windowcontrols button.close:hover image { background: alpha(#d54458, .25); }
+.ming-jade-controls windowcontrols button.minimize:active image,
+.ming-settings-window headerbar windowcontrols button.minimize:active image { background: #815309; color: white; }
+.ming-jade-controls windowcontrols button.maximize:active image,
+.ming-settings-window headerbar windowcontrols button.maximize:active image { background: #006b57; color: white; }
+.ming-jade-controls windowcontrols button.close:active image,
+.ming-settings-window headerbar windowcontrols button.close:active image { background: #9d303d; color: white; }
+window:backdrop .ming-jade-controls windowcontrols button:not(:hover):not(:active) image,
+.ming-settings-window:backdrop headerbar windowcontrols button:not(:hover):not(:active) image {
+    color: #536762;
+    background: transparent;
+}
+window:backdrop .ming-jade-controls.ming-jade-dark windowcontrols button:not(:hover):not(:active) image,
+.ming-settings-window.ming-settings-dark:backdrop headerbar windowcontrols button:not(:hover):not(:active) image {
+    color: #b5c8c3;
+}

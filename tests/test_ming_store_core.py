@@ -2,8 +2,13 @@ import hashlib
 import importlib.util
 import inspect
 import json
+import os
 import pathlib
+import shutil
+import stat
+import subprocess
 import tempfile
+import types
 import unittest
 from unittest import mock
 
@@ -77,20 +82,30 @@ class MingStoreCatalogTests(unittest.TestCase):
         self.assertEqual([], provider.refresh_catalog())
 
     def test_debian_catalog_contains_curated_desktop_and_command_line_apps(self):
-        provider = self.core.DebianAptProvider(catalog_root=CATALOG_ROOT)
-        packages = {item["package_name"] for item in provider.refresh_catalog()}
+        provider = self.core.DebianAptProvider(catalog_root=CATALOG_ROOT, appstream_paths=())
+        entries = provider.refresh_catalog()
+        packages = {item["package_name"] for item in entries if item.get("origin") != "debian-main"}
         self.assertEqual(
             {
                 "vlc", "libreoffice", "gimp", "inkscape", "audacity",
                 "thunderbird", "filezilla", "remmina", "obs-studio",
                 "qbittorrent", "keepassxc", "flameshot", "simple-scan", "firefox-esr",
-                "git", "mpv", "7zip", "steam-installer",
+                "git", "mpv", "7zip", "steam-installer", "firmware-b43-installer", "python3",
+                "ming-music", "ming-checksum", "ming-recorder", "ming-calculator", "ming-papyrus-workbench",
+                "ming-search", "ming-care", "ming-backup", "ming-reader", "ming-media-assist",
+                "ming-tools", "ming-share", "ming-updates",
+                "deepin-movie", "deepin-screen-recorder", "deepin-album", "deepin-calculator",
             },
             packages,
         )
-        for item in provider.refresh_catalog():
+        additions = [item for item in entries if item.get("origin") == "debian-main"]
+        self.assertGreaterEqual(len(additions), 100)
+        self.assertEqual(len(additions), len({item["source_package"] for item in additions}))
+        self.assertEqual(len(entries), len({item["package_name"] for item in entries}))
+        self.assertTrue(all(item["desktop_ids"] and item["catalog_round"] == "27-release" for item in additions))
+        for item in entries:
             self.assertEqual("apt", item["install_method"])
-            self.assertEqual("candidate", item["version"])
+            self.assertEqual("1:019-14" if item["app_id"] == "firmware-b43-installer" else "candidate", item["version"])
             self.assertEqual(["amd64"], item["architectures"])
             self.assertEqual("apt-repository-signature", item["identity"]["type"])
         self.assertTrue(provider.get("firefox-esr")["protected"])
@@ -109,12 +124,55 @@ class MingStoreCatalogTests(unittest.TestCase):
         entries = provider.refresh_catalog()
         self.assertTrue({"wechat", "wps", "qq", "dingtalk", "spark-store"} <= {item["app_id"] for item in entries})
         for item in entries:
+            if item["app_id"] in self.core.VENDOR_PAGE_IDS:
+                self.assertEqual("website", item["installation_mode"])
+                self.assertFalse(item["enabled"])
+                self.assertFalse(item["package_name"])
+                self.assertTrue(item["protected"])
+                with self.assertRaises(self.core.ProviderUnavailable):
+                    provider.resolve(item["app_id"])
+                continue
+            if item["app_id"] in {"xmind", "utools", "rubick", "tiny-rdm", "switchhosts", "picgo", "yank-note", "openlist-desktop", "drawio-desktop"}:
+                self.assertFalse(item["enabled"])
+                self.assertIn("暂停", item["disabled_reason"])
+                with self.assertRaises(self.core.ProviderUnavailable):
+                    provider.resolve(item["app_id"])
+                continue
             self.assertTrue(item["enabled"])
+            if item["app_id"] == "dbeaver":
+                artifact = provider.resolve("dbeaver")
+                self.assertEqual("catalog", artifact["installation_mode"])
+                self.assertEqual("dbeaver-ce", artifact["package_name"])
+                self.assertRegex(artifact["sha256"], r"^[a-f0-9]{64}$")
+                self.assertIn("/dbeaver/dbeaver/releases/download/", artifact["download_url"])
+                continue
+            if item["app_id"] in {"wechat", "qq", "tencent-meeting", "workbuddy", "feishu"} | set(self.core.PUBLISHER_DEB_PINS):
+                artifact = provider.resolve(item["app_id"])
+                self.assertEqual("catalog", artifact["installation_mode"])
+                self.assertEqual("amd64", artifact["resolved_architecture"])
+                self.assertEqual(item["version"], artifact["resolved_version"])
+                self.assertRegex(artifact["sha256"], r"^[a-f0-9]{64}$")
+                continue
             self.assertEqual("user-provided", item["installation_mode"])
             self.assertIsNone(item["version"])
             self.assertIsNone(item["identity"]["sha256"])
             self.assertTrue(item["vendor_homepage"].startswith("https://"))
             self.assertTrue(provider.resolve(item["app_id"])["requires_user_artifact"])
+
+    def test_file_viewer_launch_mode_requires_explicit_curated_mime_identity(self):
+        provider = self.core.DebianAptProvider(catalog_root=CATALOG_ROOT, appstream_paths=())
+        item = provider.get("mupdf")
+        self.assertEqual("open-file", item["launch_mode"])
+        self.assertEqual(["application/pdf"], item["file_mime_types"])
+        self.assertEqual(["application/pdf"], provider.get("pdf-presenter-console")["file_mime_types"])
+        self.assertIn("image/png", provider.get("feh")["file_mime_types"])
+        self.assertEqual(["*.wav"], provider.get("transcriber")["file_patterns"])
+        for change in ({"file_patterns": ["*.wav;invalid"]}, {"file_mime_types": []}, {"file_mime_types": ["invalid"]},
+                       {"desktop_ids": []}, {"launch_mode": "execute"}):
+            with self.assertRaises(self.core.InvalidCatalog):
+                provider._validate_item(dict(item, **change))
+        with self.assertRaises(self.core.InvalidCatalog):
+            self.core.VendorOfficialProvider(catalog_root=CATALOG_ROOT)._validate_item(item)
 
     def test_provider_interface_has_required_operations(self):
         required = {"refresh_catalog", "search", "get", "resolve", "installed_state"}
@@ -169,6 +227,14 @@ class MingStoreProviderRuntimeTests(unittest.TestCase):
     def setUpClass(cls):
         cls.core = load_module("ming_store_core_provider", CORE_PATH)
 
+    def test_policy_output_uses_stable_language_in_chinese_desktop(self):
+        with mock.patch.dict(os.environ, {"LC_ALL": "zh_CN.UTF-8"}), \
+                mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess(
+                    [], 0, "Candidate: 1.2", "")) as run:
+            self.core._default_runner(["apt-cache", "policy", "vlc"])
+            self.assertEqual("C.UTF-8", run.call_args.kwargs["env"]["LC_ALL"])
+            self.assertEqual("zh_CN.UTF-8", os.environ["LC_ALL"])
+
     def test_debian_resolve_reads_exact_candidate_and_architecture(self):
         calls = []
 
@@ -185,6 +251,122 @@ class MingStoreProviderRuntimeTests(unittest.TestCase):
         self.assertEqual("vlc=3.0.21-0+deb13u1", resolved["apt_target"])
         self.assertEqual(("apt-cache", "policy", "vlc"), calls[0])
 
+    def test_curated_debian_main_candidate_requires_trust_and_source_identity(self):
+        provider = self.core.DebianAptProvider(catalog_root=CATALOG_ROOT, appstream_paths=())
+        item = provider.get("cherrytree")
+        origin = types.SimpleNamespace(archive="stable", trusted=True, origin="Debian",
+                                       label="Debian", codename="trixie", component="main")
+        local = types.SimpleNamespace(archive="now")
+        candidate = types.SimpleNamespace(version="1.0", source_name="cherrytree",
+                                          record={"SHA256": "a" * 64}, origins=[local, origin])
+        cache = {"cherrytree": types.SimpleNamespace(candidate=candidate)}
+        valid = provider._debian_main_candidate
+        self.assertTrue(valid(item, "1.0", cache))
+        for field, invalid in (("trusted", False), ("origin", "Elsewhere"),
+                               ("codename", "sid"), ("component", "contrib")):
+            original = getattr(origin, field)
+            setattr(origin, field, invalid)
+            self.assertFalse(valid(item, "1.0", cache))
+            setattr(origin, field, original)
+        candidate.origins = [local]
+        self.assertFalse(valid(item, "1.0", cache))
+        candidate.origins = [types.SimpleNamespace(archive="stable", is_trusted=True,
+                                                   origin="Debian", label="Debian",
+                                                   codename="trixie", component="main")]
+        self.assertFalse(valid(item, "1.0", cache))
+        candidate.origins = [origin]
+        candidate.source_name = "another-source"
+        self.assertFalse(valid(item, "1.0", cache))
+        candidate.source_name = "cherrytree"
+        self.assertFalse(valid(item, "2.0", cache))
+        candidate.record = {}
+        self.assertFalse(valid(item, "1.0", cache))
+        self.assertFalse(valid(item, "1.0", None))
+
+    def test_b43_installer_requires_exact_version_and_signed_contrib_archive(self):
+        provider = self.core.DebianAptProvider(catalog_root=CATALOG_ROOT, appstream_paths=())
+        item = provider.get("firmware-b43-installer")
+        self.assertEqual(["firmware-b43-installer"],
+                         [row["app_id"] for row in provider.search("firmware-b43-installer")])
+        origin = types.SimpleNamespace(archive="stable", trusted=True, origin="Debian",
+                                       label="Debian", codename="trixie", component="contrib")
+        installer_digest = "4f1c3ff18d09382f6e1c36c5fc9f498f9ac5b111ce8af7616b792f722c729bd8"
+        cutter_digest = "0a0b3667a6de85a850ba1a0778aec334e0970dcaab2a03b31d0630f1978933c7"
+        candidate = types.SimpleNamespace(version="1:019-14", source_name="b43-fwcutter",
+                                         architecture="all", record={"SHA256": installer_digest}, origins=[origin])
+        cutter = types.SimpleNamespace(version="1:019-14", source_name="b43-fwcutter",
+                                      architecture="amd64", record={"SHA256": cutter_digest}, origins=[origin])
+        cache = {item["package_name"]: types.SimpleNamespace(candidate=candidate),
+                 "b43-fwcutter": types.SimpleNamespace(candidate=cutter)}
+        allowed = provider._debian_contrib_candidate
+        self.assertTrue(allowed(item, "1:019-14", cache))
+        self.assertFalse(allowed(item, "1:019-15", cache))
+        for key, wrong in (("trusted", False), ("origin", "Other"), ("codename", "sid"), ("component", "main")):
+            before = getattr(origin, key)
+            setattr(origin, key, wrong)
+            self.assertFalse(allowed(item, "1:019-14", cache))
+            setattr(origin, key, before)
+        candidate.source_name = "unexpected"
+        self.assertFalse(allowed(item, "1:019-14", cache))
+        candidate.source_name = "b43-fwcutter"
+        candidate.architecture = "amd64"
+        self.assertFalse(allowed(item, "1:019-14", cache))
+        candidate.architecture = "all"
+        candidate.record = {}
+        self.assertFalse(allowed(item, "1:019-14", cache))
+        candidate.record = {"SHA256": installer_digest}
+        cutter.record = {"SHA256": "b" * 64}
+        self.assertFalse(allowed(item, "1:019-14", cache))
+        with self.assertRaises(self.core.InvalidCatalog):
+            provider._validate_item(dict(item, version="candidate"))
+        with self.assertRaises(self.core.InvalidCatalog):
+            provider._validate_item(dict(item, source_package="unexpected"))
+        with self.assertRaises(self.core.InvalidCatalog):
+            provider._validate_item(dict(item, app_id="another-package"))
+
+    def test_b43_store_resolves_fixed_candidate_before_transaction(self):
+        selected_version = "1:019-14"
+
+        def runner(command, timeout=15):
+            if command == ["apt-cache", "policy", "firmware-b43-installer"]:
+                return 0, ("firmware-b43-installer:\n  Candidate: " + selected_version
+                           + "\n  Version table:\n     " + selected_version
+                           + " 500\n        500 https://deb.debian.org/debian trixie/contrib amd64 Packages"), ""
+            if command == ["dpkg", "--print-architecture"]:
+                return 0, "amd64", ""
+            self.fail("Unexpected command: %r" % command)
+
+        provider = self.core.DebianAptProvider(catalog_root=CATALOG_ROOT, runner=runner, appstream_paths=())
+        origin = types.SimpleNamespace(archive="stable", trusted=True, origin="Debian", label="Debian",
+                                       codename="trixie", component="contrib")
+        candidate = types.SimpleNamespace(version=selected_version, source_name="b43-fwcutter", architecture="all",
+                                          record={"SHA256": "4f1c3ff18d09382f6e1c36c5fc9f498f9ac5b111ce8af7616b792f722c729bd8"}, origins=[origin])
+        cutter = types.SimpleNamespace(version=selected_version, source_name="b43-fwcutter", architecture="amd64",
+                                      record={"SHA256": "0a0b3667a6de85a850ba1a0778aec334e0970dcaab2a03b31d0630f1978933c7"}, origins=[origin])
+        cache = mock.MagicMock()
+        cache.__getitem__.side_effect = {"firmware-b43-installer": types.SimpleNamespace(candidate=candidate),
+                                         "b43-fwcutter": types.SimpleNamespace(candidate=cutter)}.__getitem__
+        with mock.patch.object(provider, "_debian_main_cache", return_value=cache):
+            resolved = provider.resolve("firmware-b43-installer")
+            self.assertEqual("firmware-b43-installer=1:019-14", resolved["apt_target"])
+            selected_version = "1:019-15"
+            candidate.version = selected_version
+            with self.assertRaises(self.core.ProviderUnavailable):
+                provider.resolve("firmware-b43-installer")
+
+    def test_curated_version_batch_opens_and_releases_one_cache(self):
+        provider = self.core.DebianAptProvider(catalog_root=CATALOG_ROOT, appstream_paths=())
+        entries = [provider.get("cherrytree"), provider.get("darktable")]
+        origin = types.SimpleNamespace(archive="stable", trusted=True, origin="Debian",
+                                       label="Debian", codename="trixie", component="main")
+        cache = mock.MagicMock()
+        cache.__getitem__.side_effect = lambda package: types.SimpleNamespace(candidate=types.SimpleNamespace(
+            version="1.0", source_name=package, record={"SHA256": "a" * 64}, origins=[origin]))
+        provider._debian_main_cache = mock.Mock(return_value=cache)
+        self.assertEqual({"cherrytree": "1.0", "darktable": "1.0"}, provider.trusted_debian_main_versions(entries))
+        provider._debian_main_cache.assert_called_once_with()
+        cache.close.assert_called_once_with()
+
     def test_installed_state_reads_dpkg_status_and_version(self):
         def runner(command, timeout=15):
             return 0, "ii \t3.0.21\tamd64\n", ""
@@ -194,6 +376,13 @@ class MingStoreProviderRuntimeTests(unittest.TestCase):
         self.assertTrue(state["installed"])
         self.assertEqual("3.0.21", state["version"])
         self.assertEqual("amd64", state["architecture"])
+
+    def test_provider_ignores_config_residue_and_reinst_required(self):
+        for status in ("iiR", "hiR", "iF ", "iU ", "rc ", "iW ", "it ", "iH ", "hi ", "ii "):
+            def runner(command, timeout=15):
+                return 0, status+"\t1.0\tamd64\n", ""
+            provider = self.core.DebianAptProvider(catalog_root=CATALOG_ROOT, runner=runner)
+            self.assertEqual(provider.installed_state("vlc")["installed"], status in ("ii ", "hi "))
 
     def test_missing_candidate_is_reported_as_unavailable(self):
         provider = self.core.DebianAptProvider(
@@ -367,6 +556,22 @@ class MingStoreDownloadTests(unittest.TestCase):
         def __exit__(self, *_args):
             return False
 
+    def test_official_release_cdn_is_a_redirect_target_only(self):
+        control = load_module("store_cdn_control", ROOT / "assets/ming-store-control.py").StoreControl()
+        downloader = control.official_downloader
+        payload = b"release"
+        cdn = "https://release-assets.githubusercontent.com/abc"
+        downloader.opener = mock.Mock(return_value=self.Response(payload, final_url=cdn))
+        digest = hashlib.sha256(payload).hexdigest()
+        with CanonicalTempDirectory() as directory:
+            target = pathlib.Path(directory) / "app.deb"
+            with self.assertRaises(control.core.DownloadRejected):
+                downloader.download(cdn, target, digest)
+            downloader.opener.assert_not_called()
+            downloader.download("https://github.com/bzm2008/ming-os/releases/download/v27/app.deb",
+                                target, digest)
+            self.assertEqual(payload, target.read_bytes())
+
     def test_download_retries_three_times_and_verifies_sha256(self):
         payload = b"trusted package bytes"
         attempts = []
@@ -448,7 +653,7 @@ class MingStoreDownloadTests(unittest.TestCase):
         response = self.Response(
             payload, final_url="https://evil.example.invalid/app.json"
         )
-        with mock.patch.object(self.core.urllib.request, "urlopen", return_value=response):
+        with mock.patch.object(self.core.urllib.request.OpenerDirector, "open", return_value=response):
             with self.assertRaises(self.core.DownloadRejected):
                 provider._default_fetcher(
                     "https://cdn.d.store.deepinos.org.cn/store/tools/applist.json"
@@ -534,6 +739,56 @@ class MingStoreDownloadTests(unittest.TestCase):
             partial = destination.with_suffix(".deb.part")
             self.assertFalse(partial.exists())
 
+    def test_spark_mirror_reuses_partial_and_only_installs_an_exact_match(self):
+        data = b"abcdef"
+        digest = hashlib.sha256(data).hexdigest()
+        origin = self.core.SPARK_BASE_URL + "/store/tools/demo/demo_1_amd64.deb"
+        urls = self.core.spark_artifact_urls(origin)
+        calls = []
+
+        def opener(request, timeout):
+            calls.append((request.full_url, request.get_header("Range")))
+            if len(calls) == 1:
+                first = self.Response(data[:3], final_url=urls[0])
+                first.headers = {"Content-Length": "6"}
+                return first
+            return self.Response(data[3:], status=206, final_url=urls[1])
+
+        downloader = self.core.SecureDownloader(
+            opener=opener, sleeper=lambda _: None, allowed_hosts=self.core.SPARK_ALLOWED_HOSTS)
+        with CanonicalTempDirectory() as root:
+            destination = pathlib.Path(root) / "包 1.deb"
+            downloader.download(origin, destination, digest, mirrors=urls[1:])
+            self.assertEqual(data, destination.read_bytes())
+        self.assertEqual([(origin, None), (urls[1], "bytes=3-")], calls)
+        self.assertEqual(origin, self.core.spark_artifact_urls(urls[1])[1])
+
+    def test_spark_rejects_foreign_redirect_before_open_and_stops_on_bad_hash(self):
+        handler = self.core._CheckedRedirect(self.core.SPARK_ALLOWED_HOSTS)
+        with self.assertRaises(self.core.DownloadRejected):
+            handler.redirect_request(None, None, 302, "", {}, "https://example.invalid/path")
+        for url in ("https://other.invalid/store/a/b.deb",
+                    self.core.SPARK_BASE_URL + "/store/tools/../b.deb",
+                    self.core.SPARK_BASE_URL + "/store/tools/b.deb?url=other"):
+            with self.assertRaises(self.core.DownloadRejected):
+                self.core.spark_artifact_urls(url)
+        urls = self.core.spark_artifact_urls(self.core.SPARK_BASE_URL + "/store/tools/demo/a.deb")
+        seen = []
+
+        def corrupt(request, timeout):
+            seen.append(request.full_url)
+            return self.Response(b"bad", final_url=request.full_url)
+
+        downloader = self.core.SecureDownloader(opener=corrupt, attempts=2,
+                                                allowed_hosts=self.core.SPARK_ALLOWED_HOSTS)
+        with CanonicalTempDirectory() as root:
+            destination = pathlib.Path(root) / "app.deb"
+            with self.assertRaises(self.core.IntegrityError):
+                downloader.download(urls[0], destination, "b" * 64, mirrors=urls[1:])
+            self.assertFalse(destination.exists())
+            self.assertFalse(destination.with_suffix(".deb.part").exists())
+        self.assertEqual(list(urls), seen)
+
     def test_download_hashes_in_chunks_without_read_bytes(self):
         source = inspect.getsource(self.core.SecureDownloader.download)
         self.assertNotIn("partial.read_bytes()", source)
@@ -560,19 +815,25 @@ class MingStoreUiLogicTests(unittest.TestCase):
 
     def test_navigation_and_ming_mint_style_are_explicit(self):
         self.assertEqual(
-            ("home", "featured", "categories", "installed", "updates", "failures"),
+            ("home", "categories", "featured", "downloads", "installed", "updates", "local", "sources", "failures"),
             self.ui.NAVIGATION,
         )
         self.assertIn("Ming 应用商店", self.ui.APP_NAME)
         self.assertIn("#1f8a70", self.ui.MING_MINT_CSS.lower())
 
-    def test_featured_list_filters_fifty_unique_apps_without_providers(self):
+    def test_featured_list_filters_unique_apps_without_providers(self):
         controller = self.ui.StoreController(catalog=object())
-        counts = {"社交": 8, "办公": 10, "浏览器": 5, "开发": 8, "影音": 7, "工具": 8, "游戏": 2, "设计": 2}
+        # These are distinct discoverable rows, not a count of installed apps.
+        # Websites, held downloads and curated APT rows remain distinct.
+        counts = {"社交":8, "办公":18, "浏览器":7, "开发":12, "影音":12, "工具":11,
+                  "远程控制":5, "AI效率":12, "财经行情":4,
+                  "网盘与下载":12, "输入法与系统工具":5, "学习教育":5, "游戏":2, "设计":10}
         entries = controller.featured_apps()
-        self.assertEqual(50, len(entries))
-        self.assertEqual(50, len({entry["name"] for entry in entries}))
-        self.assertEqual(24, sum(bool(entry["sources"]) for entry in entries))
+        self.assertEqual(109, len(entries))
+        self.assertEqual(109, len({entry["name"] for entry in entries}))
+        self.assertEqual(101, sum(bool(entry["sources"]) for entry in entries))
+        self.assertEqual(["听岚音乐"], [entry["name"] for entry in controller.featured_apps("ming-music")])
+        self.assertEqual(["CoCo Music"], [entry["name"] for entry in controller.featured_apps("cocomusic")])
         for category, count in counts.items():
             self.assertEqual(count, len(controller.featured_apps(category=category)))
         self.assertEqual(["微信"], [entry["name"] for entry in controller.featured_apps("  WECHAT  ", "社交")])
@@ -587,7 +848,7 @@ class MingStoreUiLogicTests(unittest.TestCase):
         self.assertEqual(["vendor-official", "wine-official"], [variant["source_id"] for variant in variants])
         self.assertEqual(["wechat", "wechat-wine"], [variant["item"]["app_id"] for variant in variants])
 
-    def test_featured_references_match_static_catalogs_except_appstream_telegram(self):
+    def test_featured_references_match_static_catalogs_except_reviewed_appstream(self):
         controller = self.ui.StoreController()
         documents = {
             source_id: json.loads((CATALOG_ROOT / (source_id + ".json")).read_text(encoding="utf-8"))["applications"]
@@ -596,12 +857,15 @@ class MingStoreUiLogicTests(unittest.TestCase):
         items = {(source_id, item["app_id"]): item for source_id, apps in documents.items() for item in apps}
         for entry in controller.featured_apps():
             for source_id, app_id in entry["sources"]:
-                if (source_id, app_id) == ("debian-apt", "telegram-desktop"):
+                if (source_id, app_id) in (("debian-apt", "telegram-desktop"), ("debian-apt", "blender")):
                     continue
                 item = items[(source_id, app_id)]
                 if source_id == "vendor-official":
                     self.assertTrue(self.ui.official_link(item))
-                    self.assertEqual("user-provided", item["installation_mode"])
+                    code = controller.core
+                    fixed = set(code.PUBLISHER_DEB_PINS) | {"dbeaver","wechat","qq","tencent-meeting","xmind","utools"}
+                    mode = "website" if app_id in code.VENDOR_PAGE_IDS | {"workbuddy"} else ("catalog" if app_id in fixed else "user-provided")
+                    self.assertEqual(mode, item.get("installation_mode", "catalog"))
 
     def test_featured_apt_variant_checks_candidate_unless_already_installed(self):
         commands = []
@@ -714,6 +978,115 @@ class MingStoreUiLogicTests(unittest.TestCase):
         self.assertEqual(1, len(calls))
         self.assertNotIn("command", result)
 
+    def test_local_deb_reads_reordered_labels_and_description_continuations(self):
+        with CanonicalTempDirectory() as directory:
+            source = pathlib.Path(directory) / "metadata.deb"
+            source.write_bytes(b"local deb")
+            controller = self.ui.StoreController(catalog=object())
+            output = (
+                "Architecture: all\nDescription: Metadata test\n"
+                " Package: description text\n .\n   Preformatted text\n"
+                "Version: 2:1.0~rc1-1\nPackage: metadata+test\n"
+            )
+            completed = subprocess.CompletedProcess([], 0, output, "")
+            with mock.patch.object(self.ui.subprocess, "run", return_value=completed):
+                result = controller.local_deb_detail(source)
+
+        self.assertEqual("metadata+test", result["package"])
+        self.assertEqual("2:1.0~rc1-1", result["version"])
+        self.assertEqual("all", result["architecture"])
+        self.assertEqual("Metadata test\nPackage: description text\n\n  Preformatted text",
+                         result["description"])
+
+    def test_local_deb_rejects_incomplete_ambiguous_or_invalid_metadata(self):
+        with CanonicalTempDirectory() as directory:
+            source = pathlib.Path(directory) / "metadata.deb"
+            source.write_bytes(b"local deb")
+            controller = self.ui.StoreController(catalog=object())
+            cases = {
+                "Package: demo\nVersion: 1.0\n": "不完整",
+                "Package: demo\nArchitecture: all\nDescription: Summary\n Version: 1.0\n": "不完整",
+                "Package: demo\nPackage: other\nVersion: 1.0\nArchitecture: all\n": "格式无效",
+                "Package: demo\n continued\nVersion: 1.0\nArchitecture: all\n": "格式无效",
+                "Package: demo_unsafe\nVersion: 1.0\nArchitecture: all\n": "包名无效",
+                "Package: demo\nVersion: bad version\nArchitecture: all\n": "版本无效",
+                "Package: demo\nVersion: 1.0\nArchitecture: arm64\n": "架构不受支持",
+            }
+            for output, error in cases.items():
+                completed = subprocess.CompletedProcess([], 0, output, "")
+                with self.subTest(output=output), self.assertRaisesRegex(ValueError, error):
+                    with mock.patch.object(self.ui.subprocess, "run", return_value=completed):
+                        controller.local_deb_detail(source)
+
+    def test_local_deb_reports_dpkg_deb_timeout(self):
+        with CanonicalTempDirectory() as directory:
+            source = pathlib.Path(directory) / "metadata.deb"
+            source.write_bytes(b"local deb")
+            controller = self.ui.StoreController(catalog=object())
+            timeout = subprocess.TimeoutExpired("dpkg-deb", 15)
+            with mock.patch.object(self.ui.subprocess, "run", side_effect=timeout):
+                with self.assertRaisesRegex(ValueError, "无法读取 DEB 软件信息"):
+                    controller.local_deb_detail(source)
+
+    @unittest.skipUnless(shutil.which("dpkg-deb"), "requires dpkg-deb")
+    def test_real_local_deb_review_and_authorized_staging(self):
+        installer = load_module("ming_package_installer_for_store_test",
+                                ROOT / "assets" / "ming-package-installer.py")
+        with CanonicalTempDirectory() as directory:
+            root = pathlib.Path(directory)
+            build_dir = root / "build"
+            control_dir = build_dir / "DEBIAN"
+            control_dir.mkdir(parents=True)
+            (control_dir / "control").write_text(
+                "Architecture: all\n"
+                "Description: Metadata regression fixture\n"
+                " Package: this line is part of the description\n"
+                " .\n"
+                " Second paragraph\n"
+                "Maintainer: Ming Test <test@example.invalid>\n"
+                "Version: 2:1.0~rc1-1\n"
+                "Package: ming+metadata-test\n",
+                encoding="utf-8",
+            )
+            source = root / "sample package.deb"
+            subprocess.run(["dpkg-deb", "--build", "--root-owner-group", str(build_dir), str(source)],
+                           check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+
+            staged_paths = []
+
+            def authorize(command, **kwargs):
+                self.assertEqual(["/usr/local/bin/ming-authorized-action", "package", "install"],
+                                 command[:3])
+                self.assertEqual(4, len(command))
+                self.assertFalse(kwargs["shell"])
+                staged = pathlib.Path(command[3])
+                staged_paths.append(staged)
+                self.assertEqual(root / "ming-os/store/local-deb", staged.parent)
+                self.assertRegex(staged.name, r"^[0-9a-f]{32}\.deb$")
+                self.assertEqual(stat.S_IMODE(staged.stat().st_mode), 0o600)
+                self.assertEqual(source.read_bytes(), staged.read_bytes())
+                inspection = installer.PackageInstaller().inspect(staged)
+                self.assertTrue(inspection["ok"], inspection)
+                self.assertEqual(("ming+metadata-test", "2:1.0~rc1-1", "all"),
+                                 tuple(inspection[name] for name in ("package", "version", "architecture")))
+                return subprocess.CompletedProcess(command, 1, '{"state":"authorization_failed"}', "")
+
+            controller = self.ui.StoreController(catalog=object(), command_runner=authorize)
+            detail = controller.local_deb_detail(source)
+            self.assertEqual("review_required", detail["state"])
+            self.assertEqual("ming+metadata-test", detail["package"])
+            self.assertEqual("2:1.0~rc1-1", detail["version"])
+            self.assertEqual("all", detail["architecture"])
+            self.assertEqual("Metadata regression fixture\nPackage: this line is part of the description"
+                             "\n\nSecond paragraph", detail["description"])
+            self.assertEqual([], staged_paths)
+            with mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(root)}), \
+                    mock.patch.object(controller, "live_mode", return_value=False):
+                install = controller.install_local_deb(source)
+            self.assertEqual("authorization_failed", install["state"])
+            self.assertEqual(1, len(staged_paths))
+            self.assertFalse(staged_paths[0].exists())
+
     def test_local_deb_rejects_urls_symlinks_and_non_deb_files(self):
         controller = self.ui.StoreController(catalog=object(), deb_inspector=lambda path: {})
         with self.assertRaises(ValueError):
@@ -754,7 +1127,7 @@ class MingStoreUiLogicTests(unittest.TestCase):
         self.assertEqual(
             {
                 "resolving", "downloading", "verifying", "awaiting_authorization",
-                "installing", "readback", "refreshing", "succeeded",
+                "installing", "readback", "refreshing", "succeeded", "pausing", "paused",
                 "refresh_warning", "failed", "toolbox_handoff_pending",
                 "toolbox_handoff_timeout", "toolbox_result_invalid",
             },
@@ -837,6 +1210,18 @@ class MingStoreUiLogicTests(unittest.TestCase):
         self.assertEqual(["vlc"], [item["app_id"] for item in updates])
         self.assertEqual("1.0", updates[0]["installed_version"])
         self.assertEqual("2.0", updates[0]["available_version"])
+
+    def test_updates_list_batches_managed_debian_candidates(self):
+        provider = mock.Mock()
+        provider.trusted_debian_main_versions.return_value = {"cherrytree": "2.0", "darktable": "1.0"}
+        catalog = types.SimpleNamespace(registry=types.SimpleNamespace(get=lambda _source: provider))
+        controller = self.ui.StoreController(catalog=catalog, version_comparator=lambda a, b: a != b)
+        items = [dict(app_id=name, source_id="debian-apt", origin="debian-main", enabled=True,
+                      installed_version="1.0") for name in ("cherrytree", "darktable")]
+        controller.installed_apps = mock.Mock(return_value=items)
+        self.assertEqual(["cherrytree"], [item["app_id"] for item in controller.available_updates()])
+        provider.trusted_debian_main_versions.assert_called_once_with(items)
+        provider.resolve.assert_not_called()
 
     def test_failure_retry_uses_refresh_for_refresh_warning(self):
         controller = self.ui.StoreController(catalog=object())

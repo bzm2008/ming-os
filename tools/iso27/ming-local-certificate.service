@@ -1,0 +1,23 @@
+[Unit]
+Description=Create a machine-local default certificate if the SSL pair is absent
+ConditionKernelCommandLine=!boot=live
+ConditionPathExists=!/etc/ssl/certs/ssl-cert-snakeoil.pem
+ConditionPathExists=!/etc/ssl/private/ssl-cert-snakeoil.key
+After=local-fs.target systemd-random-seed.service
+Before=cups.service
+
+[Service]
+Type=oneshot
+Environment=DEBIAN_FRONTEND=noninteractive
+UMask=0077
+PrivateTmp=yes
+PrivateNetwork=yes
+NoNewPrivileges=yes
+ProtectHome=yes
+ExecStartPre=/usr/bin/test ! -L /etc/ssl/certs/ssl-cert-snakeoil.pem
+ExecStartPre=/usr/bin/test ! -L /etc/ssl/private/ssl-cert-snakeoil.key
+ExecStart=/usr/sbin/make-ssl-cert --no-overwrite generate-default-snakeoil
+TimeoutStartSec=90s
+
+[Install]
+WantedBy=multi-user.target

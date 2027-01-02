@@ -26,7 +26,7 @@ class PackageRuntimeContracts(unittest.TestCase):
         self.assertIn('Path("/usr/local/share/applications")', PHONE)
 
     def test_appimage_launcher_is_readable_by_desktop_catalog(self):
-        self.assertIn("os.chmod(desktop, 0o644)", APPIMAGE)
+        self.assertIn("self._atomic_write(desktop, desired, 0o644)", APPIMAGE)
 
     def test_appimage_runner_has_a_no_fuse_extract_fallback(self):
         self.assertIn("ming-appimage-run", DESKTOP)
@@ -84,7 +84,13 @@ class PackageRuntimeContracts(unittest.TestCase):
         install = execute.split('if action in ("install", "update"):', 1)[1].split(
             'elif action == "remove":', 1
         )[0]
-        self.assertIn("apt-get", install)
+        apt_path = STORE_CONTROL.split("    def _apt_install(", 1)[1].split("    def _call(", 1)[0]
+        self.assertIn('command = ("apt-get",', apt_path)
+        self.assertIn('"--no-remove", "--no-install-recommends", "install", target', apt_path)
+        self.assertIn("self._call(command, timeout=None)", apt_path)
+        self.assertIn("self._apt_install(request, target)", install)
+        self.assertLess(install.index("self._apt_install(request, target)"),
+                        install.index("state = self._installed(package)"))
         self.assertIn('self._journal(request, "readback")', install)
         self.assertIn("state = self._installed(package)", install)
         self.assertIn("readback_failed", install)
@@ -93,10 +99,15 @@ class PackageRuntimeContracts(unittest.TestCase):
         execute = STORE_CONTROL.split("    def _execute_request", 1)[1].split(
             "    def execute", 1
         )[0]
-        remove = execute.split('elif action == "remove":', 1)[1].split("        else:", 1)[0]
+        remove = execute.split('elif action == "remove":', 1)[1].split("\n        else:", 1)[0]
         self.assertIn('"remove", "--no-auto-remove", package', remove)
-        self.assertIn("state = self._installed(package)", remove)
-        self.assertIn('if state["installed"]:', remove)
+        self.assertIn("state = self._verify_removed(package)", remove)
+        self.assertLess(remove.index('"remove", "--no-auto-remove", package'),
+                        remove.index("state = self._verify_removed(package)"))
+        verification = STORE_CONTROL.split("    def _verify_removed", 1)[1].split("    def ", 1)[0]
+        self.assertIn('"dpkg-query", "-W"', verification)
+        self.assertIn('if name == package and status.strip() not in', verification)
+        self.assertIn("readback_failed", verification)
 
     def test_store_request_contains_no_command_or_arbitrary_url(self):
         transaction = STORE.split("    def create_transaction", 1)[1].split(

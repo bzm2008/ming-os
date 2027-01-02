@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Ming Desktop
+Name[zh_CN]=Ming 桌面
+Type=Application
+Exec=ming-session
+TryExec=ming-session

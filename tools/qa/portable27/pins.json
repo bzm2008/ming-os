@@ -1,0 +1,107 @@
+{
+  "saber": {
+    "current": {
+      "asset_id": 776787005,
+      "commit": "a817561306e4ffefbf025fc521a77ce5c1d1e5b3",
+      "filename": "Saber-1.38.0-x86_64.AppImage",
+      "license_file": "LICENSE.md",
+      "license_sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+      "license_size": 35149,
+      "release_id": 453960996,
+      "sha256": "e5a0848b34050984c7403326e96483e3bfe8024e2d39bb1bc4fce8fcfe09a08d",
+      "size": 34413048,
+      "tag": "v1.38.0",
+      "tag_object": "743686cfd4e03012e5dfd6e46dff513682180374"
+    },
+    "license": "GPL-3.0",
+    "previous": {
+      "asset_id": 743288432,
+      "commit": "9b2a3b22c314f5b3487c4c43a2b3de0621809e20",
+      "filename": "Saber-1.37.2-x86_64.AppImage",
+      "license_file": "LICENSE.md",
+      "license_sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+      "license_size": 35149,
+      "release_id": 444111356,
+      "sha256": "37f60e219e6d2218743f173fd264892dd830a9eebee8541b56320f93cae6ae13",
+      "size": 97352184,
+      "tag": "v1.37.2",
+      "tag_object": "d54fa19cd5d704c1ead5e4af0fdef2997eab98f9"
+    },
+    "publisher_docs": [
+      "https://saber.adil.hanney.org",
+      "https://github.com/saber-notes/saber/blob/main/README-zh-CN.md"
+    ],
+    "repository": "saber-notes/saber",
+    "scope": "合成空白笔记和手写轨迹，不测试账号同步；普通鼠标不能证明压感笔或触控支持。"
+  },
+  "seafile": {
+    "current": {
+      "asset_id": 632580137,
+      "commit": "7a4612edf06e8a72198df199d6c96712c8616077",
+      "filename": "Seafile-x86_64.AppImage",
+      "license_file": "LICENSE",
+      "license_sha256": "ab3e0c2d7209c0c52036ca96fb6f01b0c533c69f50a34e695751e05fef4013ba",
+      "license_size": 11608,
+      "release_id": 410137166,
+      "sha256": "eb3f9bc5bf6d82104cfe52a4a75a98d7fd4297d01ee1bd338b887c1ad92e8860",
+      "size": 193250496,
+      "tag": "v9.0.22",
+      "tag_object": "7a4612edf06e8a72198df199d6c96712c8616077"
+    },
+    "license": "Apache-2.0",
+    "previous": {
+      "asset_id": 511100278,
+      "commit": "d402473252418d5d60d6290e15eefe4ef896684d",
+      "filename": "Seafile-x86_64.AppImage",
+      "license_file": "LICENSE",
+      "license_sha256": "ab3e0c2d7209c0c52036ca96fb6f01b0c533c69f50a34e695751e05fef4013ba",
+      "license_size": 11608,
+      "release_id": 369004592,
+      "sha256": "1f6bd2ba74e49de17241e696546b1eedd51dab6b3656039477f8534621b3262a",
+      "size": 192599232,
+      "tag": "v9.0.21",
+      "tag_object": "d402473252418d5d60d6290e15eefe4ef896684d"
+    },
+    "publisher_docs": [
+      "https://www.seafile.com/",
+      "https://github.com/haiwen/seafile-client"
+    ],
+    "repository": "haiwen/seafile-client",
+    "scope": "桌面GUI非CLI资产，禁止接真实用户账号与已有资料；可在授权隔离服务器或离线界面用合成文件核查。"
+  },
+  "vnote": {
+    "current": {
+      "asset_id": 952500242,
+      "commit": "420497103ca97b69c8f653c0fca015d423fd8847",
+      "filename": "VNote-4.22.0-linux-x64.AppImage",
+      "license_file": "COPYING.LESSER",
+      "license_sha256": "e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118",
+      "license_size": 7652,
+      "release_id": 499597577,
+      "sha256": "9cc8e689493dc01e52acf9b459d974bd7cbb72a46e23068f82419b9c8f577fcf",
+      "size": 247339512,
+      "tag": "v4.22.0",
+      "tag_object": "420497103ca97b69c8f653c0fca015d423fd8847"
+    },
+    "license": "LGPL-3.0",
+    "previous": {
+      "asset_id": 931697215,
+      "commit": "3bd81ff7c97171f1414df25737b2d9a99ddaec11",
+      "filename": "VNote-4.21.0-linux-x64.AppImage",
+      "license_file": "COPYING.LESSER",
+      "license_sha256": "e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118",
+      "license_size": 7652,
+      "release_id": 495494625,
+      "sha256": "072f93f95a94bbe3b16544efa469f8934ff6906c25676ddf7bbfb6deddb35546",
+      "size": 247069176,
+      "tag": "v4.21.0",
+      "tag_object": "3bd81ff7c97171f1414df25737b2d9a99ddaec11"
+    },
+    "publisher_docs": [
+      "https://docs.vnote.fun",
+      "https://github.com/vnotex/vnote/blob/master/README_zh_CN.md"
+    ],
+    "repository": "vnotex/vnote",
+    "scope": "Qt 本地文档；安全 AppImage FUSE/图形启动待真实隔离验证。"
+  }
+}

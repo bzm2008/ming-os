@@ -1,21 +1,25 @@
+import { assertAvailable, modelPolicy } from '../lib/model-policy.mjs';
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, protocol, session, shell } from 'electron';
 import { spawn } from 'node:child_process';
-import { lstat, readFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, readFile } from 'node:fs/promises';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { desktopDirectory } from '../lib/state.mjs';
-import { createFeedRuntime } from '../lib/feed-runtime.mjs';
+import { createFeedRuntime, generateFeedEdition } from '../lib/feed-runtime.mjs';
 import { DesktopImRelay } from '../lib/im-relay.mjs';
 import { fileURLToPath } from 'node:url';
 import { DesktopController } from '../lib/desktop-controller.mjs';
+import { workflowDesk, receiveCitation } from '../lib/workflow.mjs';
 import { attachWorkspace } from '../lib/workspace-runtime.mjs';
 import { createFeishuLink } from '../lib/connector-feishu-link.mjs';
 import { createConnectorLinks } from '../lib/connector-link.mjs';
 import { createConnectorRuntime } from '../lib/connector-runtime.mjs';
-import { accountModelId, getAccount, getImSession, startLogin, pollLogin, logout, transcribeSpeech } from '../lib/sca-account.mjs';
+import { getAccount, getAccountState, getImSession, startLogin, pollLogin, logout, transcribeSpeech } from '../lib/sca-account.mjs';
+import { openMingAccountSettings, usesMingSystemAccount, watchSystemAccount } from '../lib/system-account.mjs';
 import { normalizeVerification } from './shell-security.mjs';
 import { LibraryFiles } from '../lib/library-files.mjs';
+import { chatFileCount, chatMediaResponse } from '../lib/chat-files.mjs';
 import { checkMingUpdate, downloadMingUpdate, installerArguments, linuxInstallerCommand } from './ming-update.mjs';
 import { normalizeHosts, hostIdPattern } from './workspace-view.mjs';
 
@@ -30,6 +34,8 @@ const assets = new Map([
   ['/catalog-view.mjs', 'text/javascript'],
   ['/settings.css', 'text/css'],
   ['/conversation.mjs', 'text/javascript'],
+  ['/nested-corners.mjs', 'text/javascript'],
+  ['/workflow-view.mjs', 'text/javascript'],
   ['/workspace-view.mjs', 'text/javascript'],
   ['/remote-main-view.mjs', 'text/javascript'],
   ['/reactions.mjs', 'text/javascript'],
@@ -37,32 +43,119 @@ const assets = new Map([
   ['/pet.mjs', 'text/javascript'],
   ['/pet.css', 'text/css'],
   ['/assets/ming-tea-icon.png', 'image/png'],
+  ['/assets/tea-hills.svg', 'image/svg+xml'],
   ...['github','feishu','gitee'].map(provider => ['/assets/connector-' + provider + '.png', 'image/png']),
   ...['idle', 'thinking', 'working', 'waiting', 'completed', 'failed']
     .map(phase => ['/assets/ming-tea-' + phase + '.webp', 'image/webp']),
-  ...['idle', 'thinking', 'working', 'waiting', 'completed', 'failed', 'acknowledged', 'image', 'video', 'research']
+  ...['idle', 'thinking', 'working', 'waiting', 'completed', 'failed', 'acknowledged', 'image', 'video', 'research', 'document', 'organize', 'offline']
     .flatMap(action => [
       ['/assets/ming-tea-' + action + '.gif', 'image/gif'],
       ['/assets/ming-tea-' + action + '-still.png', 'image/png'],
     ]),
 ]);
 const assetHeaders = {
-  'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
 };
 protocol.registerSchemesAsPrivileged([{ scheme: 'ming-chat', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 
-const controller = new DesktopController();
+
+// Register before the first top-level await. On Linux, re-entry must not start a
+// second workspace, relay, or background scheduler. Ignore additional argv.
+const workflows = workflowDesk({
+  changed: initial => notify('ming-chat:workflow-changed', {initial}),
+  async choosePath() {
+    const result = await dialog.showSaveDialog(window, {
+      title:'用 Papyrus 保存为新文档', defaultPath:join(app.getPath('documents'), '网页整理.docx'),
+      filters:[{name:'Word 文档', extensions:['docx']}],
+    });
+    return result.canceled ? undefined : result.filePath;
+  },
+  async confirmCloud(record) {
+    const {response} = await dialog.showMessageBox(window, {
+      type:'question', title:'铭荼 · 单次联网授权', message:'仅将以下标题、网址和选区发给 Scallion 免费模型？',
+      detail:[record.source.title,record.source.url,record.quote.text].join('\n\n'),
+      buttons:['取消','确认本次发送'], defaultId:0, cancelId:0,
+    });
+    return response === 1;
+  },
+  async confirmUndo(path) {
+    const {response} = await dialog.showMessageBox(window, {
+      type:'question', title:'撤销另存', message:'将本次生成的未修改文件移入回收站？',
+      detail:path, buttons:['保留','移入回收站'], defaultId:0, cancelId:0,
+    });
+    return response === 1;
+  },
+  trash:path => shell.trashItem(path),
+});
+let window;
+let queuedCitation;
+let rejectedCitation = false;
+function receiveHandoff(data) {
+  if (data?.record) {
+    try { workflows.incoming(data.record); }
+    catch { rejectedCitation = true; notify('ming-chat:workflow-changed', {rejected:true}); }
+  }
+  if (data?.invalid) {
+    rejectedCitation = true;
+    notify('ming-chat:workflow-changed', {rejected:true});
+  }
+  if (window && !window.isDestroyed()) {
+    if (window.isMinimized()) window.restore();
+    window.show();
+    window.focus();
+  }
+}
+if (process.platform === 'linux') {
+  if (process.argv.includes('--ming-citation-stdin')) {
+    try { queuedCitation = {record: receiveCitation()}; }
+    catch { queuedCitation = {invalid:true}; }
+  }
+  if (!app.requestSingleInstanceLock(queuedCitation ?? {})) app.exit(0);
+  app.on('second-instance', (_event, _argv, _cwd, data) => receiveHandoff(data));
+  if (queuedCitation) receiveHandoff(queuedCitation);
+  queuedCitation = undefined;
+}
+
+const controller = new DesktopController({account: getAccount, async createComputer(signal) {
+  const {createComputer} = await import('./computer.mjs');
+  return createComputer({BrowserWindow, session, dialog}, window, signal);
+}});
 const runtime = attachWorkspace(controller);
 const { workspace } = runtime;
 const library = await new LibraryFiles().initialize();
-let feed = createFeedRuntime();
-const watchFeed = () => feed.on('changed', detail => notify('ming-chat:workspace-changed', detail));
-watchFeed();
+const systemManagedAccount = await usesMingSystemAccount();
+const signedOutFeedDirectory = join(desktopDirectory('desktop'), 'signed-out');
 let feedUserId;
+let feed = createNewsFeed(systemManagedAccount ? signedOutFeedDirectory : desktopDirectory('desktop'), !systemManagedAccount);
+
+function createNewsFeed(directory, scheduleDaily = true) {
+  mkdirSync(directory, {recursive: true, mode: 0o700});
+  // A scheduled edition must never start a potentially metered website search.
+  const next = createFeedRuntime({directory, scheduleDaily: scheduleDaily && !systemManagedAccount,
+    ...(systemManagedAccount ? {generate: async options => {
+      const {revision} = await getAccountState();
+      if (!revision) throw new Error('请在 Ming 账户登录后手动生成资讯。');
+      return generateFeedEdition(options, {revision});
+    }} : {})});
+  next.on('changed', detail => {
+    if (feed === next) notify('ming-chat:workspace-changed', detail);
+  });
+  return next;
+}
+
+function switchFeed(userId, directory, scheduleDaily) {
+  const previous = feed;
+  feed = createNewsFeed(directory, scheduleDaily);
+  feedUserId = userId;
+  notify('ming-chat:workspace-changed', {scope: 'feed'});
+  return previous.close();
+}
+
 const relay = new DesktopImRelay(controller, {
   mainSessionId: () => workspace.mainId(),
+  beforeSync: systemManagedAccount ? requireSystemAccount : undefined,
   async onIdentity(userId) {
     if (feedUserId === userId) return;
     if (feedUserId) connectors?.invalidateImProviders();
@@ -70,12 +163,7 @@ const relay = new DesktopImRelay(controller, {
     if (!defaultOwner) relay.store.set('feed_default_owner', userId);
     const directory = !defaultOwner || defaultOwner === userId ? desktopDirectory('desktop') :
       join(desktopDirectory('desktop'), 'account-' + createHash('sha256').update(userId).digest('hex').slice(0, 24));
-    mkdirSync(directory, {recursive: true, mode: 0o700});
-    await feed.close();
-    feed = createFeedRuntime({directory});
-    feedUserId = userId;
-    watchFeed();
-    notify('ming-chat:workspace-changed', {scope: 'feed'});
+    await switchFeed(userId, directory, true);
     tickConnectors();
   },
   workspaceSnapshot(context) {
@@ -138,7 +226,7 @@ try {
   connectors = createConnectorRuntime({
     imHubUrl: process.env.MING_IM_HUB_URL || '',
     imHubToken: process.env.MING_IM_HUB_TOKEN || '',
-    imSession: getImSession,
+    imSession: getDesktopImSession,
     wechat: {
       controller,
       owner: () => signingOut || feedUserId !== relay.verifiedOwner() ? undefined : relay.verifiedOwner(),
@@ -166,11 +254,55 @@ try {
 }
 const connectorLinks = connectors ? createConnectorLinks({runtime: connectors}) : null;
 const feishuLink = connectors ? createFeishuLink({runtime:connectors}) : null;
-let window;
 let login;
 let loginEpoch = 0;
 let quitting = false;
 let workspaceTimer;
+
+function invalidateAccountCaches() {
+  loginEpoch++;
+  login = undefined;
+  relay.invalidate();
+  hostCache = null;
+  hostRevision++;
+  connectors?.invalidateImProviders();
+}
+
+const systemAccountMonitor = watchSystemAccount(async () => {
+  try {
+    return await getAccountState();
+  } catch (error) {
+    if (error.code !== 'not_found') throw error;
+    const legacy = await getAccount();
+    if (!legacy.loggedIn && legacy.error && legacy.error !== 'expired') throw error;
+    return {loggedIn: legacy.loggedIn, revision: 'legacy:' + (legacy.username || '')};
+  }
+}, (loggedIn, wasLoggedIn) => {
+  if (quitting) return;
+  invalidateAccountCaches();
+  if (wasLoggedIn) controller.stopCloudRuns();
+  if (feedUserId) {
+    void switchFeed(undefined, signedOutFeedDirectory, false).catch(error => console.error('无法关闭资讯工作区。', error.code || error.name));
+  }
+  notify('ming-chat:account-changed', {loggedIn});
+  if (loggedIn) void relay.tick();
+});
+
+async function requireSystemAccount() {
+  const authenticated = await systemAccountMonitor.check();
+  if (authenticated !== true) throw new Error(authenticated === false
+    ? '请在 Ming 设置登录 Scallion。' : '暂时无法确认系统 Scallion 账户。');
+}
+
+async function getDesktopImSession(options) {
+  if (systemManagedAccount) await requireSystemAccount();
+  return getImSession(options);
+}
+
+async function readDesktopAccount(refresh) {
+  if (systemManagedAccount) await systemAccountMonitor.check();
+  return publicAccount(await getAccount({refresh}));
+}
 
 function boundedText(value, limit, label) {
   if (typeof value !== 'string' || !value.trim() || value.length > limit) throw new Error(label);
@@ -200,8 +332,8 @@ function publicAccount(account) {
       ...(typeof model.unavailableReason === 'string' ? {unavailableReason: model.unavailableReason} : {}),
     })) : [];
   return {loggedIn: account.loggedIn === true, username: displayValue(account.username),
-    usage: account.usage, plan: account.plan, autoFree: account.autoFree, models,
-    error: displayValue(account.error)};
+    usage: account.usage, mode: account.mode, plan: account.plan, autoFree: account.autoFree, models,
+    error: displayValue(account.error), ...(systemManagedAccount ? {systemManaged: true} : {})};
 }
 
 function handle(channel, fn) {
@@ -211,19 +343,74 @@ function handle(channel, fn) {
     if (!contents || event.sender !== contents || !frame || frame.parent || frame.url !== pageUrl) {
       throw new Error('此窗口无法调用助理。');
     }
+    if (quitting) return;
     return fn(...args);
   });
 }
 
+handle('workflow', async (action, payload) => {
+  if (process.platform !== 'linux') return {unsupported:true};
+  try {
+    if (action === 'prepare') workflows.prepare(payload);
+    else if (action === 'run') await workflows.run(payload?.id, payload?.action);
+    else if (action !== 'snapshot') throw new Error('无效操作。');
+    const rejection = rejectedCitation;
+    rejectedCitation = false;
+    return {tasks:workflows.snapshot(), rejected:rejection};
+  } catch {
+    return {tasks:workflows.snapshot(), error:'无法执行这次操作。请核对输入、当前任务和可用空间。'};
+  }
+});
 handle('list', () => controller.listSessions());
 handle('create', () => controller.createSession());
 handle('open', sessionId => controller.openSession(id(sessionId)));
-handle('send', (sessionId, text, options = {}) => {
+handle('send', async (sessionId, text, options = {}) => {
   const session = id(sessionId);
   const message = boundedText(text, 40_000, '请输入 40000 字符以内的消息。');
-  return controller.send(session, message, options);
+  const refs = options.attachments ?? [];
+  if (!Array.isArray(refs) || refs.length > chatFileCount) throw new Error('最多可添加 5 个附件。');
+  const attachments = await Promise.all(refs.map(async ref => (await controller.files.get(session, id(ref))).metadata));
+  const policy = controller.getModelPolicy(session);
+  if (Object.values(policy).some(row => row.model !== 'auto')) {
+    assertAvailable(policy, await getAccount());
+  }
+  return controller.send(session, message, {replyToTarget: options.replyToTarget, attachments, policy});
 });
 handle('stop', sessionId => controller.stop(id(sessionId)));
+
+handle('files-select', async (sessionId, count) => {
+  const session = id(sessionId);
+  controller.openSession(session);
+  const selected = await dialog.showOpenDialog(window, {properties: ['openFile', 'multiSelections']});
+  if (selected.canceled) return [];
+  if (!Number.isInteger(count) || count < 1 || count > chatFileCount || selected.filePaths.length > count) {
+    throw new Error(`本轮可再添加 ${count} 个附件。`);
+  }
+  return Promise.all(selected.filePaths.map(path => controller.files.importPath(session, path)));
+});
+
+handle('file-action', async (sessionId, fileId, action) => {
+  const session = id(sessionId);
+  const ref = id(fileId);
+  const {path, metadata} = await controller.files.get(session, ref);
+  if (action === 'library') return controller.files.saveToLibrary(session, ref);
+  if (action === 'save') {
+    const result = await dialog.showSaveDialog(window, {defaultPath: metadata.name});
+    if (!result.canceled && result.filePath) await copyFile(path, result.filePath);
+    return;
+  }
+  if (action === 'open' && /^(image\/|video\/|application\/pdf$)/u.test(metadata.mimeType)) {
+    const directory = join(desktopDirectory('desktop'), 'open-files', ref);
+    await mkdir(directory, {recursive: true, mode: 0o700});
+    const target = join(directory, metadata.name);
+    // Keep the extension for the operating system's PDF and media viewers.
+    await copyFile(path, target, 1).catch(error => { if (error.code !== 'EEXIST') throw error; });
+    const problem = await shell.openPath(target);
+    if (problem) throw new Error('系统无法打开此文件，可先下载。');
+    return;
+  }
+  throw new Error('文件操作不可用。');
+});
 
 handle('artifact', (sessionId, appId) => controller.openApp(id(sessionId), id(appId)));
 handle('detail', (sessionId, runId, toolCallId) => controller.getDetail(id(sessionId), id(runId), id(toolCallId)));
@@ -255,7 +442,15 @@ const workspaceActions = new Map([
   ['feed.list', payload => feed.snapshot(payload)],
   ['feed.preferences', () => feed.preferences()],
   ['feed.prompt', payload => feed.setPrompt(payload)],
-  ['feed.generate', () => feed.startGeneration()],
+  ['feed.generate', async () => {
+    if (systemManagedAccount) {
+      await requireSystemAccount();
+      if (!feedUserId || feedUserId !== relay.verifiedOwner()) {
+        throw new Error('正在读取系统账户的资讯工作区，请稍后重试。');
+      }
+    }
+    return feed.startGeneration();
+  }],
   ['feed.read', payload => feed.markRead(payload)],
   ['feed.react', payload => feed.react(payload)],
   ['feed.seen', payload => feed.recordSeen(payload)],
@@ -266,6 +461,10 @@ const workspaceActions = new Map([
   ['side.open', payload => workspace.openSide(payload)],
   ['side.return', payload => workspace.returnSide(payload)],
   ['goal.save', payload => workspace.saveGoal(payload)],
+  ['goal.propose', payload => workspace.proposeGoal(payload)],
+  ['goal.confirm', payload => workspace.confirmGoal(payload)],
+  ['goal.dismiss', payload => workspace.dismissGoal(payload)],
+  ['goal.step', payload => workspace.updateGoalStep(payload)],
   ['goal.status', payload => workspace.goalStatus(payload)],
   ['goal.run', payload => workspace.queueGoal(payload)],
   ['activity.list', payload => workspace.activities(payload)],
@@ -304,10 +503,10 @@ const workspaceActions = new Map([
     if (error) throw new Error('无法打开资源库文件。');
     return true;
   }],
-  ['library.import', async () => {
+  ['library.import', async ({section = 'your_files'} = {}) => {
     const selected = await dialog.showOpenDialog(window, { properties: ['openFile', 'multiSelections'] });
     if (selected.canceled || !selected.filePaths.length) return null;
-    return library.importFiles({ sourcePaths: selected.filePaths, section: 'your_files' });
+    return library.importFiles({ sourcePaths: selected.filePaths, section });
   }],
   ['library.rename', payload => library.rename(payload)],
   ['library.remove', payload => library.remove(payload)],
@@ -326,7 +525,7 @@ handle('workspace', async (action, payload = {}) => {
     workspace.notifyChanged(action.startsWith('memory.') && typeof payload.sessionId === 'string' ?
       { scope: 'memory', sessionId: payload.sessionId } : undefined);
   }
-  if (['goal.save', 'goal.status', 'goal.run', 'idea.accept'].includes(action)) tickWorkspace();
+  if (['goal.save', 'goal.confirm', 'goal.status', 'goal.run', 'idea.accept'].includes(action)) tickWorkspace();
   return result;
 });
 
@@ -397,13 +596,17 @@ handle('connector', async (action, payload = {}) => {
   }
 });
 
-handle('account', async options => publicAccount(await getAccount({refresh: options?.refresh === true})));
+handle('account', options => readDesktopAccount(options?.refresh === true));
+handle('account-settings-open', () => {
+  if (!systemManagedAccount) throw new Error('当前系统未提供 Ming 账户设置。');
+  return openMingAccountSettings();
+});
 handle('report-problem', async payload => {
   const description = typeof payload?.description === 'string' ? payload.description.trim() : '';
   if (!description || description.length > 2000) {
     throw new Error('请输入不超过 2000 字的问题描述。');
   }
-  const session = await getImSession({role: 'connect'});
+  const session = await getDesktopImSession({role: 'connect'});
   const hub = new URL(session.hubUrl);
   if (hub.protocol !== 'https:' && !(hub.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(hub.hostname)) ||
       hub.username || hub.password || hub.search || hub.hash) throw new Error('SCA 返回的工作区地址无效。');
@@ -418,19 +621,18 @@ handle('report-problem', async payload => {
 });
 handle('model-get', async sessionId => {
   const session = id(sessionId);
-  const previous = controller.getSessionModel(session);
-  const modelId = accountModelId(await getAccount(), previous);
-  if (modelId !== previous) controller.setSessionModel(session, modelId);
-  return {modelId};
+  const policy = controller.getModelPolicy(session);
+  return {modelId: policy.main.model, policy};
 });
-handle('model-set', async (sessionId, modelId) => {
+handle('model-set', async (sessionId, modelId, value) => {
   const account = await getAccount();
   if (!account.loggedIn) throw new Error('请先登录 SCA 账户。');
-  const model = account.models?.find(entry => entry.id === modelId);
-  if (!model || model.available === false) throw new Error('该模型目前不可用，请刷新主站模型列表。');
-  return controller.setSessionModel(id(sessionId), model.id);
+  const policy = modelPolicy(value, modelId);
+  assertAvailable(policy, account);
+  return controller.setModelPolicy(id(sessionId), policy);
 });
 handle('login-start', async () => {
+  if (systemManagedAccount) throw new Error('请在 Ming 设置的账户页登录。');
   const epoch = ++loginEpoch;
   login = undefined;
   const result = await startLogin();
@@ -460,13 +662,9 @@ handle('login-poll', async () => {
   return { status: displayValue(result?.status) };
 });
 handle('logout', async () => {
-  loginEpoch++;
-  login = undefined;
+  if (systemManagedAccount) throw new Error('请在 Ming 设置的账户页退出登录。');
   signingOut = true;
-  relay.invalidate();
-  hostCache = null;
-  hostRevision++;
-  connectors?.invalidateImProviders();
+  invalidateAccountCaches();
   try { await logout(); }
   finally { relay.invalidate(); signingOut = false; }
   return publicAccount(await getAccount());
@@ -487,7 +685,7 @@ handle('select-host', async hostId => {
   const current = hostCache;
   if (signingOut || !current?.hosts.some(host => host.id === hostId)) throw new Error('请刷新运行主机后重试。');
   const epoch = loginEpoch;
-  const session = await getImSession({ role: 'connect' });
+  const session = await getDesktopImSession({ role: 'connect' });
   if (epoch !== loginEpoch || session.userId !== current.userId) throw new Error('SCA 登录已切换，请重试。');
   const hub = new URL(session.hubUrl);
   if (hub.protocol !== 'https:' && !/^(localhost|127\.0\.0\.1|\[::1\])$/u.test(hub.hostname)) {
@@ -574,8 +772,13 @@ controller.on('event', event => notify('ming-chat:event', event));
 async function createWindow() {
   const profile = session.fromPartition('ming-chat');
   if (!profile.protocol.isProtocolHandled('ming-chat')) {
-    await profile.protocol.handle('ming-chat', async ({ url, method }) => {
+    await profile.protocol.handle('ming-chat', async ({ url, method, headers }) => {
       const { pathname } = new URL(url);
+      const media = /^\/media\/([0-9a-f-]{36})\/([0-9a-f-]{36})$/u.exec(pathname);
+      if (media && method === 'GET' && url === origin + pathname) {
+        try { return await chatMediaResponse(controller.files, media[1], media[2], headers.get('range')); }
+        catch { return new Response(null, {status: 404}); }
+      }
       const type = assets.get(pathname);
       if (method !== 'GET' || !type || url !== origin + pathname) return new Response(null, { status: 404 });
       try {
@@ -612,6 +815,7 @@ async function createWindow() {
     contents.on(kind, event => event.preventDefault());
   }
   chatWindow.on('closed', () => { if (window === chatWindow) { window = undefined; } });
+  if (systemManagedAccount) chatWindow.on('focus', () => notify('ming-chat:account-changed', {}));
   await chatWindow.loadURL(pageUrl);
 }
 
@@ -619,10 +823,12 @@ app.whenReady().then(async () => {
   nativeTheme.themeSource = 'light';
   if (process.platform === 'darwin') app.dock?.setIcon(fileURLToPath(new URL('./assets/ming-tea-icon.png', import.meta.url)));
   await createWindow();
+  if (systemManagedAccount) await systemAccountMonitor.check();
   tickWorkspace();
   tickConnectors();
   relay.start();
   workspaceTimer = setInterval(() => {
+    if (systemManagedAccount) void systemAccountMonitor.check();
     tickWorkspace();
     tickConnectors();
   }, 5000);
@@ -640,6 +846,7 @@ app.on('window-all-closed', () => {
 app.on('before-quit', event => {
   if (quitting) return;
   quitting = true;
+  workflows.close();
   connectorLinks?.close();
   feishuLink?.close();
   event.preventDefault();

@@ -1,0 +1,103 @@
+{
+  "plan": {
+    "app": "motrix",
+    "package": "motrix",
+    "desktop": "motrix.desktop",
+    "command": "/opt/Motrix/motrix %U",
+    "executable": "/opt/Motrix/motrix",
+    "old": {
+      "version": "2.7.1",
+      "sha256": "593cfa3540b248a2cb1740cfd3629ad86d405d774952cd70d370e97a8f3585d4",
+      "size": 113006136
+    },
+    "new": {
+      "version": "2.7.2",
+      "sha256": "d1051b755f06b60a7006305e6e8f10194228b5d6af1f5fe92d9ae5868b0d4198",
+      "size": 113026952
+    }
+  },
+  "metadata_verified": true,
+  "publisher_signature_verified": false,
+  "source_license_hashes_verified": true,
+  "host_executed_packages": false,
+  "static_only": true,
+  "eligible": true,
+  "installed": false,
+  "runtime_tested": false,
+  "old": {
+    "asset_id": 904831632,
+    "url": "https://github.com/agalwood/Motrix/releases/download/v2.7.1/Motrix_2.7.1_amd64.deb",
+    "source_license": {
+      "url": "https://raw.githubusercontent.com/agalwood/Motrix/v2.7.1/LICENSE",
+      "sha256": "f3bf2a4fd9eef124016cd77d742cddb36642c76ebc245ab97493e4e299ae06e3"
+    },
+    "download": {
+      "bytes": 113006136,
+      "sha256": "593cfa3540b248a2cb1740cfd3629ad86d405d774952cd70d370e97a8f3585d4",
+      "final_host": "release-assets.githubusercontent.com",
+      "seconds": 1.24
+    },
+    "payload": {
+      "parents_safe": true,
+      "desktop": {
+        "path": "/usr/share/applications/motrix.desktop",
+        "regular": true,
+        "mode": "0o644",
+        "uid_root": true,
+        "gid_root": true,
+        "symlink": false,
+        "sha256": "417bb5706ca13573b7655095e7cf7fe5aaeed2f9541bd52bbd0893b2d4fdfaad",
+        "exact_entry": true
+      },
+      "program": {
+        "path": "/opt/Motrix/motrix",
+        "regular": true,
+        "mode": "0o755",
+        "uid_root": true,
+        "gid_root": true,
+        "symlink": false,
+        "sha256": "33fb3d98e39a58794dfbabdf4a668dc72b82f61180c0d4365e6649f6d16de73b",
+        "amd64_elf": true
+      }
+    },
+    "rejections": []
+  },
+  "new": {
+    "asset_id": 925586446,
+    "url": "https://github.com/agalwood/Motrix/releases/download/v2.7.2/Motrix_2.7.2_amd64.deb",
+    "source_license": {
+      "url": "https://raw.githubusercontent.com/agalwood/Motrix/v2.7.2/LICENSE",
+      "sha256": "f3bf2a4fd9eef124016cd77d742cddb36642c76ebc245ab97493e4e299ae06e3"
+    },
+    "download": {
+      "bytes": 113026952,
+      "sha256": "d1051b755f06b60a7006305e6e8f10194228b5d6af1f5fe92d9ae5868b0d4198",
+      "final_host": "release-assets.githubusercontent.com",
+      "seconds": 0.66
+    },
+    "payload": {
+      "parents_safe": true,
+      "desktop": {
+        "path": "/usr/share/applications/motrix.desktop",
+        "regular": true,
+        "mode": "0o644",
+        "uid_root": true,
+        "gid_root": true,
+        "symlink": false,
+        "sha256": "417bb5706ca13573b7655095e7cf7fe5aaeed2f9541bd52bbd0893b2d4fdfaad",
+        "exact_entry": true
+      },
+      "program": {
+        "path": "/opt/Motrix/motrix",
+        "regular": true,
+        "mode": "0o755",
+        "uid_root": true,
+        "gid_root": true,
+        "symlink": false,
+        "sha256": "0eb738192b67d5fa3def6bd4ae23f3a661ef326af05d8300840dbf5f17edbe67",
+        "amd64_elf": true
+      }
+    },
+    "rejections": []
+  }
+}

@@ -32,7 +32,7 @@ export const connectorCatalog = Object.freeze([
     "name": "腾讯地图·指南制作",
     "url": "https://mcp.map.qq.com/mcpgw/oauth/toolgroup",
     "description": "用自然语言制作腾讯地图行程指南：创建、查询、更新、删除攻略",
-    "category": "搜索与资讯",
+    "category": "地图与生活",
     "auth": "oauth",
     "verifiedAt": "2026-11-26"
   },
@@ -345,5 +345,50 @@ export const connectorCatalog = Object.freeze([
     "category": "设计",
     "auth": "oauth",
     "verifiedAt": "2026-11-26"
-  }
+  },
+  {
+    "id": "mapbox",
+    "name": "Mapbox 地图与出行",
+    "url": "https://mcp.mapbox.com/mcp",
+    "description": "通过 Mapbox 账户查询地点、地址和路线，帮助规划出行。",
+    "category": "地图与生活",
+    "auth": "oauth",
+    "sourceUrl": "https://docs.mapbox.com/api/guides/mcp/"
+  },
+  {
+    "id": "todoist",
+    "name": "Todoist 生活待办",
+    "url": "https://ai.todoist.net/mcp",
+    "description": "关联 Todoist，查询和维护项目、待办与日程。",
+    "category": "地图与生活",
+    "auth": "oauth",
+    "sourceUrl": "https://developer.todoist.com/"
+  },
+  {
+    "id": "coingecko",
+    "name": "CoinGecko 市场数据",
+    "url": "https://mcp.api.coingecko.com/mcp",
+    "description": "查询数字资产价格、市场走势和项目资料，公开工具以服务实际返回为准。",
+    "category": "金融",
+    "auth": "public",
+    "sourceUrl": "https://docs.coingecko.com/docs/mcp-server"
+  },
+  {
+    "id": "stripe",
+    "name": "Stripe 收款与账单",
+    "url": "https://mcp.stripe.com",
+    "description": "关联 Stripe 账户，查询支付、客户和账单，并按确认范围处理业务。",
+    "category": "金融",
+    "auth": "oauth",
+    "sourceUrl": "https://docs.stripe.com/mcp"
+  },
+  {
+    "id": "paypal",
+    "name": "PayPal 支付与账单",
+    "url": "https://mcp.paypal.com/mcp",
+    "description": "关联 PayPal 账户，查询交易与账单，工具调用前可核对具体操作。",
+    "category": "金融",
+    "auth": "oauth",
+    "sourceUrl": "https://developer.paypal.com/tools/mcp-server/"
+  },
 ].map(Object.freeze));

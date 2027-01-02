@@ -1,0 +1,837 @@
+{
+  "date": "2026-12-29",
+  "scope": "Public summary snapshot, not an installation permission grant. Signed transaction metadata and actual overrides prevail. No published or approved count.",
+  "categories": {
+    "priority": "Local workflows, lower static exposure relative to this group",
+    "review": "Extra host or privacy review",
+    "online": "Core feature needs a network",
+    "hold": "Do not advance without separate permission and integration review"
+  },
+  "common_boundary": "All entries allow X11 or fallback X11. Portal choices cannot fully isolate X11.",
+  "applications": [
+    {
+      "app_id": "be.alexandervanhee.gradia",
+      "tier": "review",
+      "task": "截图标注和分享",
+      "limitations": "可测合成图片标注。屏幕抓取须由真实门户确认，分享与外发不测试。",
+      "summary_url": "https://flathub.org/api/v2/summary/be.alexandervanhee.gradia",
+      "summary_sha256": "697f8a4c9ee530c550945a26021aaab584b078bfbb8cee37d588a6802e17205b",
+      "runtime": "org.gnome.Platform/x86_64/51",
+      "declared_permissions": {
+        "shared": [
+          "ipc",
+          "network"
+        ],
+        "sockets": [
+          "fallback-x11",
+          "wayland"
+        ],
+        "devices": [
+          "dri"
+        ],
+        "filesystems": [
+          "xdg-pictures"
+        ]
+      },
+      "download_bytes": 7696857,
+      "installed_bytes": 15508480
+    },
+    {
+      "app_id": "com.github.dynobo.normcap",
+      "tier": "hold",
+      "task": "图片文字录入",
+      "limitations": "联网并可访问图片、托盘及桌面 Shell 接口。截图、剪贴板与中文 OCR 词库须另验。",
+      "summary_url": "https://flathub.org/api/v2/summary/com.github.dynobo.normcap",
+      "summary_sha256": "cdd3dd9fd2508dc2ffc396a84b0f1922b2b68766224335597cfc45e2dee64082",
+      "runtime": "org.kde.Platform/x86_64/6.11",
+      "declared_permissions": {
+        "shared": [
+          "ipc",
+          "network"
+        ],
+        "sockets": [
+          "fallback-x11",
+          "wayland"
+        ],
+        "devices": [
+          "dri"
+        ],
+        "filesystems": [
+          "xdg-pictures",
+          "xdg-config/kdeglobals:ro"
+        ],
+        "session-bus": {
+          "talk": [
+            "com.canonical.AppMenu.Registrar",
+            "org.kde.kconfig.notify",
+            "org.kde.KGlobalSettings",
+            "org.kde.StatusNotifierWatcher",
+            "org.kde.KWin.*",
+            "org.gnome.Shell.*"
+          ]
+        }
+      },
+      "download_bytes": 155935136,
+      "installed_bytes": 390719488
+    },
+    {
+      "app_id": "com.github.finefindus.eyedropper",
+      "tier": "review",
+      "task": "界面设计取色",
+      "limitations": "需实测屏幕取色门户、拒绝及撤销。能开窗口不能证明全局取色。",
+      "summary_url": "https://flathub.org/api/v2/summary/com.github.finefindus.eyedropper",
+      "summary_sha256": "9d9b5184ba904ea501dfb0a689b548ae46f8c4bda63facbe4efdc9eaf0f5e12a",
+      "runtime": "org.gnome.Platform/x86_64/51",
+      "declared_permissions": {
+        "shared": [
+          "ipc"
+        ],
+        "sockets": [
+          "fallback-x11",
+          "wayland"
+        ],
+        "devices": [
+          "dri"
+        ]
+      },
+      "download_bytes": 1608632,
+      "installed_bytes": 3451392
+    },
+    {
+      "app_id": "com.github.flxzt.rnote",
+      "tier": "review",
+      "task": "课堂手写及讲义批注",
+      "limitations": "可读写文档、图片、桌面及 GVfs。音频权限和压感笔、触控、录音未测试。",
+      "summary_url": "https://flathub.org/api/v2/summary/com.github.flxzt.rnote",
+      "summary_sha256": "46d665d1cea132be575e8eaedccb605f15812a45b5dca01e9d690f3dbb865808",
+      "runtime": "org.gnome.Platform/x86_64/50",
+      "declared_permissions": {
+        "shared": [
+          "ipc"
+        ],
+        "sockets": [
+          "x11",
+          "wayland",
+          "pulseaudio",
+          "fallback-x11"
+        ],
+        "devices": [
+          "dri"
+        ],
+        "filesystems": [
+          "xdg-documents",
+          "xdg-pictures",
+          "xdg-desktop",
+          "xdg-run/gvfsd"
+        ],
+        "session-bus": {
+          "talk": [
+            "org.gtk.vfs.*"
+          ]
+        }
+      },
+      "download_bytes": 20014698,
+      "installed_bytes": 41398272
+    },
+    {
+      "app_id": "com.github.huluti.Curtail",
+      "tier": "review",
+      "task": "上传前图片压缩",
+      "limitations": "可读写个人目录。仅在隔离副本上测压缩及覆盖行为。",
+      "summary_url": "https://flathub.org/api/v2/summary/com.github.huluti.Curtail",
+      "summary_sha256": "f493e2a7552fd678493595531f22e692a853bdce802273da61b70f9391ae9a99",
+      "runtime": "org.gnome.Platform/x86_64/51",
+      "declared_permissions": {
+        "shared": [
+          "ipc"
+        ],
+        "sockets": [
+          "fallback-x11",
+          "wayland"
+        ],
+        "devices": [
+          "dri"
+        ],
+        "filesystems": [
+          "home"
+        ]
+      },
+      "download_bytes": 1504517,
+      "installed_bytes": 3213312
+    },
+    {
+      "app_id": "com.github.qarmin.szyszka",
+      "tier": "hold",
+      "task": "批量整理资料文件名",
+      "limitations": "个人目录和多处挂载目录可写。需另验重命名冲突、撤销、外置卷断开。",
+      "summary_url": "https://flathub.org/api/v2/summary/com.github.qarmin.szyszka",
+      "summary_sha256": "3742a3dd65dfca92f96f86e203028ef7bd7a846b6ef221098f4efba2b05b803c",
+      "runtime": "org.gnome.Platform/x86_64/50",
+      "declared_permissions": {
+        "shared": [
+          "ipc"
+        ],
+        "sockets": [
+          "x11",
+          "wayland",
+          "fallback-x11"
+        ],
+        "devices": [
+          "dri"
+        ],
+        "filesystems": [
+          "home",
+          "/media",
+          "/mnt",
+          "/run/media"
+        ]
+      },
+      "download_bytes": 1724454,
+      "installed_bytes": 4385792
+    },
+    {
+      "app_id": "com.toolstack.Folio",
+      "tier": "review",
+      "task": "Markdown 笔记",
+      "limitations": "可读写个人目录。需另验笔记存放路径与文件导入。",
+      "summary_url": "https://flathub.org/api/v2/summary/com.toolstack.Folio",
+      "summary_sha256": "4383877e9519ab6041990815016f996b3c448a595f551c744bf888f51bf9676f",
+      "runtime": "org.gnome.Platform/x86_64/50",
+      "declared_permissions": {
+        "shared": [
+          "ipc"
+        ],
+        "sockets": [
+          "x11",
+          "wayland",
+          "fallback-x11"
+        ],
+        "devices": [
+          "dri"
+        ],
+        "filesystems": [
+          "home"
+        ]
+      },
+      "download_bytes": 939609,
+      "installed_bytes": 1600000
+    },
+    {
+      "app_id": "dev.geopjr.Collision",
+      "tier": "priority",
+      "task": "下载文件校验",
+      "limitations": "可用本地合成文件核对摘要。文件选择门户和拖放须实测。",
+      "summary_url": "https://flathub.org/api/v2/summary/dev.geopjr.Collision",
+      "summary_sha256": "134aa04efe15030c8faeccd158f56f0b3a47f92d805cef1d2673857fda87463d",
+      "runtime": "org.gnome.Platform/x86_64/50",
+      "declared_permissions": {
+        "shared": [
+          "ipc"
+        ],
+        "sockets": [
+          "x11",
+          "wayland",
+          "fallback-x11"
+        ],
+        "devices": [
+          "dri"
+        ]
+      },
+      "download_bytes": 1120736,
+      "installed_bytes": 2742784
+    },
+    {
+      "app_id": "io.github.JakubMelka.Pdf4qt",
+      "tier": "hold",
+      "task": "合同与讲义批注",
+      "limitations": "联网并获 host 文件访问。需单独评估宿主文档边界和语音服务。",
+      "summary_url": "https://flathub.org/api/v2/summary/io.github.JakubMelka.Pdf4qt",
+      "summary_sha256": "4cec356dc93f0cbc756dbfbeaff9ae3b4061541e9d244dd8f6851bfe62e076c4",
+      "runtime": "org.kde.Platform/x86_64/6.11",
+      "declared_permissions": {
+        "shared": [
+          "ipc",
+          "network"
+        ],
+        "sockets": [
+          "fallback-x11",
+          "wayland"
+        ],
+        "devices": [
+          "dri"
+        ],
+        "filesystems": [
+          "xdg-config/kdeglobals:ro",
+          "xdg-run/speech-dispatcher",
+          "host"
+        ],
+        "session-bus": {
+          "talk": [
+            "com.canonical.AppMenu.Registrar",
+            "org.kde.kconfig.notify",
+            "org.kde.KGlobalSettings"
+          ]
+        }
+      },
+      "download_bytes": 45558419,
+      "installed_bytes": 87159808
+    },
+    {
+      "app_id": "io.github.alainm23.planify",
+      "tier": "review",
+      "task": "日程和待办",
+      "limitations": "可测试本地待办。勿连接真实日历和在线账户，提醒需另验宿主服务。",
+      "summary_url": "https://flathub.org/api/v2/summary/io.github.alainm23.planify",
+      "summary_sha256": "a17544fb6e0ccf55d8d45312e4b8d941ab04a6edad91081f0af0e3affc258b66",
+      "runtime": "org.gnome.Platform/x86_64/50",
+      "declared_permissions": {
+        "shared": [
+          "ipc",
+          "network"
+        ],
+        "sockets": [
+          "fallback-x11",
+          "pulseaudio",
+          "wayland"
+        ],
+        "devices": [
+          "dri"
+        ],
+        "session-bus": {
+          "talk": [
+            "org.gnome.evolution.dataserver.Calendar8",
+            "org.gnome.ScreenSaver",
+            "org.gnome.evolution.dataserver.Sources5",
+            "org.gnome.OnlineAccounts"
+          ]
+        }
+      },
+      "download_bytes": 7357529,
+      "installed_bytes": 18179072
+    },
+    {
+      "app_id": "io.github.archisman_panigrahi.QuickBib",
+      "tier": "online",
+      "task": "课程论文引用",
+      "limitations": "DOI 查询依赖外部服务。无账户窗口无法证明联网查询或中文条目效果。",
+      "summary_url": "https://flathub.org/api/v2/summary/io.github.archisman_panigrahi.QuickBib",
+      "summary_sha256": "debe61017578cda8738822ffcb8c6d895f6bf9e87a39c84807d5d28314a2c36c",
+      "runtime": "org.kde.Platform/x86_64/6.11",
+      "declared_permissions": {
+        "shared": [
+          "ipc",
+          "network"
+        ],
+        "sockets": [
+          "fallback-x11",
+          "wayland"
+        ],
+        "devices": [
+          "dri"
+        ],
+        "filesystems": [
+          "xdg-config/kdeglobals:ro"
+        ],
+        "session-bus": {
+          "talk": [
+            "com.canonical.AppMenu.Registrar",
+            "org.kde.kconfig.notify",
+            "org.kde.KGlobalSettings"
+          ]
+        }
+      },
+      "download_bytes": 12798296,
+      "installed_bytes": 43385344
+    },
+    {
+      "app_id": "io.github.faridjaff.StickyNotesCanvas",
+      "tier": "hold",
+      "task": "便笺和任务安排",
+      "limitations": "2.3.0 清单固定已结束维护的 Electron 32.3.3。旧版和 2/4 GiB 当前版均未观察到正常内容。",
+      "summary_url": "https://flathub.org/api/v2/summary/io.github.faridjaff.StickyNotesCanvas",
+      "summary_sha256": "c6abf5682e2505cb216914ffa6f3ec2c56e99f5de63c8d815aa48e26693bf033",
+      "runtime": "org.freedesktop.Platform/x86_64/25.08",
+      "declared_permissions": {
+        "shared": [
+          "ipc"
+        ],
+        "sockets": [
+          "fallback-x11",
+          "wayland"
+        ],
+        "devices": [
+          "dri"
+        ]
+      },
+      "download_bytes": 113560649,
+      "installed_bytes": 292254720
+    },
+    {
+      "app_id": "io.github.ferraridamiano.ConverterNOW",
+      "tier": "review",
+      "task": "日常单位换算",
+      "limitations": "可测静态单位。汇率数据联网刷新不测试，也不作为金融信息来源。",
+      "summary_url": "https://flathub.org/api/v2/summary/io.github.ferraridamiano.ConverterNOW",
+      "summary_sha256": "ca69dc6c47c058bcae98f0f658b158d25b8be32349913035635f1d8755d83aa0",
+      "runtime": "org.freedesktop.Platform/x86_64/26.08",
+      "declared_permissions": {
+        "shared": [
+          "ipc",
+          "network"
+        ],
+        "sockets": [
+          "fallback-x11",
+          "wayland"
+        ],
+        "devices": [
+          "dri"
+        ]
+      },
+      "download_bytes": 12901089,
+      "installed_bytes": 30228992
+    },
+    {
+      "app_id": "io.github.finefindus.Hieroglyphic",
+      "tier": "review",
+      "task": "公式排版查符号",
+      "limitations": "需另验联网及符号库覆盖。普通窗口不证明手绘识别效果。",
+      "summary_url": "https://flathub.org/api/v2/summary/io.github.finefindus.Hieroglyphic",
+      "summary_sha256": "5fcf837e30469fb60f3e08cc994a66fec82035d7d498838a0c79bd39e3c541d7",
+      "runtime": "org.gnome.Platform/x86_64/50",
+      "declared_permissions": {
+        "shared": [
+          "network",
+          "ipc"
+        ],
+        "sockets": [
+          "x11",
+          "wayland",
+          "fallback-x11"
+        ],
+        "devices": [
+          "dri"
+        ]
+      },
+      "download_bytes": 16855824,
+      "installed_bytes": 33413120
+    },
+    {
+      "app_id": "io.github.gimletlove.imagecompare",
+      "tier": "priority",
+      "task": "图片校样",
+      "limitations": "可用合成双图比对。KDE 设置只读，需验证在非 KDE 桌面打开。",
+      "summary_url": "https://flathub.org/api/v2/summary/io.github.gimletlove.imagecompare",
+      "summary_sha256": "b897db3654a499201b14a2a1b814f0f2be170b47d23119a4384a4abca5902d73",
+      "runtime": "org.kde.Platform/x86_64/6.11",
+      "declared_permissions": {
+        "shared": [
+          "ipc"
+        ],
+        "sockets": [
+          "fallback-x11",
+          "wayland"
+        ],
+        "devices": [
+          "dri"
+        ],
+        "filesystems": [
+          "xdg-config/kdeglobals:ro"
+        ],
+        "session-bus": {
+          "talk": [
+            "com.canonical.AppMenu.Registrar",
+            "org.kde.kconfig.notify",
+            "org.kde.KGlobalSettings"
+          ]
+        }
+      },
+      "download_bytes": 6908488,
+      "installed_bytes": 7321600
+    },
+    {
+      "app_id": "io.github.mihnea_radulescu.quickpdfjoin",
+      "tier": "priority",
+      "task": "合并证明与扫描件",
+      "limitations": "可用合成 PDF 合并回读。需验证文件选择与输出路径。",
+      "summary_url": "https://flathub.org/api/v2/summary/io.github.mihnea_radulescu.quickpdfjoin",
+      "summary_sha256": "85cd19b09e966b2780dc5ea04dae5870ca22c0fceaa065e819bef1129e8b2fcc",
+      "runtime": "org.freedesktop.Platform/x86_64/26.08",
+      "declared_permissions": {
+        "shared": [
+          "ipc"
+        ],
+        "sockets": [
+          "fallback-x11",
+          "wayland"
+        ],
+        "devices": [
+          "dri"
+        ]
+      },
+      "download_bytes": 82948994,
+      "installed_bytes": 191785984
+    },
+    {
+      "app_id": "io.gitlab.adhami3310.Converter",
+      "tier": "priority",
+      "task": "图片格式及尺寸转换",
+      "limitations": "可用合成图回读像素与格式。需验证导入导出门户。",
+      "summary_url": "https://flathub.org/api/v2/summary/io.gitlab.adhami3310.Converter",
+      "summary_sha256": "02d4c5ed66a5517cdd509188d3205a7f691312e20fb65d3e1440f9d16f8c2c9f",
+      "runtime": "org.gnome.Platform/x86_64/50",
+      "declared_permissions": {
+        "shared": [
+          "ipc"
+        ],
+        "sockets": [
+          "x11",
+          "wayland",
+          "fallback-x11"
+        ],
+        "devices": [
+          "dri"
+        ]
+      },
+      "download_bytes": 19746165,
+      "installed_bytes": 44806144
+    },
+    {
+      "app_id": "io.gitlab.gjwu.pdf-tinkerer",
+      "tier": "review",
+      "task": "整理 PDF 页序",
+      "limitations": "文档、桌面、图片、下载等目录直接可写，且仅声明 X11。先验证副本处理。",
+      "summary_url": "https://flathub.org/api/v2/summary/io.gitlab.gjwu.pdf-tinkerer",
+      "summary_sha256": "d64bd709e5db7f266bbc360c0907ce6021de830e82ee5ac01f7ea81affc0e82d",
+      "runtime": "org.freedesktop.Platform/x86_64/25.08",
+      "declared_permissions": {
+        "shared": [
+          "ipc"
+        ],
+        "sockets": [
+          "x11"
+        ],
+        "devices": [
+          "dri"
+        ],
+        "filesystems": [
+          "xdg-documents",
+          "xdg-desktop",
+          "xdg-pictures",
+          "xdg-download",
+          "xdg-templates",
+          "xdg-public-share"
+        ]
+      },
+      "download_bytes": 157844643,
+      "installed_bytes": 409579520
+    },
+    {
+      "app_id": "io.gitlab.news_flash.NewsFlash",
+      "tier": "online",
+      "task": "资讯订阅",
+      "limitations": "账号与 RSS 获取、音频播放不在隔离测试范围。不能将订阅选择页计成功。",
+      "summary_url": "https://flathub.org/api/v2/summary/io.gitlab.news_flash.NewsFlash",
+      "summary_sha256": "39687dc9056bccc6d643ecf762cd0fd7d0294cf8b0d198cd129b76c67a22294a",
+      "runtime": "org.gnome.Platform/x86_64/51",
+      "declared_permissions": {
+        "shared": [
+          "ipc",
+          "network"
+        ],
+        "sockets": [
+          "fallback-x11",
+          "pulseaudio",
+          "wayland"
+        ],
+        "devices": [
+          "dri"
+        ]
+      },
+      "download_bytes": 46742333,
+      "installed_bytes": 108337152
+    },
+    {
+      "app_id": "me.broken_by.PdfMetadataEditor",
+      "tier": "review",
+      "task": "文档属性整理",
+      "limitations": "个人目录可写且仅声明 X11。需另验合成文件回读与作者信息保护。",
+      "summary_url": "https://flathub.org/api/v2/summary/me.broken_by.PdfMetadataEditor",
+      "summary_sha256": "1c1fcc0d67dc135d1e1d78224a45fe4ea3eacd4c74337f67166a3ca7e53516db",
+      "runtime": "org.freedesktop.Platform/x86_64/26.08",
+      "declared_permissions": {
+        "shared": [
+          "ipc"
+        ],
+        "sockets": [
+          "x11"
+        ],
+        "devices": [
+          "dri"
+        ],
+        "filesystems": [
+          "home"
+        ]
+      },
+      "download_bytes": 62894723,
+      "installed_bytes": 97905152
+    },
+    {
+      "app_id": "net.ffkkinos.Wildcard",
+      "tier": "priority",
+      "task": "本地文本匹配",
+      "limitations": "可测本地合成字符串。属开发者工具，不代表大众下载热度。",
+      "summary_url": "https://flathub.org/api/v2/summary/net.ffkkinos.Wildcard",
+      "summary_sha256": "bf03790d62fd0b4d7e21503b374dfe0862883a4b241fed3b34efe11b4383a8b6",
+      "runtime": "org.gnome.Platform/x86_64/50",
+      "declared_permissions": {
+        "shared": [
+          "ipc"
+        ],
+        "sockets": [
+          "fallback-x11",
+          "wayland"
+        ],
+        "devices": [
+          "dri"
+        ]
+      },
+      "download_bytes": 1799967,
+      "installed_bytes": 3526656
+    },
+    {
+      "app_id": "org.gaphor.Gaphor",
+      "tier": "review",
+      "task": "流程与项目建模",
+      "limitations": "可读写个人目录。需验证空白模型创建、保存与重开。",
+      "summary_url": "https://flathub.org/api/v2/summary/org.gaphor.Gaphor",
+      "summary_sha256": "8457a62de0fb94de7b61549636846f103fed6f70c08c6058b06638fc969c18d7",
+      "runtime": "org.gnome.Platform/x86_64/51",
+      "declared_permissions": {
+        "shared": [
+          "ipc"
+        ],
+        "sockets": [
+          "fallback-x11",
+          "wayland"
+        ],
+        "devices": [
+          "dri"
+        ],
+        "filesystems": [
+          "home"
+        ]
+      },
+      "download_bytes": 26457775,
+      "installed_bytes": 71815680
+    },
+    {
+      "app_id": "org.gnome.World.Citations",
+      "tier": "review",
+      "task": "论文参考文献整理",
+      "limitations": "可创建文档下 Bibliography 子目录。BibTeX 离线可另测，联网补全未验。",
+      "summary_url": "https://flathub.org/api/v2/summary/org.gnome.World.Citations",
+      "summary_sha256": "0365d7331610997be308220f6a2b89e19b67fc40c40819460d938f5f1be62b77",
+      "runtime": "org.gnome.Platform/x86_64/51",
+      "declared_permissions": {
+        "shared": [
+          "ipc",
+          "network"
+        ],
+        "sockets": [
+          "fallback-x11",
+          "wayland"
+        ],
+        "devices": [
+          "dri"
+        ],
+        "filesystems": [
+          "xdg-documents/Bibliography:create"
+        ]
+      },
+      "download_bytes": 6019112,
+      "installed_bytes": 14956032
+    },
+    {
+      "app_id": "org.gnome.design.Contrast",
+      "tier": "priority",
+      "task": "无障碍配色检查",
+      "limitations": "可测手动输入色值。屏幕拾色须另验门户授权。",
+      "summary_url": "https://flathub.org/api/v2/summary/org.gnome.design.Contrast",
+      "summary_sha256": "04db1854160c04bedac2e2892a6bb512478e0ae4493bc6215c705342d3465ce8",
+      "runtime": "org.gnome.Platform/x86_64/50",
+      "declared_permissions": {
+        "shared": [
+          "ipc"
+        ],
+        "sockets": [
+          "x11",
+          "wayland",
+          "fallback-x11"
+        ],
+        "devices": [
+          "dri"
+        ]
+      },
+      "download_bytes": 1573270,
+      "installed_bytes": 3939840
+    },
+    {
+      "app_id": "org.kde.qrca",
+      "tier": "hold",
+      "task": "生成和识别二维码",
+      "limitations": "联网并声明全部设备。摄像头门户拒绝不能阻断所有直接设备访问。未进行实物扫码。",
+      "summary_url": "https://flathub.org/api/v2/summary/org.kde.qrca",
+      "summary_sha256": "9dbea586de5795dafa9b512335e350dd827030c89b262dac14a37457999669cd",
+      "runtime": "org.kde.Platform/x86_64/6.11",
+      "declared_permissions": {
+        "shared": [
+          "ipc",
+          "network"
+        ],
+        "sockets": [
+          "fallback-x11",
+          "wayland"
+        ],
+        "devices": [
+          "all"
+        ],
+        "filesystems": [
+          "xdg-config/kdeglobals:ro"
+        ],
+        "session-bus": {
+          "talk": [
+            "com.canonical.AppMenu.Registrar",
+            "org.kde.kconfig.notify",
+            "org.kde.KGlobalSettings"
+          ]
+        }
+      },
+      "download_bytes": 3914648,
+      "installed_bytes": 7362560
+    },
+    {
+      "app_id": "org.qownnotes.QOwnNotes",
+      "tier": "hold",
+      "task": "本地 Markdown 笔记",
+      "limitations": "联网且个人目录可写。需评估同步、插件与资料权限，不接真实云账户。",
+      "summary_url": "https://flathub.org/api/v2/summary/org.qownnotes.QOwnNotes",
+      "summary_sha256": "37fbbefbe879aad4739b136d3f48debb0f9b6d73227ed2e0e3b34864fefd1745",
+      "runtime": "org.kde.Platform/x86_64/6.11",
+      "declared_permissions": {
+        "shared": [
+          "ipc",
+          "network"
+        ],
+        "sockets": [
+          "fallback-x11",
+          "wayland"
+        ],
+        "devices": [
+          "dri"
+        ],
+        "filesystems": [
+          "home",
+          "xdg-config/kdeglobals:ro"
+        ],
+        "session-bus": {
+          "talk": [
+            "com.canonical.AppMenu.Registrar",
+            "org.kde.kconfig.notify",
+            "org.kde.KGlobalSettings",
+            "org.kde.StatusNotifierWatcher"
+          ]
+        }
+      },
+      "download_bytes": 33007306,
+      "installed_bytes": 82366464
+    },
+    {
+      "app_id": "org.scratchmark.Scratchmark",
+      "tier": "priority",
+      "task": "撰写 Markdown",
+      "limitations": "可测无账户新文档。需另验中文输入和保存重开。",
+      "summary_url": "https://flathub.org/api/v2/summary/org.scratchmark.Scratchmark",
+      "summary_sha256": "7256422bd92c7c64ed42677ad338c514eb9a9a5a231907144e4f59ba0e88e73a",
+      "runtime": "org.gnome.Platform/x86_64/50",
+      "declared_permissions": {
+        "shared": [
+          "ipc"
+        ],
+        "sockets": [
+          "fallback-x11",
+          "wayland"
+        ],
+        "devices": [
+          "dri"
+        ]
+      },
+      "download_bytes": 3017992,
+      "installed_bytes": 5615616
+    },
+    {
+      "app_id": "org.triliumnotes.Trilium",
+      "tier": "review",
+      "task": "树形个人知识库",
+      "limitations": "联网且可只读访问多类资料。若首次配置涉及登录或协议仅留待审，不自动同意。",
+      "summary_url": "https://flathub.org/api/v2/summary/org.triliumnotes.Trilium",
+      "summary_sha256": "37ca28cc33a4c4fdb92971d7703e5b5adacb8c5b86ff4cb1984be0098d5b7c1c",
+      "runtime": "org.freedesktop.Platform/x86_64/25.08",
+      "declared_permissions": {
+        "shared": [
+          "ipc",
+          "network"
+        ],
+        "sockets": [
+          "fallback-x11",
+          "pulseaudio",
+          "wayland"
+        ],
+        "devices": [
+          "dri"
+        ],
+        "filesystems": [
+          "xdg-download:ro",
+          "xdg-documents:ro",
+          "xdg-pictures:ro",
+          "xdg-videos:ro"
+        ],
+        "session-bus": {
+          "talk": [
+            "org.kde.StatusNotifierWatcher"
+          ]
+        }
+      },
+      "download_bytes": 217585805,
+      "installed_bytes": 492703232
+    },
+    {
+      "app_id": "se.sjoerd.Graphs",
+      "tier": "hold",
+      "task": "实验及统计绘图",
+      "limitations": "2.0.10 能写入并重开双序列项目，写入后进程退出码 139，导出 PNG 后也未保留窗口。暂缓上架。",
+      "summary_url": "https://flathub.org/api/v2/summary/se.sjoerd.Graphs",
+      "summary_sha256": "e7d2c56b42d007ff92aec1a147416ea35fdbdffca794515a20b6627ccd9ceae3",
+      "runtime": "org.gnome.Platform/x86_64/51",
+      "declared_permissions": {
+        "shared": [
+          "ipc"
+        ],
+        "sockets": [
+          "fallback-x11",
+          "wayland"
+        ],
+        "devices": [
+          "dri"
+        ]
+      },
+      "download_bytes": 109692647,
+      "installed_bytes": 354016256
+    }
+  ],
+  "counts": {
+    "review": 13,
+    "hold": 7,
+    "priority": 7,
+    "online": 2
+  }
+}

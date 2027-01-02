@@ -1,0 +1,73 @@
+name: Ming 27 VM acceptance
+on:
+  workflow_call:
+    inputs:
+      diagnostic:
+        type: boolean
+        default: false
+  push:
+    branches: [codex/ming-os-27-release]
+    paths: ['tools/vm27/release-candidate']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  vm:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.diagnostic && '[{"firmware":"bios","memory":2048},{"firmware":"uefi","memory":4096}]' || '[{"firmware":"bios","memory":2048},{"firmware":"uefi","memory":2048},{"firmware":"bios","memory":4096},{"firmware":"uefi","memory":4096}]') }}
+    timeout-minutes: 85
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: github.workflow == 'Ming 27 isolated release candidate' || github.workflow == 'Ming 27.0.1 isolated release candidate'
+        with:
+          name: ming27-release-${{ github.sha }}
+          path: ${{ runner.temp }}/media
+      - name: Bind media to the current ISO build
+        if: github.workflow == 'Ming 27 isolated release candidate' || github.workflow == 'Ming 27.0.1 isolated release candidate'
+        run: |
+          set -Eeuo pipefail
+          case "$GITHUB_WORKFLOW:$GITHUB_REF" in
+            "Ming 27 isolated release candidate:refs/heads/codex/ming-os-27-release") version=27.0.0 ;;
+            "Ming 27.0.1 isolated release candidate:refs/heads/codex/ming-os-27-0-1") version=27.0.1 ;;
+            *) exit 1 ;;
+          esac
+          jq -e --arg v "$version" --arg sha "$GITHUB_SHA" \
+            '.version==$v and .source_commit==$sha and .profile=="release-candidate"' "$RUNNER_TEMP/media/build.json"
+          echo "CANDIDATE_SHA=$GITHUB_SHA" >> "$GITHUB_ENV"
+      - name: Fetch exact verified test build
+        if: github.workflow != 'Ming 27 isolated release candidate' && github.workflow != 'Ming 27.0.1 isolated release candidate'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          read -r run sha digest < tools/vm27/release-candidate
+          [[ "$run" =~ ^[0-9]+$ && "$sha" =~ ^[0-9a-f]{40}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" \
+            '.head_sha==$sha and .head_branch=="codex/ming-os-27-release" and .path==".github/workflows/ming-27-iso.yml"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e \
+            'any(.jobs[]; .name=="image" and .conclusion=="success")'
+          gh run download "$run" -n "ming27-release-$sha" --dir "$RUNNER_TEMP/media"
+          [[ $digest =~ ^[a-f0-9]{64}$ ]]
+          jq -e --arg hash "$digest" '.iso_sha256==$hash and .version=="27.0.0"' "$RUNNER_TEMP/media/build.json"
+          echo "CANDIDATE_SHA=$sha" >> "$GITHUB_ENV"
+      - name: Offline installation on a new 48 GiB virtual disk
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -yqq install --no-install-recommends qemu-system-x86 qemu-utils fdisk e2fsprogs ovmf python3-pil tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng python3-guestfs
+          if ! ls /boot/vmlinuz-* >/dev/null 2>&1; then sudo apt-get -yqq install --no-install-recommends linux-image-virtual; fi
+          memory="${{ matrix.memory }}"
+          cycles=1
+          if [[ "$memory" == 4096 && "${{ inputs.diagnostic }}" != true ]]; then cycles=20; fi
+          sudo env CI=true GITHUB_ACTIONS=true CANDIDATE_SHA="$CANDIDATE_SHA" /usr/bin/python3 tools/vm27/run.py \
+            "$RUNNER_TEMP/media" "$RUNNER_TEMP/frames" "${{ matrix.firmware }}" --memory "$memory" --cycles "$cycles" --metrics --extended
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: ming27-vm-${{ matrix.firmware }}-${{ matrix.memory }}
+          path: ${{ runner.temp }}/frames/
+          retention-days: 14

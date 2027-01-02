@@ -26,8 +26,13 @@ ERROR_TEXT = {
     "service_unavailable": "AI 服务还没启动，稍等一下再试",
     "offline": "网络好像断了，检查一下再试",
     "timeout": "等太久了，重试一下",
-    "auth": "AI 服务没登录或密钥失效，需要重新配置",
-    "quota": "这个月的额度用完了",
+    "chat_unavailable": "站点暂未提供桌面聊天。没有切换至其他收费接口。",
+    "billing_blocked": "当前没有可用套餐或免费资格。未使用按量余额。",
+    "denied": "请在 Ming 账户检查若蘅的云服务权限。",
+    "conflict": "资格已变化或此请求已处理。请核对用量，系统没有重发。",
+    "text_only": "桌面聊天仅支持纯文字，请取消附加截图。",
+    "auth": "请先在设置中登录 Ming 账户。",
+    "quota": "当前额度或请求频率已达到上限。",
     "server": "AI 服务暂时出问题，稍后再试",
     "bad_request": "这次请求发错了，换个说法试试",
     "local_text_only": "本机测试模型只支持文字，请取消附加截图",
@@ -263,7 +268,7 @@ def stream(message, stdin_fd, emit):
 
 class SearchConnection(http.client.HTTPConnection):
     def __init__(self, path):
-        super().__init__("localhost", timeout=55)
+        super().__init__("localhost", timeout=90)
         self.path = path
 
     def connect(self):
@@ -298,10 +303,13 @@ def sca_search(query):
     conn = SearchConnection(path)
     try:
         payload = json.dumps({"query": query, "topic": "general", "depth": "basic"}).encode("utf-8")
-        conn.request("POST", "/search", body=payload, headers={"Content-Type": "application/json"})
+        conn.request("POST", "/search", body=payload, headers={"Content-Type": "application/json",
+                    "X-Ming-App":"ming-browser", "X-Ming-Search-Intent":"manual"})
         resp = conn.getresponse()
-        if resp.status in (401, 403):
+        if resp.status == 401:
             raise ChatError("auth")
+        if resp.status == 403:
+            raise ChatError("denied")
         if resp.status == 429:
             raise ChatError("quota")
         if resp.status != 200:
@@ -363,6 +371,38 @@ def open_ming_tea(message, launch=subprocess.Popen):
     return {"ok": False, "error": "not_installed"}
 
 
+def prepare_citation(message, launch=subprocess.Popen, validate=subprocess.run):
+    """Transfer one checked selection via an anonymous in-memory descriptor, never argv."""
+    if set(message) != {"type", "record"} or message.get("type") != "prepare-citation":
+        return {"ok": False, "error": "bad_request"}
+    try:
+        body = json.dumps(message["record"], ensure_ascii=False).encode()
+        if len(body) > 32768:
+            raise ValueError
+        result = validate(["/usr/bin/ming-browserctl", "validate-citation"], input=body,
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                          env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}, timeout=5, check=True)
+        data = json.loads(result.stdout)
+        if (data.get("schema") != "os.ming.browser.v1" or data.get("ok") is not True
+                or data.get("result") != message["record"]):
+            raise ValueError
+        # The installed Ming Tea launcher consumes exactly this regular anonymous fd.
+        # No file path, clipboard item, shell, network address or command from the page.
+        with os.fdopen(os.memfd_create("ming-citation", os.MFD_CLOEXEC), "w+b") as descriptor:
+            descriptor.write(body)
+            descriptor.seek(0)
+            env = {key: os.environ[key] for key in (
+                "HOME", "LANG", "LC_ALL", "LC_CTYPE", "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY",
+                "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "XDG_DATA_HOME", "XDG_CONFIG_HOME",
+                "XDG_CACHE_HOME", "XDG_CURRENT_DESKTOP", "XMODIFIERS", "GTK_IM_MODULE", "QT_IM_MODULE")
+                if key in os.environ}
+            launch(["/usr/bin/ming-tea", "--ming-citation-stdin"], env={**env, "PATH": "/usr/local/bin:/usr/bin:/bin"},
+                   stdin=descriptor, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        return {"ok": True}
+    except (OSError, ValueError, TypeError, AttributeError, RecursionError, subprocess.SubprocessError):
+        return {"ok": False, "error": "launch_failed"}
+
+
 def main(*, ndjson=False):
     def emit(event):
         write_message(sys.stdout.buffer, event, ndjson=ndjson)
@@ -376,6 +416,8 @@ def main(*, ndjson=False):
         stream(message, sys.stdin.buffer.fileno(), emit)
     elif message is not None and message.get("type") == "search":
         emit(handle_search(message))
+    elif message is not None and message.get("type") == "prepare-citation":
+        emit(prepare_citation(message))
     elif message is not None and message.get("type") == "open-ming-tea":
         emit(open_ming_tea(message))
     elif message is not None:

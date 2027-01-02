@@ -1,0 +1,54 @@
+name: Ming 27.0.2 fingerprint product build and password fallback
+on:
+  push:
+    branches: [codex/ming-os-27-0-2]
+    paths: ['tools/qa/fprint2702/compile-request']
+permissions:
+  contents: read
+jobs:
+  check:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-0-2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Prepare signed Debian packages and isolated fixture
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          grep -Exq 'fprint-build-[0-9]{2}' tools/qa/fprint2702/compile-request
+          mkdir -m 700 "$RUNNER_TEMP/fprint-build"
+          printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/fprint-build/source-commit.txt"
+          tar -cf - tools/qa/fprint2702/compile tools/iso27/fingerprint-profile tools/iso27/ming-live-install \
+            desktop/lock desktop/greeter/lightdm27 assets/ming_fingerprint27.py tests/test_fingerprint2702.py \
+            | docker build -t ming-fprint-product -f tools/qa/fprint2702/compile/Dockerfile -
+          docker image inspect --format '{{.Id}}' ming-fprint-product > "$RUNNER_TEMP/fprint-build/image-id.txt"
+      - name: Compile and exercise the product in an offline container
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/fprint-build"
+          instance=$(docker create --network none --cap-drop ALL --security-opt=no-new-privileges \
+            --pids-limit 160 --memory 1536m --memory-swap 1536m --cpus 2 ming-fprint-product)
+          trap 'docker rm -f "$instance" >/dev/null' EXIT
+          docker inspect "$instance" | jq -e '.[0] | .HostConfig.NetworkMode=="none" and
+            (.HostConfig.CapAdd // [] | length)==0 and
+            (.HostConfig.CapDrop==["ALL"] or .HostConfig.CapDrop==["CAP_ALL"]) and
+            .HostConfig.Privileged==false and (.Mounts | length)==0 and
+            (.HostConfig.Devices // [] | length)==0 and .HostConfig.PidMode!="host"' >/dev/null
+          docker start "$instance" >/dev/null
+          result=$(timeout 180 docker wait "$instance") || result=timeout
+          docker logs "$instance" 2>&1 | tee "$evidence/container.log"
+          docker cp "$instance:/proof/." "$evidence/"
+          test "$result" = 0
+          jq -e '.verified and .common_auth_unchanged and .gtk_no_sensor and .lightdm_password and
+            .locked_out_empty and .locked_out_wrong and .lock_password and
+            .physical_sensor_tested==false and .real_login_session==false' "$evidence/result.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming2702-fprint-build
+          path: ${{ runner.temp }}/fprint-build
+          retention-days: 14
+          if-no-files-found: warn

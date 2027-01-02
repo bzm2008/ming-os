@@ -1,0 +1,35 @@
+name: Ming 27 guided installation module build
+on:
+  push:
+    branches: [codex/ming-os-27-release]
+    paths:
+      - 'tools/iso27/partition-policy.py'
+      - 'tools/iso27/build-partition-module'
+      - '.github/workflows/ming-27-partition-module.yml'
+permissions:
+  contents: read
+jobs:
+  module:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Compile the exact Debian module with the guided installation binding
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          export SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)
+          mkdir -p "$RUNNER_TEMP/result"
+          docker run --rm --security-opt=no-new-privileges -w /src -e SOURCE_DATE_EPOCH \
+            -v "$PWD/tools/iso27:/src/tools/iso27:ro" -v "$RUNNER_TEMP/result:/out" \
+            debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f \
+            bash tools/iso27/build-partition-module
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ming27-partition-check
+          path: ${{ runner.temp }}/result/partition/
+          retention-days: 7
+          if-no-files-found: error

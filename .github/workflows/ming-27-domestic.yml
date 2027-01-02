@@ -1,0 +1,99 @@
+name: Ming 27 official desktop channel inspection
+on:
+  push:
+    branches: [codex/ming-os-27-release]
+    paths: ['tools/qa/domestic27/request.json']
+permissions:
+  contents: read
+jobs:
+  baseline:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    outputs:
+      batch: ${{ steps.plan.outputs.batch }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools/qa/catalog-release27
+            tools/qa/domestic27
+            assets/ming-store-catalog
+      - name: Limit each audit to reviewed application identities
+        id: plan
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+          from pathlib import Path
+          base = Path('tools/qa/domestic27')
+          sys.path.insert(0, str(base))
+          import audit
+          data = json.loads((base/'releases.json').read_bytes())
+          audit.validate_manifest(data)
+          authorized = {row['app_id'] for row in data['applications']}
+          groups = json.loads((base/'request.json').read_bytes())['groups']
+          assert isinstance(groups,list) and 1 <= len(groups) <= 8
+          assert all(isinstance(g,list) and 1 <= len(g) <= 6 for g in groups)
+          ids = [name for g in groups for name in g]
+          assert set(ids) <= authorized and len(ids)==len(set(ids))
+          matrix = [{'group':n,'apps':' '.join(g)} for n,g in enumerate(groups)]
+          with open(os.environ['GITHUB_OUTPUT'],'a') as fp:
+              print('batch=' + json.dumps({'include':matrix},separators=(',',':')),file=fp)
+          PY
+      - name: Read the signed archive application identifiers for duplicate checks
+        run: |
+          set -Eeuo pipefail
+          test -f assets/ming-store-core.py
+          sed '1s|^FROM debian:13$|FROM debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f|' \
+            tools/qa/catalog-release27/Dockerfile | docker build -t ming-domestic-index -f - .
+          docker run --rm --read-only --network=none --cap-drop=ALL ming-domestic-index \
+            cat /opt/catalog/dynamic.json > "$RUNNER_TEMP/dynamic.json"
+          jq -e '.count > 1000 and .count==(.packages|length)' "$RUNNER_TEMP/dynamic.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ming27-domestic-index
+          path: ${{ runner.temp }}/dynamic.json
+          if-no-files-found: error
+          retention-days: 7
+  static:
+    needs: baseline
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix: ${{ fromJson(needs.baseline.outputs.batch) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools/qa/domestic27
+      - name: Fetch index and static readers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" -n ming27-domestic-index -D "$RUNNER_TEMP/base"
+          sudo apt-get update -qq
+          sudo apt-get -yqq install --no-install-recommends squashfs-tools
+      - name: Check two versions without executing either installer or accepting terms
+        env:
+          APPS: ${{ matrix.apps }}
+        run: |
+          set -Eeuo pipefail
+          ulimit -c 0
+          ulimit -v 1572864
+          read -ra apps <<< "$APPS"
+          python3 -IB tools/qa/domestic27/audit.py --apps "${apps[@]}" --download \
+            --baseline "$RUNNER_TEMP/base/dynamic.json" --output "$RUNNER_TEMP/verified.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming27-domestic-group-${{ matrix.group }}
+          path: ${{ runner.temp }}/verified.json
+          if-no-files-found: error
+          retention-days: 7

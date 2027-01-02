@@ -1,0 +1,137 @@
+name: Ming 27.0.2 integrated feedback targeted completion
+on:
+  push:
+    branches: [dot/2702-feedback-integrated-20270101]
+    paths: ['.github/workflows/ming-2702-feedback-integrated.yml']
+permissions:
+  contents: read
+jobs:
+  source-and-gtk:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/dot/2702-feedback-integrated-20270101'
+    runs-on: ubuntu-24.04
+    container: debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f
+    timeout-minutes: 15
+    steps:
+      - name: Prepare disposable Debian system dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f /.dockerenv
+          apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any -qq update
+          DEBIAN_FRONTEND=noninteractive apt-get -yqq --no-install-recommends install \
+            ca-certificates git passwd curl python3 python3-apt python3-pytest python3-gi python3-gi-cairo \
+            python3-pil python3-docx python3-openpyxl python3-xlsxwriter python3-lxml python3-typing-extensions \
+            gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-gdkpixbuf-2.0 librsvg2-common libglib2.0-bin \
+            gsettings-desktop-schemas adwaita-icon-theme dbus-x11 xvfb xauth locales fonts-noto-cjk \
+            fonts-noto-color-emoji fonts-dejavu-core scrot xdotool procps desktop-file-utils file
+          localedef -i zh_CN -f UTF-8 zh_CN.UTF-8
+          useradd -m -s /bin/bash mingci
+          install -d -m700 -o mingci -g mingci /home/mingci/tmp /home/mingci/runtime /home/mingci/proof
+          wheel=/home/mingci/python_pptx-1.0.2-py3-none-any.whl
+          curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 --max-time 90 \
+            "https://files.pythonhosted.org/packages/d9/4f/00be2196329ebbff56ce564aa94efb0fbc828d00de250b1980de1a34ab49/${wheel##*/}" -o "$wheel"
+          echo "160838e0b8565a8b1f67947675886e9fea18aa5e795db7ae531606d68e785cba  $wheel" | sha256sum --check
+          python3 -m zipfile -e "$wheel" /home/mingci/office-wheel
+          chmod -R a+rX /home/mingci/office-wheel
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            assets
+            apps
+            desktop
+            tests
+            tools/iso27
+            tools/iso27-apps
+      - name: Checkout only exact frozen Office test and source files
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 5669ed59e2f33d0004cc076e3dfb1892e824be9c
+          path: frozen-baseline
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /assets/ming-files.py
+            /assets/ming-office-templates.py
+            /tests/test_ming_office_templates27.py
+            /tools/iso27-apps/office-templates.py
+      - name: Reproduce the original fixture failure on the exact frozen release
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$GITHUB_SHA" >/home/mingci/proof/source.txt
+          test "$(git -c safe.directory="$PWD" rev-parse HEAD)" = "$GITHUB_SHA"
+          frozen="$PWD/frozen-baseline"
+          baseline="$(git -c safe.directory="$frozen" -C "$frozen" rev-parse HEAD)"
+          test "$baseline" = 5669ed59e2f33d0004cc076e3dfb1892e824be9c
+          printf '%s\n' "$baseline" >/home/mingci/proof/baseline-source.txt
+          sha256sum frozen-baseline/assets/ming-files.py frozen-baseline/tests/test_ming_office_templates27.py assets/ming-files.py tests/test_ming_office_templates27.py >/home/mingci/proof/source-hashes.txt
+          python3 -B - <<'PY'
+          import ast
+          from pathlib import Path
+          def actual(path):
+              tree=ast.parse(Path(path).read_text())
+              window=next(node for node in ast.walk(tree) if isinstance(node,ast.ClassDef) and node.name=='MingFiles')
+              methods={node.name:ast.dump(node) for node in window.body if isinstance(node,ast.FunctionDef) and node.name in {'_write_uri','_show_background_menu','_new_office_file','_live_location'}}
+              assert len(methods)==4
+              return methods
+          assert actual('frozen-baseline/assets/ming-files.py') == actual('assets/ming-files.py')
+          print('Four actual File Manager guard/action methods are AST-identical to 27.0.1')
+          PY
+          set +e
+          (cd "$frozen" && runuser -u mingci -- env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS \
+            HOME=/home/mingci TMPDIR=/home/mingci/tmp XDG_RUNTIME_DIR=/home/mingci/runtime \
+            PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/home/mingci/office-wheel \
+            python3 -B -m pytest --tb=short -q -rs -p no:cacheprovider \
+            tests/test_ming_office_templates27.py::test_files_background_actions_create_real_file_in_open_directory) \
+            2>&1 | tee /home/mingci/proof/baseline-expected-failure.txt
+          rc=${PIPESTATUS[0]}
+          set -e
+          test "$rc" = 1
+          grep -F "AttributeError: 'types.SimpleNamespace' object has no attribute '_readonly_points'" /home/mingci/proof/baseline-expected-failure.txt
+          grep -F '1 failed' /home/mingci/proof/baseline-expected-failure.txt
+      - name: Two affected Office tests and previously deferred Desktop group
+        shell: bash
+        run: |
+          set -euo pipefail
+          run_tests() {
+            runuser -u mingci -- env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS \
+              HOME=/home/mingci TMPDIR=/home/mingci/tmp XDG_RUNTIME_DIR=/home/mingci/runtime \
+              PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/home/mingci/office-wheel \
+              python3 -B -m pytest --tb=short -q -rs -p no:cacheprovider "$@"
+          }
+          umask 022
+          run_tests tests/test_ming_office_templates27.py::test_files_background_actions_create_real_file_in_open_directory \
+            tests/test_ming_office_templates27.py::test_files_background_actions_refuse_readonly_directory_and_parent \
+            2>&1 | tee /home/mingci/proof/office-targeted.txt
+          run_tests desktop/shell/tests/test_install_shortcuts.py desktop/shell/tests/test_desktop_grid.py \
+            desktop/shell/tests/test_sounds27.py desktop/shell/tests/test_sound_events27.py \
+            2>&1 | tee /home/mingci/proof/desktop.txt
+      - name: Genuine GTK4 Store safety holds (single isolated 100% text case)
+        shell: bash
+        run: |
+          set -euo pipefail
+          home=/home/mingci/market-gui
+          install -d -m700 -o mingci -g mingci "$home" "$home"/{data,config,cache,state,runtime} /home/mingci/proof/gtk
+          runuser -u mingci -- env HOME="$home" XDG_DATA_HOME="$home/data" XDG_CONFIG_HOME="$home/config" \
+            XDG_CACHE_HOME="$home/cache" XDG_STATE_HOME="$home/state" XDG_RUNTIME_DIR="$home/runtime" \
+            LANG=zh_CN.UTF-8 LANGUAGE=zh_CN:zh GSETTINGS_BACKEND=keyfile GDK_BACKEND=x11 GSK_RENDERER=cairo \
+            GTK_A11Y=none GDK_SCALE=1 MING_MARKET_GTK27=1 MING_MARKET_SCREEN=1366x768 MING_MARKET_TEXT=100 \
+            MING_MARKET_OUTPUT=/home/mingci/proof/gtk PYTHONDONTWRITEBYTECODE=1 \
+            bash -c 'gsettings set org.gnome.desktop.interface text-scaling-factor 1.0; timeout --kill-after=5s 200s dbus-run-session -- xvfb-run -a -s "-screen 0 1366x768x24 -dpi 96 -nolisten tcp" python3 -IB -m unittest discover -s tests -p test_ecosystem_holds_gtk2702.py -k test_three_release_catalog_display_holds' \
+            2>&1 | tee /home/mingci/proof/gtk.txt
+          python3 -B - <<'PY'
+          import json
+          from pathlib import Path
+          r=json.loads(Path('/home/mingci/proof/gtk/result.json').read_bytes())
+          assert r['functional_checks_passed'] and r['forbidden_calls_observed']==0
+          assert set(r['apt_details'])=={'librecad','thonny','kdenlive'}
+          assert all(v['install_action_disabled_by_ui'] for v in r['apt_details'].values())
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: feedback-integrated-${{ github.sha }}
+          path: /home/mingci/proof
+          if-no-files-found: error
+          retention-days: 7

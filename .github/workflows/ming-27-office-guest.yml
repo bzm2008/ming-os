@@ -1,0 +1,147 @@
+name: Ming 27 isolated SiYuan lifecycle
+on:
+  push:
+    branches: [codex/ming-os-27-release]
+    paths: ['tools/qa/office-guest27/request.json']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  isolated:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - id: selection
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test -c /dev/kvm
+          python3 -IB -m unittest discover -s tests -p test_office_guest27.py
+          python3 -IB tools/qa/office-guest27/contract.py select >> "$GITHUB_OUTPUT"
+      - name: Bind the original independent audit and the selected release image job
+        id: image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE_PIN: ${{ steps.selection.outputs.image }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test ! -e "$RUNNER_TEMP/office-report.json"
+          echo '{"passed":false,"stage":"candidate"}' > "$RUNNER_TEMP/office-report.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/52557516413" | jq -e '
+            .head_repository.full_name=="bzm2008/ming-os" and .head_branch=="codex/ming-os-27-release" and
+            .head_sha=="6cffbdf98596e82eaba3129ec5c29f210577806a" and .event=="push" and
+            .path==".github/workflows/ming-27-daily-pins.yml"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/52557516413/jobs" | jq -e --arg job "review (siyuan)" '
+            any(.jobs[]; .name==$job and .conclusion=="success")'
+          gh run download 52557516413 -n ming27-daily-pins-siyuan --dir "$RUNNER_TEMP/prior"
+          python3 -IB tools/qa/office-guest27/contract.py prior "$RUNNER_TEMP/prior/report.json"
+          read -r run sha digest bytes <<< "$IMAGE_PIN"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" '
+            .head_repository.full_name=="bzm2008/ming-os" and .head_sha==$sha and
+            .head_branch=="codex/ming-os-27-release" and .path==".github/workflows/ming-27-iso.yml"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e '
+            any(.jobs[]; .name=="image" and .conclusion=="success")'
+          gh run download "$run" -n "ming27-release-$sha" --dir "$RUNNER_TEMP/media"
+          for file in build.json audit.json profile.json ming-os-27.0.0-amd64.iso; do
+            test -f "$RUNNER_TEMP/media/$file" && test ! -L "$RUNNER_TEMP/media/$file" || exit 1
+          done
+          jq -e --arg sha "$sha" --arg hash "$digest" --argjson bytes "$bytes" '
+            .source_commit==$sha and .iso_sha256==$hash and .iso_size==$bytes and
+            .architecture=="amd64" and .version=="27.0.0" and .profile=="release-candidate" and
+            .release_eligible==true and .xiahai_included==false' "$RUNNER_TEMP/media/build.json"
+          jq -e '.ok == true and .rootfs.errors == []' "$RUNNER_TEMP/media/audit.json"
+          jq -e '.ship_authorized==false and .production_signed==false' "$RUNNER_TEMP/media/profile.json"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ steps.image.outputs.sha }}
+          path: pinned-office-source
+          persist-credentials: false
+          sparse-checkout: |
+            assets/ming-store.py
+            assets/ming-package-installer.py
+            assets/ming_apt_plan.py
+            assets/ming_install_review.py
+            assets/ming_market27.py
+            assets/ming_wps_handoff.py
+            assets/ming-store-core.py
+            assets/ming-store-control.py
+            assets/ming-store-catalog/vendor-official.json
+          sparse-checkout-cone-mode: false
+      - name: Prepare isolated Linux tools
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          sudo apt-get -qq update
+          sudo apt-get -o Acquire::Retries=3 -yqq install --no-install-recommends qemu-system-x86 qemu-utils \
+            fdisk e2fsprogs python3-pil python3-guestfs tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng genisoimage
+          if ! compgen -G "/boot/vmlinuz-*" >/dev/null; then
+            sudo apt-get -yqq --no-install-recommends install linux-image-virtual
+          fi
+          install -d -m700 "$RUNNER_TEMP/objects" "$RUNNER_TEMP/packets" "$RUNNER_TEMP/audit"
+      - name: Revalidate stable upstream releases and tagged source licenses
+        env:
+          DAILY27_GITHUB_API_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          echo '{"stage":"retrieve","release_hold":true,"release_approved":false}' > "$RUNNER_TEMP/office-report.json"
+          timeout -k 5s 13m env -i PATH=/usr/bin:/bin LANG=C.UTF-8 \
+            GITHUB_ACTIONS=true RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
+            GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" GITHUB_SHA="$GITHUB_SHA" \
+            DAILY27_GITHUB_API_TOKEN="$DAILY27_GITHUB_API_TOKEN" \
+            /usr/bin/python3 -IB tools/qa/daily27/pins_source.py retrieve siyuan \
+            "$RUNNER_TEMP/packets" "$RUNNER_TEMP/audit/report.json"
+      - name: Require a byte-pinned static pair in a networkless container before any guest
+        run: |
+          set -euo pipefail
+          umask 077
+          echo '{"stage":"inspect","release_hold":true,"release_approved":false}' > "$RUNNER_TEMP/office-report.json"
+          timeout -k 5s 240s docker build --platform linux/amd64 -t ming-office-review - <<'DOCKER'
+          FROM debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f
+          RUN apt-get -o Acquire::Retries=2 -o APT::Update::Error-Mode=any update -qq && \
+              apt-get install -yqq --no-install-recommends python3
+          DOCKER
+          inspect_office_pair() {
+            timeout -k 5s 420s docker run --rm --init --platform linux/amd64 \
+              --network none --read-only --security-opt=no-new-privileges --cap-drop=ALL \
+              --user "$(id -u):$(id -g)" --memory=1536m --cpus=2 --pids-limit=100 \
+              --tmpfs /tmp:rw,noexec,nosuid,nodev,size=128m -e LANG=C.UTF-8 \
+              -v "$PWD/tools/qa:/qa:ro" -v "$RUNNER_TEMP/packets:/packets:ro" \
+              -v "$RUNNER_TEMP/prior:/prior:ro" -v "$RUNNER_TEMP/audit:/audit:rw" \
+              ming-office-review /usr/bin/python3 -IB "$@"
+          }
+          inspect_office_pair /qa/daily27/pins_inspect.py siyuan /packets /audit/report.json
+          inspect_office_pair /qa/office-guest27/media.py inspect "$GITHUB_SHA" > "$RUNNER_TEMP/objects/plan.json"
+          env -i PATH=/usr/bin:/bin LANG=C.UTF-8 GITHUB_ACTIONS=true RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
+            GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" GITHUB_SHA="$GITHUB_SHA" \
+            /usr/bin/python3 -IB tools/qa/office-guest27/media.py pack "$RUNNER_TEMP"
+      - name: Exercise only a blank disk with no NIC in a private host network namespace
+        env:
+          CANDIDATE_SHA: ${{ steps.image.outputs.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git -C pinned-office-source rev-parse HEAD)" = "$CANDIDATE_SHA"
+          echo '{"stage":"candidate","release_hold":true,"release_approved":false}' > "$RUNNER_TEMP/office-report.json"
+          sudo timeout -k 15s 2000s unshare --net -- env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 \
+            GITHUB_ACTIONS=true CI=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" \
+            RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" GITHUB_SHA="$GITHUB_SHA" LIBGUESTFS_BACKEND=direct CANDIDATE_SHA="$CANDIDATE_SHA" \
+            /usr/bin/python3 -IB tools/qa/office-guest27/office_host.py "$RUNNER_TEMP"
+          jq -e '.isolated_cycle_verified and .stage=="isolated-cycle" and .old.verified and .first.renderer_verified
+                 and .new.verified and .reopen.renderer_verified and .config_preserved and .fixed_apt_remove_verified
+                 and .remove.removed_files and .release_hold and .release_approved==false and .agreement_accepted==false
+                 and .store_removal_verified==false and .new_application_count==0' "$RUNNER_TEMP/office-report.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming27-office-guest-siyuan
+          path: |
+            ${{ runner.temp }}/office-report.json
+            ${{ runner.temp }}/audit/report.json
+          if-no-files-found: warn
+          retention-days: 14

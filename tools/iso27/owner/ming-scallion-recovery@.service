@@ -1,0 +1,19 @@
+[Unit]
+Description=Unprivileged fixed-destination Scallion recovery relay
+
+[Service]
+ExecStart=/usr/libexec/ming-scallion-recovery-transport
+StandardInput=socket
+StandardOutput=socket
+StandardError=null
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelModules=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LimitCORE=0
+UMask=0077
+RuntimeMaxSec=15
+TimeoutStopSec=3

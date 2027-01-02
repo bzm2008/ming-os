@@ -1,0 +1,50 @@
+name: Ming 27 separate recorder color verification
+on:
+  push:
+    branches: [codex/ming-os-27-rc2]
+    paths: ['tools/qa/encode27/repair-request']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-rc2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 17
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Apply the isolated code change only to a new temporary source tree
+        run: |
+          set -euo pipefail
+          test "$(head -n1 tools/qa/encode27/repair-request)" = '53b4262a1c094217cc946fc285819efb2a23036e'
+          echo 'ee393cc110867b5c84d4903520a45596524ffe3916eacb15340d01f580fe198f  tools/qa/encode27/pilot.diff' | sha256sum -c
+          mkdir -m700 "$RUNNER_TEMP/trial" "$RUNNER_TEMP/controls"
+          git archive HEAD apps/ming-recorder/lib tests/test_ming_recorder_timeline.py tests/test_ming_recorder_profiles.py | tar xf - -C "$RUNNER_TEMP/trial"
+          here="$PWD"
+          (cd "$RUNNER_TEMP/trial" && git apply --check --unidiff-zero "$here/tools/qa/encode27/pilot.diff" && git apply --unidiff-zero "$here/tools/qa/encode27/pilot.diff")
+      - name: Verify local controls with actual GStreamer, FFmpeg, and MLT
+        run: |
+          set -euo pipefail
+          docker build -t ming27-encoder-test - <<'DOCKER'
+          FROM debian:13
+          RUN apt-get -o Acquire::Retries=3 update -qq && DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -yqq --no-install-recommends \
+              python3 python3-pil python3-pytest python3-mlt libmlt-data python3-gi gir1.2-gstreamer-1.0 python3-gst-1.0 qemu-user ffmpeg \
+              gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good
+          DOCKER
+          opts=(--init --rm --network=none --cap-drop=ALL --security-opt=no-new-privileges --user "$(id -u):$(id -g)" -e HOME=/tmp
+            -v "$RUNNER_TEMP/trial:/trial:ro" -v "$PWD/tools/vm27/playback_proof.py:/lab/playback_proof.py:ro"
+            -v "$PWD/apps/ming-recorder/lib/encoder.py:/source/encoder.py:ro" -v "$PWD/tools/qa/encode27:/check:ro"
+            -v "$RUNNER_TEMP/controls:/proof" -w /trial)
+          docker run "${opts[@]}" ming27-encoder-test python3 -IB -m pytest -q -rs -p no:cacheprovider tests | tee "$RUNNER_TEMP/controls/tests.txt"
+          grep -q '23 passed' "$RUNNER_TEMP/controls/tests.txt"
+          timeout -k 10s 11m docker run "${opts[@]}" ming27-encoder-test python3 -IBu /check/moving.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ming27-moving-encode
+          path: |
+            ${{ runner.temp }}/controls/tests.txt
+            ${{ runner.temp }}/controls/moving.json
+          retention-days: 7
+          if-no-files-found: warn

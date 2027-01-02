@@ -9,7 +9,8 @@ export default function (pi: ExtensionAPI) {
   let agentFailed = false;
   let queued: { jobId: string; prompt: string } | undefined;
   let replay: typeof queued;
-  const calls = new Map<string, number>();
+  const calls = new Map<string, { id: number; topic?: string; retryOf?: number }>();
+  const failedSearches = new Map<string, number>();
   const db = () => store ??= new TaskStore();
   const sessionId = process.env.MING_AGENT_DESKTOP_SESSION;
   const desktopRunId = process.env.MING_AGENT_DESKTOP_RUN;
@@ -29,14 +30,26 @@ export default function (pi: ExtensionAPI) {
 
   pi.on('tool_call', (event) => {
     if (!active) throw new Error('Cannot start tool without an active task audit.');
-    calls.set(event.toolCallId, db().record(active.runId, event.toolName, event.input));
+    const id = db().record(active.runId, event.toolName, event.input);
+    const topic = event.toolName === 'search_web' && typeof event.input.topic === 'string'
+      ? event.input.topic : undefined;
+    calls.set(event.toolCallId, {id, topic, retryOf: topic ? failedSearches.get(topic) : undefined});
   });
 
   pi.on('tool_result', (event) => {
     const activity = calls.get(event.toolCallId);
     if (activity === undefined) return;
-    db().result(activity, { content: event.content, details: event.details, isError: event.isError });
-    toolFailed ||= Boolean(event.isError);
+    db().result(activity.id, { content: event.content, details: event.details, isError: event.isError });
+    const {topic, retryOf} = activity;
+    if (!topic) {
+      toolFailed ||= Boolean(event.isError);
+    } else if (event.isError) {
+      failedSearches.set(topic, activity.id);
+    } else if (retryOf !== undefined && failedSearches.get(topic) === retryOf) {
+      // A parallel search started before the failure cannot count as a retry.
+      const details = event.details as {results?: unknown[]; answer?: string} | undefined;
+      if (details?.results?.length || details?.answer?.trim()) failedSearches.delete(topic);
+    }
     calls.delete(event.toolCallId);
   });
 
@@ -46,11 +59,12 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.on('agent_settled', (event) => {
-    const failed = toolFailed || agentFailed || calls.size > 0;
+    const failed = toolFailed || failedSearches.size > 0 || agentFailed || calls.size > 0;
     if (active) db().finish(active.runId, failed || event.aborted);
     if (sessionId && failed) pi.events.emit('ming:run-failed', null);
     active = undefined;
     calls.clear();
+    failedSearches.clear();
     prompt = '';
     replay = event.aborted ? undefined : queued;
     queued = undefined;

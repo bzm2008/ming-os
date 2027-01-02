@@ -1,0 +1,18 @@
+Upstream licensing evidence; review required
+
+Package: standardwebhooks
+Version: 1.3.0
+Published package license declaration: "MIT"
+Published package author (verbatim metadata value): "Standard Webhooks"
+Official source package license declaration: "MIT"
+Official source package author (verbatim metadata value): "Standard Webhooks"
+Source commit: daee8284cfe9d4e435ec16e3e68a8f30084d6aaf
+Exact npm artifact: https://registry.npmjs.org/standardwebhooks/-/standardwebhooks-1.3.0.tgz
+SHA-512 integrity: sha512-5W9skHjqAm2dlA9wWvglTP+oX47JX4lFXVk1aJV7+TG1snvTR4QXaVgPscEzvOw9GRreeavMwbqEeL+MGhZHCg==
+Official source package: https://raw.githubusercontent.com/standard-webhooks/standard-webhooks/daee8284cfe9d4e435ec16e3e68a8f30084d6aaf/libraries/javascript/package.json
+
+The exact published JavaScript package and official package manifest declare MIT; the same upstream commit has an Apache-2.0 repository-root LICENSE and no package-specific license text. This repository LICENSE is supplied solely as provenance material; it is not asserted to be the license of the JavaScript package.
+
+The package and upstream manifests are retained separately. No missing MIT text or copyright has been reconstructed.
+This notice is evidence of an unresolved licensing question and does not constitute a conclusion on distribution authorization.
+Repository-root license source: https://raw.githubusercontent.com/standard-webhooks/standard-webhooks/daee8284cfe9d4e435ec16e3e68a8f30084d6aaf/LICENSE

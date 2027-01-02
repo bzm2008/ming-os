@@ -1,3 +1,4 @@
+import { modelPolicy } from '../../lib/model-policy.mjs';
 const idPattern = /^[A-Za-z0-9_-]{1,160}$/u;
 
 export function parseJson(raw) {
@@ -25,7 +26,13 @@ export function validateMessage(value) {
   if (!value || value.type !== 'msg' || !validId(value.client_msg_id) || value.kind !== 'text' ||
       typeof value.body !== 'string' || !value.body.trim() || value.body.length > 16_000 ||
       value.model_id !== undefined && !validModelId(value.model_id)) throw new Error('invalid_message');
-  return { clientMsgId: value.client_msg_id, kind: value.kind, body: value.body, ...(value.model_id !== undefined && {modelId: value.model_id}) };
+  let policy;
+  if (value.model_policy !== undefined) {
+    try { policy = modelPolicy(value.model_policy, value.model_id); }
+    catch { throw new Error('invalid_message'); }
+    if (value.model_id !== undefined && policy.main.model !== value.model_id) throw new Error('invalid_message');
+  }
+  return { ...(policy && {policy}), clientMsgId: value.client_msg_id, kind: value.kind, body: value.body, ...(value.model_id !== undefined && {modelId: value.model_id}) };
 }
 
 export function validateRelayHello(value) {

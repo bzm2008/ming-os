@@ -11,10 +11,16 @@
 #   4. marker：启动时"先检测旧的再覆盖"的顺序 —— 反了就永远检测不到
 #   5. 提示文案：不许出现技术名词（小白看不懂只会更慌）
 import os
+import importlib.util
+import select
+import signal
+import subprocess
 import sys
 import tempfile
 import time
 import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _PKG_ROOT = os.path.dirname(_HERE)
@@ -22,6 +28,7 @@ if _PKG_ROOT not in sys.path:
     sys.path.insert(0, _PKG_ROOT)
 
 from ming_shell import crash as C  # noqa: E402
+from ming_shell.app import run_until_terminated  # noqa: E402
 
 
 class _TmpState(unittest.TestCase):
@@ -241,6 +248,92 @@ class InstallTests(_TmpState):
         self.assertFalse(info["enabled"])
         self.assertIsNone(info["log"])
         self.assertFalse(info["crashed_before"])
+
+
+class TerminationTests(_TmpState):
+    def test_shutdown_audit_records_only_fixed_milestones(self):
+        info = C.install(state_base=self.base)
+        try:
+            C.record_shutdown_event("started")
+            C.record_shutdown_event("synthetic private data")
+            C.record_shutdown_event("cleared")
+            with open(info["log"], encoding="utf-8") as fh:
+                self.assertEqual(fh.read().splitlines(), ["ming-shell shutdown: started",
+                                                         "ming-shell shutdown: cleared"])
+        finally:
+            C.disable_faulthandler()
+
+    def test_signal_requests_quit_and_keeps_handler_until_cleanup_finishes(self):
+        glib = SimpleNamespace(PRIORITY_HIGH=-100, SOURCE_CONTINUE=True,
+                               unix_signal_add=Mock(return_value=23),
+                               source_remove=Mock())
+        info = C.install(state_base=self.base)
+        app = Mock()
+
+        def run(_args):
+            priority, signum, callback = glib.unix_signal_add.call_args.args
+            self.assertEqual((priority, signum), (-100, signal.SIGTERM))
+            self.assertTrue(callback())
+            app.quit.assert_called_once_with()
+            self.assertTrue(os.path.exists(info["marker"]))
+            glib.source_remove.assert_not_called()
+            C.clear_marker(info["marker"])
+            return 0
+
+        app.run.side_effect = run
+        try:
+            self.assertEqual(run_until_terminated(app, ["ming-shell"], glib), 0)
+            glib.source_remove.assert_called_once_with(23)
+            self.assertFalse(C.previous_run_crashed(info["marker"]))
+        finally:
+            C.disable_faulthandler()
+
+    @unittest.skipUnless(importlib.util.find_spec("gi"), "PyGObject unavailable")
+    def test_real_glib_sigterm_clears_marker_but_sigkill_retains_it(self):
+        # A headless Gio.Application uses the same GLib signal handling and
+        # application shutdown lifecycle as Gtk.Application. The child has no
+        # desktop, user credentials, system services or real state directory.
+        script = r"""
+import sys
+from gi.repository import Gio, GLib
+from ming_shell import crash
+from ming_shell.app import run_until_terminated
+app = Gio.Application(flags=Gio.ApplicationFlags.NON_UNIQUE)
+info = {}
+def startup(app):
+    info.update(crash.install(state_base=sys.argv[1]))
+    app.hold()
+    print('ready', flush=True)
+def shutdown(app):
+    crash.clear_marker(info['marker'])
+app.connect('startup', startup)
+app.connect('shutdown', shutdown)
+sys.exit(run_until_terminated(app, ['ming-shell-test'], GLib))
+"""
+        for signum, expected_crash in ((signal.SIGTERM, False), (signal.SIGKILL, True)):
+            with self.subTest(signal=signum):
+                state = os.path.join(self.base, str(signum))
+                proc = subprocess.Popen([sys.executable, "-c", script, state],
+                                        cwd=_PKG_ROOT, stdout=subprocess.PIPE,
+                                        stderr=subprocess.PIPE, universal_newlines=True)
+                try:
+                    self.assertTrue(select.select([proc.stdout], [], [], 10)[0],
+                                    "Child did not become ready")
+                    self.assertEqual(proc.stdout.readline().strip(), "ready")
+                    marker = C.marker_path(state)
+                    self.assertTrue(os.path.exists(marker))
+                    proc.send_signal(signum)
+                    _, stderr = proc.communicate(timeout=10)
+                    expected_rc = -signal.SIGKILL if expected_crash else 0
+                    self.assertEqual(proc.returncode, expected_rc, stderr)
+                    self.assertEqual(C.previous_run_crashed(marker), expected_crash)
+                    next_run = C.install(state_base=state)
+                    self.assertEqual(next_run["crashed_before"], expected_crash)
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                    proc.communicate(timeout=5)
+                    C.disable_faulthandler()
 
 
 if __name__ == "__main__":

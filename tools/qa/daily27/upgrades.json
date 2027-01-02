@@ -1,0 +1,282 @@
+{
+  "schema": "ming.catalog.daily-upgrade-source-review.v1",
+  "review_date": "2026-12-29",
+  "scope": "P0 eight high-frequency Chinese applications and source evidence for consecutive officially authorized Linux amd64 releases. No installed or upgraded applications, no complete binaries downloaded on host, no credential or ephemeral grant retained. Existing Spark/C04 and prior catalog identities are channel improvements; no new product count.",
+  "previous_rule": "A previous release is a distinct immediately preceding formally published Linux amd64 release available through a verified authorized public publisher history or genuine authorized retained artifact. Beta, other architecture/platform/edition, expired grants, old static public files and community mirrors do not establish an adjacent formal previous release.",
+  "apps": [
+    {
+      "app_id": "feishu",
+      "name": "飞书",
+      "architecture": "amd64",
+      "format": "deb",
+      "publisher_entry": "https://www.feishu.cn/download",
+      "sources": [
+        "https://www.feishu.cn/download",
+        "https://www.feishu.cn/api/package_info?platform=10",
+        "https://www.feishu.cn/hc/en-US/articles/360025035993-download-and-install-the-feishu-app",
+        "https://www.feishu.cn/hc/zh-CN/articles/360043073734-%E9%A3%9E%E4%B9%A6%E5%8A%9F%E8%83%BD%E5%8F%98%E5%8C%96%E8%B7%AF%E5%BE%84",
+        "https://www.feishu.cn/feishu-lite-terms"
+      ],
+      "current": {
+        "version": "8.4.23",
+        "final_url_without_query": "https://lf26-ug-sign.feishucdn.com/ee-appcenter/3f2411ec/Feishu-linux_x64-8.4.23.deb",
+        "bytes": 434777920,
+        "publisher_hash": {
+          "field": "hash",
+          "value": "4e52660e001fb4aaf1f6f53bce493342",
+          "algorithm": "32 hexadecimal characters; MD5-shaped, algorithm not explicitly labelled by response"
+        },
+        "project_sha256": null,
+        "observation": "isolated Chrome official download UI Linux card hover → selected deb/X64 → Beta version button; observed GET official package_info platform=10, no account; normal anonymous response followed by bounded HEAD 200 and Range 0-15 206 on publisher-signed current object, Debian ar magic; no complete file downloaded",
+        "selector_observed": "https://www.feishu.cn/api/package_info?platform=10",
+        "release_channel": "Beta as displayed on publisher website",
+        "version_label": "Linux-x64-deb@V8.4.23",
+        "release_time_epoch": 1796923280,
+        "last_modified": "2026-12-10T16:51:52Z",
+        "requires_fresh_publisher_grant": true
+      },
+      "previous_formal_release": null,
+      "upgrade_status": "current-beta-verified-metadata-previous-formal-unavailable",
+      "notes": "Official selection returns one current x64 DEB and displays Beta. The previous production x64 version and a supported public history selector have not been established. Version update documents direct users to the current official download website; public community repack manifests and expired grant links are not a history source. Publisher terms require publisher/authorized channels and limited permission; third-party service automation or repack/redistribution not authorized.",
+      "next_authorized_path": "Obtain previous release retained in an authorized local fixture or official publisher history source with independent identity; for current isolated QA, use observed official selector only, pin path, length, actual SHA256 and package identity; treat 32-hex field as a candidate MD5 until validated, never as SHA256.",
+      "same_brand_new_count": 0,
+      "install_test_this_task": "not-run"
+    },
+    {
+      "app_id": "workbuddy",
+      "name": "腾讯 WorkBuddy",
+      "architecture": "amd64",
+      "format": "deb",
+      "publisher_entry": "https://www.workbuddy.cn/work/",
+      "sources": [
+        "https://www.workbuddy.cn/work/",
+        "https://www.workbuddy.cn/v2/update?platform=workbuddy-linux-x64-deb",
+        "https://www.workbuddy.cn/docs/workbuddy/Download-History",
+        "https://www.workbuddy.cn/docs/workbuddy/Changelog"
+      ],
+      "current": {
+        "version": "5.11.8.45417984",
+        "final_url_without_query": "https://download.codebuddy.cn/workbuddy/saas/linux-x64-deb/WorkBuddy-linux-x64-deb-5.11.8.45417984-2cb2a2cb.deb",
+        "bytes": 450449560,
+        "publisher_hash": {
+          "field": "sha256hash",
+          "value": "916d1a8e08f33b0b6376d6fe99d30fe3e15ba680a03f7ebe50237ee8d7576a22",
+          "algorithm": "SHA256"
+        },
+        "project_sha256": "916d1a8e08f33b0b6376d6fe99d30fe3e15ba680a03f7ebe50237ee8d7576a22",
+        "observation": "live public selector today returns version and productVersion 5.11.8.45417984, same publisher SHA256 as prior complete isolated CI 52536611558 artifact; actual control package version 5.11.8 in prior VM pins",
+        "selector_observed": "https://www.workbuddy.cn/v2/update?platform=workbuddy-linux-x64-deb",
+        "control_package": "workbuddy",
+        "control_version": "5.11.8"
+      },
+      "previous_formal_release": null,
+      "upgrade_status": "current-publisher-sha256-previous-linux-unavailable",
+      "notes": "Official Download-History explicitly lists only macOS Apple/Intel and Windows 64-bit artifacts in 5.13.x and 5.11.x. No previous Linux object in actual public HTML. Current public Linux selector 5.11.8 is independent of all-platform changelog 5.14.2 gray release. Distinct product from WorkBuddy Code (formerly CodeBuddy IDE), no duplicate counting or guessing release paths.",
+      "next_authorized_path": "Use publisher-authorized previous Linux package, or a locally retained genuine previous publisher package with recorded origin/hash. Do not convert Windows/macOS archive links into a Linux pathname.",
+      "same_brand_new_count": 0,
+      "install_test_this_task": "not-run"
+    },
+    {
+      "app_id": "wps",
+      "name": "WPS Office Linux 个人版",
+      "architecture": "amd64",
+      "format": "deb",
+      "publisher_entry": "https://linux.wps.cn/wpslinuxlog",
+      "sources": [
+        "https://linux.wps.cn/wpslinuxlog",
+        "https://www.wps.cn/product/wpslinux",
+        "https://www.wps.cn/learning/question/detail/id/335566.html"
+      ],
+      "current": {
+        "version": "12.1.2.30327",
+        "final_url_without_query": "https://wps-linux-personal.wpscdn.cn/wps/download/ep/Linux2023/30327/wps-office_12.1.2.30327.AK.preread.sw.Personal_873350_amd64.deb",
+        "bytes": 574534378,
+        "publisher_hash": null,
+        "project_sha256": "7b3b25acb55f66471981e2884990c235013feb097214e833815eb6cc19e988be",
+        "observation": "Both current official pages explicitly expose this sole version, 2026-12-15. Previous isolated CI 52536611558 downloaded via official browser handoff and computed SHA256; current direct static path alone is not an authorization token.",
+        "requires_fresh_publisher_grant": true,
+        "control_package": "wps-office",
+        "control_version": "12.1.2.30327.AK.preread.sw"
+      },
+      "previous_formal_release": null,
+      "upgrade_status": "publisher-does-not-provide-history",
+      "notes": "Official WPS learning guide says older installation packages currently unavailable. Old 29183 was described in user forum discussions and older cached marketing text, but no current supported previous-version DEB choice. Old issue links and expiring download grants not retained or replayed. Do not substitute enterprise, international or Windows edition.",
+      "next_authorized_path": "Use existing genuine prior personal Linux installer held locally with recorded authorization/integrity, or wait for publisher to provide previous release. Verify authorized browser handoff for current version and ordinary document editing only.",
+      "same_brand_new_count": 0,
+      "install_test_this_task": "not-run"
+    },
+    {
+      "app_id": "dingtalk",
+      "name": "钉钉",
+      "architecture": "amd64",
+      "format": "deb",
+      "publisher_entry": "https://www.dingtalk.com/download",
+      "sources": [
+        "https://www.dingtalk.com/download",
+        "https://g.alicdn.com/dingding/h5-home-download/2.1.25/js/index.js",
+        "https://www.dingtalk.com/win/d/qd=linux_amd64"
+      ],
+      "current": {
+        "version": "9.0.0.261201001",
+        "final_url_without_query": "https://dtapp-pub.dingtalk.com/dingtalk-desktop/xc_dingtalk_update/linux_deb/Release/com.alibabainc.dingtalk_9.0.0.261201001_amd64.deb",
+        "bytes": 395944872,
+        "publisher_hash": null,
+        "project_sha256": "b63b8b47d1336d83d30095e2ddd9fde5108bd9c603513a84745601ca832aaf9d",
+        "observation": "prior independent source review found published static selector, actual GET 302 and object HEAD 200; previous isolated CI 52536611558 downloaded exact object and computed SHA256",
+        "selector_observed": "https://www.dingtalk.com/win/d/qd=linux_amd64",
+        "release_channel": "preview as stated on public Linux page",
+        "control_package": "com.alibabainc.dingtalk",
+        "control_version": "9.0.0.261201001"
+      },
+      "previous_formal_release": null,
+      "upgrade_status": "current-preview-verified-prior-formal-unavailable",
+      "notes": "Official Linux selector describes Ubuntu/Debian preview and exposes current package. Historical compatibility text on official download pages applies to lower macOS versions, not a previous Linux DEB. No prior fixed Linux path verified.",
+      "next_authorized_path": "Retain current authorized package as isolated QA baseline; verify another genuine official Linux release when published or previous local authorized original is available.",
+      "same_brand_new_count": 0,
+      "install_test_this_task": "not-run"
+    },
+    {
+      "app_id": "baidunetdisk",
+      "name": "百度网盘",
+      "architecture": "amd64",
+      "format": "deb",
+      "publisher_entry": "https://pan.baidu.com/download",
+      "sources": [
+        "https://pan.baidu.com/download",
+        "https://yun.baidu.com/download",
+        "https://nd-static.bdstatic.com/m-static/wp-brand/js/chunk-common.f200d94d.js",
+        "https://pan.baidu.com/disk/version"
+      ],
+      "current": {
+        "version": "8.11.2",
+        "final_url_without_query": "https://pkg-ant.baidu.com/issue/netdisk/LinuxGuanjia/8.11.2/baidunetdisk_8.11.2_amd64.deb",
+        "bytes": 265624332,
+        "publisher_hash": null,
+        "project_sha256": null,
+        "observation": "current actual public Chrome download UI Linux hover → 下载 deb 格式 produced exact publisher path; binary blocked before retrieval; only bounded range GET 206 observed ar magic, 2026-12-08; HEAD 405 after retry; final redirect to ephemeral antpcdn.com port 19001",
+        "redirect_review_required": true,
+        "last_modified": "2026-12-08T11:27:00Z"
+      },
+      "previous_formal_release": {
+        "version": "8.10.5",
+        "published_date": "2026-12-01",
+        "source": "https://pan.baidu.com/disk/version",
+        "final_url_without_query": null,
+        "bytes": null,
+        "publisher_hash": null,
+        "project_sha256": null,
+        "observation": "Browser rendered official Linux-specific changelog sequence 8.11.2 (2026-12-08), 8.10.5 (2026-12-01), 8.9.7 (2026-10-27). The 8.10.5 item is a text-only DL with no anchors, buttons or download controls; no authorized historical artifact verified."
+      },
+      "upgrade_status": "current-deb-discovered-cdn-redirect-review-previous-version-known-no-artifact",
+      "notes": "Current interactive UI supersedes old 4.11.5 static config. Official Linux release notes confirm previous 8.10.5 but provide no historical download control. Public static legacy 4.11.5 and previously documented 4.17.8 publisher CDN lead are not the immediately previous 8.x version. Current publisher URL redirects to rotating *.antpcdn.com:19001; do not broaden generic redirect policy or assume integrity from ETag.",
+      "next_authorized_path": "Review publisher relationship, TLS origin and port explicitly before disposable full verification; obtain exact official previous 8.10.5 artifact through authorized publisher channel or authorized local fixture. Do not guess an 8.10.5 path or treat old 4.x package as adjacent update.",
+      "same_brand_new_count": 0,
+      "install_test_this_task": "not-run",
+      "legacy_observation": {
+        "version": "4.11.5",
+        "source": "https://nd-static.bdstatic.com/m-static/wp-brand/js/chunk-common.f200d94d.js",
+        "url": "https://issuepcdn.baidupcs.com/issue/netdisk/LinuxGuanjia/4.11.5/baidunetdisk_4.11.5_amd64.deb",
+        "bytes": 185178486,
+        "status": "historical official static page object, Range verified in first brand review; superseded by interactive selector; not adjacent"
+      }
+    },
+    {
+      "app_id": "wechat",
+      "name": "微信",
+      "architecture": "amd64",
+      "format": "deb",
+      "publisher_entry": "https://linux.weixin.qq.com/",
+      "sources": [
+        "https://linux.weixin.qq.com/",
+        "https://dldir1v6.qq.com/weixin/Universal/Linux/WeChatLinux_x86_64.deb"
+      ],
+      "current": {
+        "version": "4.1.13.29",
+        "final_url_without_query": "https://dldir1v6.qq.com/weixin/Universal/Linux/WeChatLinux_x86_64.deb",
+        "bytes": 231889724,
+        "publisher_hash": null,
+        "project_sha256": "d5b21c6e21186a58b2c2fd41712a4ef90f9452735931a6b8500e85c5b0913b0b",
+        "observation": "current official homepage directly links same mutable filename; current Range 206 Debian ar magic and bytes match existing project pin; full SHA readback belongs to earlier project CI only",
+        "control_package": "wechat",
+        "mutable_path": true
+      },
+      "previous_formal_release": null,
+      "upgrade_status": "current-pin-range-verified-previous-unavailable",
+      "notes": "Official page x86_64 DEB is a rolling alias with no publicly verified historical selector. Do not assume current exact bytes solely because URL and length match, or use guessed historical CDN paths.",
+      "next_authorized_path": "Use previously retained official package or installed disposable previous snapshot with known control version and exact SHA256; verify the newly acquired mutable alias independently before accepting upgrade.",
+      "same_brand_new_count": 0,
+      "install_test_this_task": "not-run"
+    },
+    {
+      "app_id": "qq",
+      "name": "QQ",
+      "architecture": "amd64",
+      "format": "deb",
+      "publisher_entry": "https://im.qq.com/linuxqq/index.shtml",
+      "sources": [
+        "https://im.qq.com/index/#/linux",
+        "https://qq-web.cdn-go.cn/im.qq.com_new/latest/rainbow/pcConfig.json",
+        "https://cdn-go.cn/qq-web/im.qq.com_new/latest/rainbow/linuxConfig.js",
+        "https://im.qq.com/linuxqq/download.html",
+        "https://qzonestyle.gtimg.cn/qzone/qzactStatics/configSystem/data/1435/config1.js"
+      ],
+      "current": {
+        "version": "3.2.36-55723",
+        "final_url_without_query": "https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.38/release/1f13231a/QQ_3.2.36_261216_amd64_01.deb",
+        "bytes": 189613316,
+        "publisher_hash": null,
+        "project_sha256": "68da7d61a0798f79e65788fb8c07497e1800954c3b7110e510a576d21312f48c",
+        "observation": "both official current public selectors live 200 with same path/version 3.2.36, 2026-12-16. Direct HEAD/GET without the official freshly signed browser authorization returned 403; prior vendor probe and project pin validated original package",
+        "control_package": "linuxqq",
+        "requires_fresh_publisher_grant": true
+      },
+      "previous_formal_release": null,
+      "upgrade_status": "current-selector-confirmed-previous-unavailable",
+      "notes": "Legacy official download.html points to public configSystem data 1435, which lists QQ Linux版 2.0.0 Beta2 (not prior modern stable) and old exact amd64 URL. Its HEAD returned 404 repeatedly. Current mips64el slot version 3.2.32 is a different architecture, not an amd64 prior release. Do not re-use temporary signed URLs or synthesize signatures.",
+      "next_authorized_path": "Use official normal publisher download grant, or previously acquired genuine amd64 package/snapshot with known hash; do not use obsolete Beta for modern adjacent-version coverage.",
+      "same_brand_new_count": 0,
+      "install_test_this_task": "not-run",
+      "legacy_observation": {
+        "version": "2.0.0-b2-1089",
+        "url": "https://down.qq.com/qqweb/LinuxQQ/linuxqq_2.0.0-b2-1089_amd64.deb",
+        "status": "404; historical beta, not adjacent release"
+      }
+    },
+    {
+      "app_id": "tencent-meeting",
+      "name": "腾讯会议",
+      "architecture": "amd64",
+      "format": "deb",
+      "publisher_entry": "https://meeting.tencent.com/download/",
+      "sources": [
+        "https://meeting.tencent.com/download/",
+        "https://meeting.tencent.com/support/version/"
+      ],
+      "current": {
+        "version": "3.26.10.401",
+        "final_url_without_query": "https://updatecdn.meeting.qq.com/cos/72e0e0023e1d1e6d4123fba28821aea1/TencentMeeting_0300000000_3.26.10.401_x86_64_default.publish.officialwebsite.deb",
+        "bytes": 197268516,
+        "publisher_hash": null,
+        "project_sha256": "70f37b029209c0ef91be9813eebf6650c6cb9a00f7c718490158773e2fe6acaf",
+        "observation": "existing official download selector channel 0300000000/linux/x86_64/deb; current exact fixed CDN path Range 206 ar magic and matching length; Last-Modified 2025-11-05. Prior vendor QA/project pin actual SHA256.",
+        "control_package": "wemeet",
+        "official_channel": "0300000000"
+      },
+      "previous_formal_release": null,
+      "upgrade_status": "current-pin-range-verified-previous-unavailable",
+      "notes": "Publisher version update log includes other product/platform versions such as Rooms or connector, but no verified prior standalone Linux amd64 DEB. Do not use another platform, enterprise channel, older unverified download link or MD5-like filename as vendor signature.",
+      "next_authorized_path": "Use publisher-provided historical Linux version or genuine retained authorized previous fixture. Reuse exact prior CI SHA256 and package control evidence, then normal publisher selection for a newer candidate.",
+      "same_brand_new_count": 0,
+      "install_test_this_task": "not-run"
+    }
+  ],
+  "prior_project_control_evidence": {
+    "run": "52536611558",
+    "source": "work/release27/52536611558 and work/ming-27-release/tools/qa/brands27/vm-pins.json",
+    "already_known_two_version_source_pairs": [
+      "todesk 5.2.4.0→5.2.5.0",
+      "WorkBuddy Code (CodeBuddy IDE) 5.0.1→5.1.0"
+    ],
+    "note": "Existing exact project objects and commit evidence are referenced solely for previously reviewed current package identity and separate pair baselines; this review does not grant permission to redistribute or claim new install/upgrade success."
+  }
+}

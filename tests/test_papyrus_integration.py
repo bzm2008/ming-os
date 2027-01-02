@@ -39,13 +39,16 @@ class XiahaiIntegrationContracts(unittest.TestCase):
             self.assertIn(marker, installer)
         self.assertIn("corrupt or incomplete", installer)
 
-    def test_xiahai_is_a_required_apps_phase(self):
+    def test_xiahai_is_required_only_when_explicitly_included(self):
         main = function_body(APPS, "main")
+        self.assertIn('if [[ "${MING_SKIP_XIAHAI:-1}" == "0" ]]', main)
         self.assertIn("run_required_step install_xiahai_xiaoming || return 1", main)
+        self.assertIn("else\n        skip_xiahai", main)
         self.assertLess(main.index("install_required_desktop_runtime"), main.index("install_xiahai_xiaoming"))
         self.assertLess(main.index("install_xiahai_xiaoming"), main.index("install_utilities"))
 
-    def test_rootfs_gate_requires_xiahai_runtime_entrypoints(self):
+    def test_explicit_include_rootfs_gate_requires_xiahai_runtime_entrypoints(self):
+        self.assertIn('if os.environ.get("MING_SKIP_XIAHAI", "1") == "0":', BUILD)
         for marker in (
             "opt/xiahai-xiaoming/xiahai-xiaoming",
             "usr/share/applications/xiahai-xiaoming.desktop",
@@ -55,7 +58,7 @@ class XiahaiIntegrationContracts(unittest.TestCase):
         ):
             self.assertIn(marker, BUILD)
 
-    def test_xiahai_replaces_papyrus_in_the_visible_default_entrypoints(self):
+    def test_opt_in_xiahai_keeps_validation_and_trusted_launcher_receipts(self):
         for source in (DESKTOP, FINALIZE, BUILD):
             self.assertIn("xiahai-xiaoming.desktop", source)
         self.assertNotIn("papyrus.desktop", FINALIZE)
@@ -66,7 +69,7 @@ class XiahaiIntegrationContracts(unittest.TestCase):
         drawer = (ROOT / "assets" / "ming-app-drawer.py").read_text(encoding="utf-8")
         self.assertIn('"papyrus.desktop": "agent"', phone)
         self.assertIn('"papyrus.desktop": "agent"', drawer)
-        self.assertIn('"agent": "xiahai-xiaoming.desktop"', phone)
+        self.assertIn('"agent": "ming-assistant.desktop"', phone)
 
 
 if __name__ == "__main__":

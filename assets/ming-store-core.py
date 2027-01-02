@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 import datetime
 import email.utils
 import gzip
+import importlib.util
 import hashlib
 import json
 import lzma
@@ -20,9 +21,21 @@ import shutil
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+
+def install_review():
+    # Always use a sibling of the trusted module, never an entry on PYTHONPATH.
+    path = pathlib.Path(__file__).resolve().with_name("ming_install_review.py")
+    if path.is_symlink() or not path.is_file():
+        raise RuntimeError("依赖检查组件不可用，请检查系统更新。")
+    spec = importlib.util.spec_from_file_location("ming_install_review", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
 
 def _unlink_if_exists(path):
     """Python 3.6 compatible _unlink_if_exists(Path).
@@ -50,6 +63,13 @@ ALLOWED_ACTIONS = ("install", "update", "remove", "refresh")
 SAFE_ID = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}\Z")
 REQUEST_ID = re.compile(r"[a-f0-9]{32}\Z")
 SHA256 = re.compile(r"[0-9a-f]{64}\Z")
+# Both exact archives were located in the authenticated trixie contrib
+# Packages index. New archive versions/bytes require review of the installer.
+B43_INSTALLER_VERSION = "1:019-14"
+B43_FIRMWARE_PACKAGES = (
+    ("firmware-b43-installer", "all", "4f1c3ff18d09382f6e1c36c5fc9f498f9ac5b111ce8af7616b792f722c729bd8"),
+    ("b43-fwcutter", "amd64", "0a0b3667a6de85a850ba1a0778aec334e0970dcaab2a03b31d0630f1978933c7"),
+)
 SAFE_PACKAGE = re.compile(r"[a-z0-9][a-z0-9+.-]{0,127}\Z")
 # Catalog metadata is installed separately from the Python runtime in release
 # images.  Keep the path explicit so a deployed store never silently falls
@@ -122,6 +142,31 @@ ROOTFS_APPSTREAM_PACKAGE_INDEX = "var/lib/ming-os/appstream-apt-packages.txt"
 MIN_ROOTFS_APPSTREAM_APPS = 1000
 SPARK_SOURCE_ID = "spark-public"
 SPARK_BASE_URL = "https://cdn.d.store.deepinos.org.cn"
+SPARK_MIRROR_URL = "https://mirrors.sdu.edu.cn/spark-store"
+
+
+def legacy_runtime_package(package):
+    value = str(package or "").strip().casefold()
+    bases = (
+        "spark-store", "ssinstall", "aptss", "apm", "amber-ce",
+        "bookworm-run", "trixie-run", "cn.flamescion.bookworm-compatibility-mode",
+    )
+    return any(value == base or value.startswith(base + "-") for base in bases)
+
+
+def spark_artifact_urls(url):
+    """Only change the repository prefix. The signed path and digest stay fixed."""
+    for origin, alternate in ((SPARK_BASE_URL, SPARK_MIRROR_URL),
+                              (SPARK_MIRROR_URL, SPARK_BASE_URL)):
+        prefix = origin + "/store/"
+        if url.startswith(prefix):
+            path = url[len(prefix):]
+            if (SparkPublicProvider._safe_index_filename(path) == path
+                    and re.fullmatch(r"[A-Za-z0-9._+~ /-]+", path)):
+                return (url, alternate + "/store/" + path)
+    raise DownloadRejected("星火下载路径不属于受信仓库。")
+
+
 SPARK_CATEGORIES = (
     "network", "chat", "music", "video", "image_graphics", "games",
     "office", "reading", "development", "tools", "themes", "others",
@@ -133,11 +178,10 @@ SPARK_ALLOWED_HOSTS = frozenset({
 })
 SPARK_DEFAULT_CACHE_TTL = 30 * 24 * 60 * 60
 SPARK_CATEGORY_WORKERS = 4
-# Keep the first paint of the store bounded when a mirror, DNS resolver or
-# captive portal never completes.  These values are deliberately injectable
-# in tests and can be tuned by a future policy without changing the UI.
-SPARK_FETCH_TIMEOUT = 8.0
-SPARK_REFRESH_TIMEOUT = 20.0
+# Explicit source checks have a separate budget from the offline first paint.
+# Allow two independent signed-index attempts even on a slow connection.
+SPARK_FETCH_TIMEOUT = 18.0
+SPARK_REFRESH_TIMEOUT = 100.0
 MING_OFFICIAL_RELEASE_HOST = "github.com"
 MING_OFFICIAL_REPOSITORY = "bzm2008/ming-os"
 MING_OFFICIAL_RELEASE_PATH = re.compile(
@@ -169,6 +213,10 @@ class DownloadRejected(StoreError):
     pass
 
 
+class InsufficientSpace(StoreError):
+    pass
+
+
 class DownloadFailed(StoreError):
     pass
 
@@ -181,7 +229,7 @@ def _default_runner(command, timeout=15):
     try:
         completed = subprocess.run(
             list(command), stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=timeout,
-            check=False, shell=False,
+            check=False, shell=False, env=dict(os.environ, LC_ALL="C.UTF-8"),
         )
     except (OSError, subprocess.SubprocessError) as exc:
         # A minimal Live/development environment may not ship dpkg, apt or
@@ -355,7 +403,13 @@ def parse_dep11_yaml(document):
     if yaml is None:
         return []
     try:
-        documents = yaml.safe_load_all(document)
+        # The signed Debian index contains thousands of documents. Keep
+        # safe constructors on both paths. Never retry invalid input with a
+        # more permissive loader. CI 52663319157 compares all row digests.
+        if getattr(yaml, "CSafeLoader", None) is not None:
+            documents = yaml.load_all(document, Loader=yaml.CSafeLoader)
+        else:
+            documents = yaml.safe_load_all(document)
     except (TypeError, ValueError, yaml.YAMLError):
         return []
     items = []
@@ -409,8 +463,10 @@ def parse_dep11_yaml(document):
             }
             items.append(item)
             seen_packages.add(package)
-    except (TypeError, AttributeError):
-        return items
+    except (yaml.YAMLError, UnicodeError, RecursionError, TypeError, AttributeError, ValueError):
+        # load_all is lazy. Do not expose a trusted-looking prefix of a
+        # broken index or let one optional source hide the vendor catalog.
+        return []
     return items
 
 
@@ -634,7 +690,10 @@ class CatalogProvider(Provider):
             document = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
             raise InvalidCatalog("软件目录无法读取：%s" % exc) from exc
-        if document.get("schema") != CATALOG_SCHEMA:
+        return self._load_document(document)
+
+    def _load_document(self, document):
+        if not isinstance(document, dict) or document.get("schema") != CATALOG_SCHEMA:
             raise InvalidCatalog("软件目录 schema 不受支持。")
         source = document.get("source")
         items = document.get("applications")
@@ -686,6 +745,20 @@ class CatalogProvider(Provider):
         if installation_mode not in {"catalog", "user-provided"}:
             raise InvalidCatalog("软件安装方式不受支持。")
         item["installation_mode"] = installation_mode
+        if item.get("launch_mode") is not None:
+            mime_types = item.get("file_mime_types")
+            desktop_ids = item.get("desktop_ids")
+            if (self.source_id != "debian-apt" or item["launch_mode"] != "open-file"
+                    or not isinstance(mime_types, list) or not mime_types
+                    or not all(isinstance(mime, str) and re.fullmatch(r"[a-z0-9.+-]+/[a-z0-9.+-]+", mime)
+                               for mime in mime_types)
+                    or not isinstance(desktop_ids, list) or len(desktop_ids) != 1
+                    or not re.fullmatch(r"[A-Za-z0-9_.+-]+\.desktop", str(desktop_ids[0]))):
+                raise InvalidCatalog("文件打开入口缺少受支持的应用或文档类型。")
+            patterns = item.get("file_patterns", [])
+            if (not isinstance(patterns, list) or not all(isinstance(pattern, str)
+                    and re.fullmatch(r"\*\.[A-Za-z0-9]+", pattern) for pattern in patterns)):
+                raise InvalidCatalog("文件打开入口的扩展名无效。")
         if self.source_id == "debian-apt" and identity_type != "apt-repository-signature":
             raise InvalidCatalog("APT 软件必须使用仓库签名身份。")
         if self.source_id == "vendor-official" and identity_type != "sha256":
@@ -699,17 +772,23 @@ class CatalogProvider(Provider):
         if not self._items:
             self._load()
 
-    def search(self, query):
+    def search(self, query, *, predicate=None):
+        """Optionally narrow the validated local rows before copying results."""
         self._ensure_loaded()
         needle = str(query or "").casefold().strip()
         result = []
         for item in self._items:
+            if predicate is not None and not predicate(item):
+                continue
+            if not needle:
+                result.append(copy.deepcopy(item))
+                continue
             haystack = " ".join((
                 str(item.get("name", "")), str(item.get("app_id", "")),
                 str(item.get("package_name", "")),
                 " ".join(str(value) for value in item.get("categories", [])),
             )).casefold()
-            if not needle or needle in haystack:
+            if needle in haystack:
                 result.append(copy.deepcopy(item))
         return result
 
@@ -729,6 +808,32 @@ class CatalogProvider(Provider):
     def installed_state(self, app_id):
         self.get(app_id)
         return {"installed": False, "version": None, "architecture": None}
+
+
+def _installed_deb_state(rc, output):
+    """One package query may contain multiple architectures. A pending row wins."""
+    result = {"installed": False, "version": None, "architecture": None}
+    if rc:
+        if rc != 1:
+            result["state"] = "status_unavailable"
+        return result
+    active = []
+    for line in (output or "").strip().splitlines():
+        fields = line.split("\t")
+        if len(fields) != 3:
+            result["state"] = "status_unavailable"
+            continue
+        status = fields[0].strip()
+        if re.fullmatch(r"[uihrp]([HUFtW]|[ncHUFtWi]R)", status):
+            return dict(result, state="configuration_pending", pending_status=status)
+        if status in ("ii", "hi"):
+            active.append(fields)
+    if len(active) > 1:
+        result["state"] = "status_unavailable"
+    if len(active) == 1 and "state" not in result:
+        _, version, arch = active[0]
+        result.update(installed=True, version=version.strip(), architecture=arch.strip())
+    return result
 
 
 class MingOfficialProvider(CatalogProvider):
@@ -785,11 +890,14 @@ class MingOfficialProvider(CatalogProvider):
         package = str(item.get("package_name") or "")
         filename = match.group(2) if match else ""
         expected_filename = "%s_%s_amd64.deb" % (package, version)
+        # GitHub normalizes '~' in uploaded asset names to '.'. Keep the
+        # Debian version in metadata, but bind either exact spelling to it.
+        allowed_filenames = {expected_filename, expected_filename.replace("~", ".")}
         if (
             parsed.scheme != "https" or parsed.hostname != MING_OFFICIAL_RELEASE_HOST
             or parsed.username or parsed.password or parsed.query or parsed.fragment
             or not match or match.group(1) != release_tag
-            or not release_tag or not version or filename != expected_filename
+            or not release_tag or not version or filename not in allowed_filenames
             or pathlib.PurePosixPath(filename).suffix != ".deb"
             or str(item.get("sha256") or "").lower() != str(item.get("identity", {}).get("sha256") or "").lower()
             or not SHA256.fullmatch(str(item.get("sha256") or "").lower())
@@ -837,7 +945,8 @@ class MingOfficialProvider(CatalogProvider):
             or not self.verifier(self._canonical_manifest(document), signature, self.public_key_path)
         ):
             raise InvalidCatalog("Ming 官方签名目录未通过身份校验。")
-        return super()._load()
+        # Parse exactly the document we just authenticated.
+        return self._load_document(document)
 
     def _validate_item(self, raw):
         item = super()._validate_item(raw)
@@ -849,6 +958,7 @@ class MingOfficialProvider(CatalogProvider):
         item["sha256"] = artifact["sha256"]
         item["release_tag"] = str(item["release_tag"])
         item["download_url"] = artifact["url"]
+        item["artifact_filename"] = artifact["filename"]
         return item
 
     def resolve(self, app_id):
@@ -871,27 +981,583 @@ class MingOfficialProvider(CatalogProvider):
             ["dpkg-query", "-W", "-f=${db:Status-Abbrev}\t${Version}\t${Architecture}", item["package_name"]],
             timeout=15,
         )
-        if rc != 0:
-            return {"installed": False, "version": None, "architecture": None}
-        fields = (output or "").strip().split("\t")
-        installed = len(fields) == 3 and fields[0].strip().startswith("ii")
-        return {
-            "installed": installed,
-            "version": fields[1].strip() if installed else None,
-            "architecture": fields[2].strip() if installed else None,
-        }
+        return _installed_deb_state(rc, output)
+
+
+# Only these exact public pages can be opened from the relevant catalog row.
+# An HTTPS publisher page is not an installer or evidence of compatibility.
+VENDOR_REVIEWED_PAGES = {
+    "esearch": "https://github.com/xushengfeng/eSearch/releases",
+    "cherrystudio": "https://github.com/CherryHQ/cherry-studio/releases",
+    "onlyoffice": "https://www.onlyoffice.com/download-desktop",
+    "siyuan": "https://b3log.org/siyuan/download.html",
+    "typora": "https://typora.io/",
+    "vibe": "https://github.com/thewh1teagle/vibe/releases/tag/v3.4.0",
+    "handy": "https://github.com/cjpais/Handy/releases/tag/v0.10.3",
+    "noteboard": "https://github.com/CrazyFigure/NoteBoard/releases/tag/v0.9.19",
+    "inknote": "https://github.com/likehao19/InkNote/releases/tag/v0.2.23",
+    "note-gen": "https://github.com/codexu/note-gen/releases/tag/note-gen-v0.43.0",
+    "115life": "https://115.com/115/T988755.html",
+    "123-cloud": "https://yun.123pan.cn/",
+    "360-secure-browser": "https://browser.360.cn/se/linux/",
+    "alipan": "https://www.alipan.com/",
+    "baidunetdisk": "https://pan.baidu.com/download",
+    "bilibili": "https://www.bilibili.com/",
+    "chaoxing": "https://www.chaoxing.com/",
+    "china-mobile-cloud": "https://yun.139.com/w/",
+    "cocomusic": "https://github.com/markcxx/CoCoMusic/releases/tag/v0.1.8",
+    "codebuddy": "https://www.codebuddy.cn/docs/ide/release-notes/release-notes",
+    "crossdesk": "https://www.crossdesk.cn/download/",
+    "dbeaver": "https://dbeaver.io/download/",
+    "deepseek": "https://chat.deepseek.com/",
+    # Exact publisher pages only; no mutable package URL or trading handoff.
+    "deepseek-harness": "https://www.deepseek.com/zh/download/",
+    "kimi-code": "https://www.kimi.com/code/docs/kimi-code-desktop/getting-started.html",
+    "eastmoney": "https://quote.eastmoney.com/center/",
+    "tonghuashun": "https://download.10jqka.com.cn/ths/linux/",
+    "tonghuashun-data": "https://data.10jqka.com.cn/",
+    "dazhihui": "https://www.gw.com.cn/",
+    "tongdaxin": "https://www.tdx.com.cn/",
+    "dingtalk": "https://www.dingtalk.com/download",
+    "dingtalk-docs": "https://docs.dingtalk.com/",
+    "doubao": "https://www.doubao.com/",
+    "drawio-desktop": "https://github.com/jgraph/drawio-desktop/releases/tag/v33.0.9",
+    "feishu": "https://www.feishu.cn/download",
+    "feishu-docs": "https://docs.feishu.cn/",
+    "foxit": "https://www.foxitsoftware.cn/pdf-editor-linux",
+    "google-chrome": "https://www.google.com/chrome/",
+    "ima": "https://ima.qq.com/",
+    "iqiyi": "https://www.iqiyi.com/",
+    "douyin": "https://www.douyin.com/",
+    "jianying": "https://www.capcut.cn/",
+    "kimi": "https://www.kimi.com/",
+    "kingsoft-docs": "https://www.kdocs.cn/welcome",
+    "marktext": "https://github.com/marktext/marktext/releases/tag/v0.24.0",
+    "meitu": "https://pc.meitu.com/",
+    "pixso": "https://pixso.cn/",
+    "lceda-pro": "https://prodocs.lceda.cn/cn/faq/client-version/",
+    "zwcad": "https://www.zwsoft.cn/download",
+    "microsoft-edge": "https://www.microsoft.com/edge/download",
+    "motrix": "https://github.com/agalwood/Motrix/releases/tag/v2.7.2",
+    "netease-cloud-music": "https://music.163.com/",
+    "nutstore": "https://www.jianguoyun.com/s/downloads/linux",
+    "obsidian": "https://obsidian.md/download",
+    "openlist-desktop": "https://github.com/OpenListTeam/OpenList-Desktop/releases/tag/v0.9.1",
+    "picgo": "https://github.com/Molunerfinn/PicGo/releases/tag/v3.1.0",
+    "qianwen": "https://www.qianwen.com/",
+    "qq": "https://im.qq.com/linuxqq/index.shtml",
+    "qqmusic": "https://y.qq.com/download/index.html",
+    "qq-browser": "https://browser.qq.com/",
+    "quark": "https://pan.quark.cn/",
+    "quark-browser": "https://www.quark.cn/",
+    "qwenwork": "https://qwenwork.cn/download",
+    "qwenwork-web": "https://qwenwork.cn/signin",
+    "rubick": "https://github.com/rubickCenter/rubick/releases/tag/v4.3.8",
+    "rustdesk": "https://rustdesk.com/zh-cn/",
+    "seewo": "https://easinote.seewo.com/",
+    "shimo-docs": "https://shimo.im/welcome",
+    "shimo-office": "https://shimooffice.com/download/",
+    "sogou-pinyin": "https://pinyin.sogou.com/linux/",
+    "spark-store": "https://github.com/spark-store-project/spark-store/releases",
+    "sunlogin": "https://sunlogin.oray.com/download/",
+    "switchhosts": "https://github.com/oldj/SwitchHosts/releases/tag/v5.0.4",
+    "tencent-docs": "https://docs.qq.com/",
+    "tencent-meeting": "https://meeting.tencent.com/download/",
+    "tencent-video": "https://v.qq.com/",
+    "thunder": "https://www.xunlei.com/",
+    "tianyi-cloud": "https://cloud.189.cn/web/static/download-client/index.html",
+    "tiny-rdm": "https://github.com/tiny-craft/tiny-rdm/releases/tag/v1.2.7",
+    "todesk": "https://www.todesk.com/linux.html?v=5",
+    "trae": "https://www.trae.cn/ide/download",
+    "uc-browser": "https://www.uc.cn/zh-cn/browser/pc.html",
+    "uc-drive": "https://drive.uc.cn/",
+    "utools": "https://www.u-tools.cn/download/",
+    "uuyc": "https://uuyc.163.com/",
+    "vscode": "https://code.visualstudio.com/Download",
+    "wechat": "https://linux.weixin.qq.com/",
+    "wecom": "https://work.weixin.qq.com/",
+    "weiyun": "https://www.weiyun.com/",
+    "workbuddy": "https://www.workbuddy.cn/",
+    "wps": "https://linux.wps.cn/",
+    "xmind": "https://xmind.com/download",
+    "yank-note": "https://github.com/purocean/yn/releases/tag/v3.93.1",
+    "youdao-dict": "https://fanyi.youdao.com/download-multi",
+    "youdao-note": "https://note.youdao.com/web/",
+    "youku": "https://www.youku.com/",
+    "yuque": "https://www.yuque.com/",
+    "zhihuishu": "https://www.zhihuishu.com/",
+    "zoom": "https://zoom.us/download",
+}
+_VENDOR_PAGE_ROWS = frozenset({
+    "esearch", "cherrystudio", "onlyoffice", "siyuan", "typora",
+    "uuyc", "workbuddy", "todesk", "sunlogin", "wecom", "qqmusic",
+    "netease-cloud-music", "tencent-docs", "quark", "alipan", "youdao-note", "tianyi-cloud",
+    "quark-browser", "qq-browser", "360-secure-browser", "uc-browser", "uc-drive", "weiyun", "115life",
+    "china-mobile-cloud", "123-cloud",
+    "foxit", "sogou-pinyin", "thunder", "bilibili", "codebuddy", "trae",
+    "qwenwork", "qwenwork-web", "rustdesk", "crossdesk", "kimi", "doubao", "deepseek",
+    "qianwen", "ima", "youku", "iqiyi", "tencent-video", "seewo",
+    "deepseek-harness", "kimi-code", "eastmoney", "tonghuashun", "tonghuashun-data", "dazhihui", "tongdaxin",
+    "chaoxing", "zhihuishu", "meitu", "jianying", "douyin", "pixso", "zwcad", "lceda-pro",
+    "dingtalk-docs", "feishu-docs", "kingsoft-docs", "shimo-docs", "shimo-office", "yuque",
+})
+
+
+# Exact Linux amd64 objects inspected in run 52536611558. No grant URLs,
+# runtime config, first-use trust or automatic promotion when the publisher
+# changes a file. WorkBuddy alone supplied an independent digest in metadata.
+# An approval is specific to the reviewed DEB, never to a brand or hostname.
+# Candidate intake only. The WorkBuddy Linux object matched Tencent's
+# current manifest and publisher digest (52536611558) and reached a visible
+# offline window on two boots (52541621237). This allows testing its Store
+# transaction. It does not certify AI, sign-in, process exit or older PCs.
+# Feishu Beta passed two offline launches in 52576181257. The observed
+# build shipped no deployment plugin. The exact digest prevents substitution.
+# DingTalk 52666596834 reached a sandbox opt-out at launch after installing
+# a setuid helper. Keep its identity for diagnosis only, never automatic intake.
+# The publisher's 2026-12-30 Linux selector also returned lf6 for
+# the identical path and release. No wildcard or rewritten temporary URL.
+FEISHU_HOSTS = frozenset(("lf26-ug-sign.feishucdn.com", "lf9-ug-sign.feishucdn.com",
+                         "lf3-ug-sign.feishucdn.com", "lf6-ug-sign.feishucdn.com"))
+APPROVED_BRAND_DEBS = frozenset({
+    "916d1a8e08f33b0b6376d6fe99d30fe3e15ba680a03f7ebe50237ee8d7576a22",
+    "5212a8706d24c34fdf472850295a8e0d5a2f6843b46274905fbd896474bcbd46",
+})
+BRAND_DEB_PINS = {
+    "feishu": {
+        "package": "bytedance-feishu-stable", "version": "8.4.23-0",
+        "desktop": "bytedance-feishu.desktop",
+        "desktop_sha256": "3709ceb0f70377791deba99c3279dcbde1282ab7f2c0f8567b9442578e8cd0da",
+        "bytes": 434777920, "installed_size": 1810645 * 1024,
+        "sha256": "5212a8706d24c34fdf472850295a8e0d5a2f6843b46274905fbd896474bcbd46",
+        "url": "https://lf26-ug-sign.feishucdn.com/ee-appcenter/3f2411ec/Feishu-linux_x64-8.4.23.deb",
+        "selector": "https://www.feishu.cn/api/package_info?platform=10",
+        "note": "飞书 Linux 测试版，仅限 amd64。商店会核对官网发布信息和安装包 SHA256。请先保存工作、退出飞书。已登录账户和会议功能尚未验证。",
+    },
+    "workbuddy": {
+        "package": "workbuddy", "version": "5.11.8",
+        "desktop": "workbuddy.desktop",
+        "desktop_sha256": "1a0fa377ae80c18f6c55419d5b5c0a0584cbaa4ab14545564e7f390ef8d35d0e",
+        "bytes": 450449560, "installed_size": 1639384957,
+        "sha256": "916d1a8e08f33b0b6376d6fe99d30fe3e15ba680a03f7ebe50237ee8d7576a22",
+        "url": "https://download.codebuddy.cn/workbuddy/saas/linux-x64-deb/WorkBuddy-linux-x64-deb-5.11.8.45417984-2cb2a2cb.deb",
+        "selector": "https://www.workbuddy.cn/v2/update?platform=workbuddy-linux-x64-deb",
+        "product_version": "5.11.8.45417984",
+        "note": "核对腾讯官网版本、SHA256 和商店记录。关闭窗口后仍在后台运行。要完全退出，请打开控制中心 → 后台应用 → WorkBuddy 的菜单 → 退出。登录、AI 和渲染隔离尚未验证。",
+    },
+    "dingtalk": {
+        "package": "com.alibabainc.dingtalk", "version": "9.0.0.261201001",
+        "desktop": "com.alibabainc.dingtalk.desktop",
+        "desktop_sha256": "90b205e110b87ab2b9244812e4d708696bc5afa9bb525e9a7518c1a971ee0ada",
+        "bytes": 395944872, "installed_size": 1065917440,
+        "sha256": "b63b8b47d1336d83d30095e2ddd9fde5108bd9c603513a84745601ca832aaf9d",
+        "url": "https://dtapp-pub.dingtalk.com/dingtalk-desktop/xc_dingtalk_update/linux_deb/Release/com.alibabainc.dingtalk_9.0.0.261201001_amd64.deb",
+        "selector": "https://www.dingtalk.com/win/d/qd=linux_amd64",
+        "note": "从钉钉官网下载固定版本，按商店记录校验 SHA256。安装、更新或卸载前请先退出钉钉。",
+    },
+    "uuyc": {
+        "package": "uuyc", "version": "4.53.0.8311-1",
+        "desktop": "uuyc.desktop",
+        "desktop_sha256": "91f31dade291855ab24ffb5ad1a9f7538a071c7bc7d1531e2fae0e7023cb3533",
+        "bytes": 54139980, "installed_size": 202071388,
+        "sha256": "1a12441fc115fd023840990afc94afdc2feeb28a211a4f9d624685f4cb4b215c",
+        "url": "https://a56.gdl.netease.com/nrd-uuyc_4.53.0.8311-1_amd64.deb",
+        "selector": "https://api.nrd.nie.163.com/api/v1/release/dl/8?channel=gwqd",
+        "note": "仅供实验室评估。厂商安装脚本限 Ubuntu，软件会启用远控后台服务和套接字。请单独确认远程访问风险。安装空间为估算。",
+    },
+    "codebuddy": {
+        "package": "codebuddy-cn", "version": "5.1.0",
+        "desktop": "buddycn.desktop",
+        "desktop_sha256": "2a26a1ad9a925ae92533208251a4b49ef835d33360c16fd18fdfcd4510b0c499",
+        "bytes": 253906952, "installed_size": 1039601664,
+        "sha256": "3db9eff0ae2a4beef8575844072e428acba7fadcba6faf71111677b01afd7bfb",
+        "url": "https://download.codebuddy.cn/aiide/linux-x64/WorkBuddyCode-linux-x64-5.1.0.46905490-03118aa3-cn.deb",
+        "note": "原 CodeBuddy IDE 的新版本，沿用原应用身份。智能编程服务的登录和费用请查阅厂商说明。",
+    },
+    "qwenwork": {
+        "package": "qwen-work-cn", "version": "2.9.0-26122501",
+        "desktop": "qwen-work-cn.desktop",
+        "desktop_sha256": "e5f36d5bbf1e0a2047cee42ae78a40189ab168c8e7cd8eb4068d58cd84e77b3d",
+        "bytes": 373091976, "installed_size": 1436098325,
+        "sha256": "e23750c4b55018d7693baf40f979cb58a7fc27817f25ca4aa8cb6cf3e9ea2226",
+        "url": "https://assets.qwenwork.cn/release/latest/qwenworkcn-linux-amd64.deb",
+        "note": "官网地址随版本更新。仅接收与商店记录完全一致的安装包，关窗后可能继续在后台运行。使用 AI 前请核对账号套餐与资料权限。",
+    },
+}
+
+
+def _approved_brand(app_id):
+    return app_id in BRAND_DEB_PINS and BRAND_DEB_PINS[app_id]["sha256"] in APPROVED_BRAND_DEBS
+
+
+VENDOR_PAGE_IDS = frozenset(key for key in _VENDOR_PAGE_ROWS if not _approved_brand(key))
+
+
+def _brand_fields(app_id):
+    pin = BRAND_DEB_PINS[app_id]
+    return dict(package_name=pin["package"], version=pin["version"], architectures=["amd64"],
+                vendor_channel="official-deb", availability="direct", install_method="vendor-deb",
+                installation_mode="catalog", enabled=True, protected=False, download_url=pin["url"],
+                download_size=pin["bytes"], installed_size=pin["installed_size"],
+                desktop_ids=[pin["desktop"]], desktop_sha256=pin["desktop_sha256"],
+                identity={"type": "sha256", "sha256": pin["sha256"]},
+                requires_remote_service_consent=(app_id == "uuyc"), installation_note=pin["note"])
+
+
+def matches_brand_deb(app_id, item):
+    if (not _approved_brand(app_id) or type(item) is not dict or item.get("app_id") != app_id
+            or item.get("vendor_homepage") != VENDOR_REVIEWED_PAGES[app_id]):
+        return False
+    expected = _brand_fields(app_id)
+    pin = BRAND_DEB_PINS[app_id]
+    # A resolved item may also carry redundant readback fields.
+    for key, val in (("resolved_architecture", "amd64"), ("resolved_version", pin["version"]),
+                     ("sha256", pin["sha256"]), ("artifact_filename", pin["url"].rsplit("/", 1)[1])):
+        if key in item:
+            expected[key] = val
+    return all(type(item.get(k)) is type(v) and item[k] == v for k, v in expected.items())
+
+
+# Direct DEB sources that do not publish a signed APT index here. Bind the
+# amd64 package, version and exact website release URL independently of the
+# catalog. Each catalog SHA256 is a project pin, not a publisher signature.
+# WeChat rotates the same URL. Never accept a new hash on first use.
+VENDOR_AMD64_DEBS = {
+    "qq": ("linuxqq", "3.2.36-55723",
+           "https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.38/release/1f13231a/QQ_3.2.36_261216_amd64_01.deb"),
+    "wechat": ("wechat", "4.1.13.29",
+               "https://dldir1v6.qq.com/weixin/Universal/Linux/WeChatLinux_x86_64.deb"),
+    "tencent-meeting": ("wemeet", "3.26.10.401",
+                        "https://updatecdn.meeting.qq.com/cos/72e0e0023e1d1e6d4123fba28821aea1/"
+                        "TencentMeeting_0300000000_3.26.10.401_x86_64_default.publish.officialwebsite.deb"),
+    "xmind": ("xmind-vana", "27.2.4042-202612282018",
+              "https://dl3.xmind.app/Xmind-for-Linux-amd64bit-27.02.04042-202612282018.deb"),
+    "utools": ("utools", "8.1.1", "https://open.u-tools.cn/download/utools_8.1.1_amd64.deb"),
+}
+VENDOR_AMD64_DEBS.update({key: (pin["package"], pin["version"], pin["url"])
+                          for key, pin in BRAND_DEB_PINS.items()})
+VENDOR_EXACT_REDIRECTS = {
+    "utools": "https://res.u-tools.cn/release/utools_8.1.1_amd64.deb",
+}
+
+
+class _NoVendorRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise DownloadRejected("厂商下载路径已更改，请检查商店更新。")
+
+
+class _ExactVendorRedirect(urllib.request.HTTPRedirectHandler):
+    """Allow only the reviewed public release entry's precise CDN path."""
+    def __init__(self, base, target):
+        self.base = base
+        self.target = target
+
+    def matches(self, url):
+        if not isinstance(url, str) or not all(33 <= ord(char) <= 126 for char in url):
+            return False
+        try:
+            parsed = urllib.parse.urlsplit(url)
+        except (TypeError, ValueError):
+            return False
+        return (parsed.scheme == "https" and not parsed.username and not parsed.password
+                and not parsed.fragment and parsed._replace(query="").geturl() == self.target
+                and re.fullmatch(r"[!-~]{0,4096}", parsed.query) is not None)
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if req.full_url != self.base or req.get_method() != "GET" or not self.matches(newurl):
+            raise DownloadRejected("厂商下载路径已更改，请检查商店更新。")
+        clean = {"User-Agent": "Ming-Store/1"}
+        if req.has_header("Range"):
+            clean["Range"] = req.get_header("Range")
+        return urllib.request.Request(newurl, headers=clean, method="GET")
+
+
+def _check_workbuddy_release(client, pin, timeout):
+    """Read the public metadata, never a URL or digest supplied by the user."""
+    request = urllib.request.Request(pin["selector"], headers={"User-Agent": "Ming-Store/1"})
+    with client.open(request, timeout=min(timeout, 12)) as response:
+        raw = response.read(131073)
+        if (response.geturl() != pin["selector"] or response.getcode() != 200 or len(raw) > 131072):
+            raise DownloadRejected("无法核对 WorkBuddy 官方发行信息。")
+    try:
+        doc = json.loads(raw)
+    except (ValueError, RecursionError):
+        raise DownloadRejected("WorkBuddy 官方发行信息格式无效。") from None
+    if (type(doc) is not dict or doc.get("version") != pin["product_version"]
+            or doc.get("productVersion") != pin["product_version"]
+            or doc.get("url") != pin["url"] or doc.get("sha256hash") != pin["sha256"]):
+        raise DownloadRejected("WorkBuddy 发行信息已变化，请检查商店更新。")
+
+
+def _feishu_release_url(client, pin, timeout):
+    """Ask the publisher on each GET. Never store or synthesize a temporary grant."""
+    request = urllib.request.Request(pin["selector"], headers={"User-Agent": "Ming-Store/1"})
+    with client.open(request, timeout=min(12, timeout)) as response:
+        raw = response.read(131073)
+        if response.getcode() != 200 or response.geturl() != pin["selector"] or len(raw) > 131072:
+            raise DownloadRejected("无法核对飞书官方发布信息。")
+
+    def unique(pairs):
+        doc = dict(pairs)
+        if len(doc) != len(pairs):
+            raise ValueError
+        return doc
+
+    try:
+        doc = json.loads(raw, object_pairs_hook=unique)
+        data = doc["data"]
+        address = data["download_link"]
+        if (type(doc.get("code")) is not int or doc["code"] != 0 or not isinstance(data, dict)
+                or data.get("version_number") != "Linux-x64-deb@V8.4.23"
+                or data.get("hash") != "4e52660e001fb4aaf1f6f53bce493342"
+                or type(address) is not str or not re.fullmatch(r"[!-~]{1,4096}", address)
+                or not address.startswith("https://") or "#" in address or "\\" in address):
+            raise ValueError
+        target = urllib.parse.urlsplit(address)
+        if target.netloc not in FEISHU_HOSTS or target.path != urllib.parse.urlsplit(pin["url"]).path:
+            raise ValueError
+    except (ValueError, TypeError, AttributeError, KeyError, RecursionError):
+        raise DownloadRejected("飞书版本或下载地址已变化。请先刷新商店目录。") from None
+    return address
+
+
+def _brand_opener(app_id):
+    if not _approved_brand(app_id):
+        raise DownloadRejected("该发行包尚未通过安装审核。")
+    pin = BRAND_DEB_PINS[app_id]
+    target = pin["url"]
+    # Use the public selector on every attempt (including resume), never
+    # substitute the previously observed CDN target for the initial request.
+    base = pin["selector"] if app_id in ("uuyc", "dingtalk") else target
+    redirect = _ExactVendorRedirect(base, target) if base != target else _NoVendorRedirect()
+    client = urllib.request.build_opener(redirect)
+
+    def open_deb(request, timeout):
+        if (request.full_url != target or request.get_method() != "GET" or request.data is not None
+                or not _approved_brand(app_id)):
+            raise DownloadRejected("请求与核验的官方发行包不一致。")
+        headers = {"User-Agent": "Ming-Store/1"}
+        offset = 0
+        if request.has_header("Range"):
+            match = re.fullmatch(r"bytes=([0-9]{1,12})-", request.get_header("Range"))
+            if not match or int(match[1]) >= pin["bytes"]:
+                raise DownloadRejected("下载续传位置无效。")
+            offset = int(match[1])
+            headers["Range"] = request.get_header("Range")
+        if app_id == "workbuddy":
+            _check_workbuddy_release(client, pin, timeout)
+        address = _feishu_release_url(client, pin, timeout) if app_id == "feishu" else base
+        try:
+            response = client.open(urllib.request.Request(address, headers=headers), timeout=timeout)
+        except OSError:
+            if app_id == "feishu":
+                raise OSError("飞书官方下载暂不可用，请稍后重试。") from None
+            raise
+        try:
+            final = response.geturl()
+            if not (redirect.matches(final) if base != target else final == address):
+                raise DownloadRejected("厂商下载地址已变化，请检查商店更新。")
+            size = pin["bytes"]
+            status = response.getcode()
+            if status == 206 and offset:
+                if response.headers.get("Content-Range") != "bytes %d-%d/%d" % (offset, size - 1, size):
+                    raise DownloadRejected("下载续传范围与已核验文件不一致。")
+                size -= offset
+            elif status != 200:
+                raise DownloadRejected("厂商服务器未返回预期安装包。")
+            if response.headers.get("Content-Length") not in (None, str(size)):
+                raise DownloadRejected("厂商安装包长度与已核验文件不一致。")
+            return response
+        except Exception:
+            response.close()
+            raise
+
+    return open_deb
+
+
+def vendor_opener(app_id):
+    """Request only vetted files. QQ issues a short-lived URL for each GET.
+
+    The public im.qq.com/index/#/linux button submits the URL from
+    pcConfig.json to its same-origin service. Never accept a caller-supplied
+    base URL, follow an unreviewed redirect, fall back to HTTP, or persist the query.
+    uTools permits one explicit vendor-origin redirect to its pinned CDN path.
+    """
+    if app_id in BRAND_DEB_PINS:
+        return _brand_opener(app_id)
+    base = VENDOR_AMD64_DEBS[app_id][2]
+    target = VENDOR_EXACT_REDIRECTS.get(app_id)
+    redirect = _ExactVendorRedirect(base, target) if target else _NoVendorRedirect()
+    client = urllib.request.build_opener(redirect)
+
+    def open_deb(request, timeout):
+        if request.full_url != base or request.get_method() != "GET":
+            raise DownloadRejected("请求与厂商发布路径不一致。")
+        if target:
+            response = client.open(request, timeout=timeout)
+            if not redirect.matches(response.geturl()):
+                response.close()
+                raise DownloadRejected("厂商 CDN 地址不再匹配已核对版本。")
+            return response
+        if app_id != "qq":
+            return client.open(request, timeout=timeout)
+        endpoint = "https://im.qq.com/http2rpc/gotrpc/noauth/trpc.qqntv2.urlsign.UrlSign/GetSign"
+        ticket = urllib.request.Request(
+            endpoint, data=json.dumps({"url": base}, separators=(",", ":")).encode("ascii"),
+            headers={"Content-Type": "application/json", "User-Agent": "Ming-Store/1",
+                     "x-oidb": '{"uint32_command":"0x9b8e","uint32_service_type":1}'})
+        with client.open(ticket, timeout=min(timeout, 12)) as response:
+            raw = response.read(16385)
+            if response.geturl() != endpoint or response.getcode() != 200 or len(raw) > 16384:
+                raise DownloadRejected("QQ 官网下载响应无效。")
+        try:
+            reply = json.loads(raw)
+            if type(reply["retcode"]) is not int or reply["retcode"] != 0:
+                raise DownloadFailed("QQ 官网暂未授予本次下载，请稍后再试。")
+            url = reply["data"]["url"]
+        except (KeyError, TypeError, ValueError, RecursionError):
+            raise DownloadRejected("无法确认 QQ 官网下载信息。") from None
+        if not isinstance(url, str) or not re.fullmatch(re.escape(base) + r"\?[!-~]{1,4096}", url) or "#" in url:
+            raise DownloadRejected("QQ 下载地址与已核对的厂商路径不符。")
+        # Preserve only the standard Store identity and any resume range.
+        headers = {"User-Agent": "Ming-Store/1"}
+        if request.has_header("Range"):
+            headers["Range"] = request.get_header("Range")
+        return client.open(urllib.request.Request(url, headers=headers), timeout=timeout)
+
+    return open_deb
+
+
+# Reviewed GitHub Releases objects. Matching names, release paths and byte
+# digests are required together. No mutable latest URLs or repository wildcards.
+# See tools/qa/domestic27/deb-identities.json for the two-version QA receipts.
+PUBLISHER_DEB_PINS = {
+    # Additional isolated release pilots, cross-checked against desktop-pairs27/candidate-intake.json.
+    "note-gen": ("note-gen", "0.43.0", "NoteGen.desktop", 28637314,
+        "8f4b46676d0e0b06794a49e6f26364fddbc0e4cf280e9696ca5f9ec535158231",
+        "https://github.com/codexu/note-gen/releases/download/note-gen-v0.43.0/NoteGen_0.43.0_amd64.deb"),
+    "inknote": ("ink-note", "0.2.23", "InkNote.desktop", 10648222,
+        "565d0ed3d25535ad3e2b0cae27f560c7ff357674a68089eb2e210361a51e5a8d",
+        "https://github.com/likehao19/InkNote/releases/download/v0.2.23/InkNote-Linux-x86_64.deb"),
+    "noteboard": ("note-board", "0.9.19", "NoteBoard.desktop", 16752106,
+        "78f2968354b1e64b37c47e3f139b3dde137ed00f044c27b459e62a5db67719e3",
+        "https://github.com/CrazyFigure/NoteBoard/releases/download/v0.9.19/NoteBoard_0.9.19_amd64.deb"),
+    "handy": ("handy", "0.10.3", "Handy.desktop", 34923886,
+        "13e50de3a4dd43b91742659d332f3797bf365169444826bc7c0e7fc192c3550e",
+        "https://github.com/cjpais/Handy/releases/download/v0.10.3/Handy_0.10.3_amd64.deb"),
+    "vibe": ("vibe", "3.4.0", "vibe.desktop", 36107084,
+        "b70dd5037b50dd3cd067427805df61512d6fc350510e0d84f9a28bca7cfe4142",
+        "https://github.com/thewh1teagle/vibe/releases/download/v3.4.0/vibe_3.4.0_amd64.deb"),
+    "drawio-desktop": ("draw.io", "33.0.9", "drawio.desktop", 127888256,
+        "906389db3214e431909eff8b882f06cbd28df363fecc77def066b6ce0f4ca8de",
+        "https://github.com/jgraph/drawio-desktop/releases/download/v33.0.9/drawio-amd64-33.0.9.deb"),
+    "marktext": ("marktext", "0.24.0", "marktext.desktop", 139357244,
+        "3c668b582bc5f18686bf9b47879f3b3e93a41c5e154fb35e00ac85c4c68137ed",
+        "https://github.com/marktext/marktext/releases/download/v0.24.0/marktext-linux-0.24.0.deb"),
+    "motrix": ("motrix", "2.7.2", "motrix.desktop", 113026952,
+        "d1051b755f06b60a7006305e6e8f10194228b5d6af1f5fe92d9ae5868b0d4198",
+        "https://github.com/agalwood/Motrix/releases/download/v2.7.2/Motrix_2.7.2_amd64.deb"),
+    "openlist-desktop": ("open-list-desktop", "0.9.1", "OpenList-Desktop.desktop", 52863000,
+        "d9591b8c2970a8ad5c2ae1d50873545b260ccba1ac47fbc5ad1972d038242534",
+        "https://github.com/OpenListTeam/OpenList-Desktop/releases/download/v0.9.1/OpenList-Desktop_0.9.1_amd64.deb"),
+    "picgo": ("picgo", "3.1.0", "PicGo.desktop", 118703464,
+        "530e7ed541f640518a6b6ce89bdaaf6ca4509d0542d1958c51f3653e1dad1eff",
+        "https://github.com/Molunerfinn/PicGo/releases/download/v3.1.0/PicGo-3.1.0-amd64.deb"),
+    "rubick": ("rubick", "4.3.8", "rubick.desktop", 76534132,
+        "aee56242ac6267f963f89ec211878ce8f920a411abfa9e5068d013c7427ceb26",
+        "https://github.com/rubickCenter/rubick/releases/download/v4.3.8/rubick_4.3.8_amd64.deb"),
+    "switchhosts": ("switch-hosts", "5.0.4", "SwitchHosts.desktop", 5466180,
+        "d0e6efade2b5229c20780ecd183d669c193b15055eb19601e7523ea688c7f640",
+        "https://github.com/oldj/SwitchHosts/releases/download/v5.0.4/SwitchHosts-5.0.4-linux-amd64.deb"),
+    "tiny-rdm": ("tinyrdm", "1.2.7", "tiny-rdm.desktop", 7144260,
+        "3b89658d18b5331155d8380d327290921d867291a63d475e128aafc330401c0c",
+        "https://github.com/tiny-craft/tiny-rdm/releases/download/v1.2.7/tiny-rdm_1.2.7_linux_amd64_webkit2_41.deb"),
+    "yank-note": ("yank.note", "3.93.1", "yank-note.desktop", 129691170,
+        "69156aa70cbf76602fdd6c54e6bb7b5d57753004bebac268e3a5a56ccf3d9a3a",
+        "https://github.com/purocean/yn/releases/download/v3.93.1/Yank-Note-linux-amd64-3.93.1.deb"),
+}
+
+
+def matches_publisher_deb(app_id, item):
+    pin = PUBLISHER_DEB_PINS.get(app_id)
+    if not pin or type(item) is not dict or item.get("app_id") != app_id:
+        return False
+    package, version, desktop, size, digest, url = pin
+    return (item.get("package_name") == package and item.get("version") == version
+            and item.get("architectures") == ["amd64"] and item.get("desktop_ids") == [desktop]
+            and item.get("download_url") == url and item.get("download_size") == size
+            and type(item["download_size"]) is int and item.get("install_method") == "vendor-deb"
+            and item.get("identity") == {"type": "sha256", "sha256": digest}
+            and item.get("enabled") is True and item.get("protected") is False
+            and item.get("installation_mode", "catalog") == "catalog")
 
 
 class VendorOfficialProvider(CatalogProvider):
     def __init__(self, catalog_root=None):
         super().__init__("vendor-official", catalog_root=catalog_root)
+        self.runner = _default_runner
+
+    def _validate_item(self, raw):
+        item = self._validate_vendor_row(raw)
+        key = item["app_id"]
+        if _approved_brand(key):
+            item.pop("disabled_reason", None)
+            item.update(_brand_fields(key))
+            return super()._validate_item(item)
+        return item
+
+    def _validate_vendor_row(self, raw):
+        if not isinstance(raw, dict) or not isinstance(raw.get("app_id"), str):
+            raise InvalidCatalog("厂商条目缺少软件标识。")
+        key = raw["app_id"]
+        if key not in VENDOR_REVIEWED_PAGES or raw.get("vendor_homepage") != VENDOR_REVIEWED_PAGES[key]:
+            raise InvalidCatalog("厂商官网与核验地址不符。")
+        if key not in _VENDOR_PAGE_ROWS:
+            if raw.get("install_method") != "vendor-deb":
+                raise InvalidCatalog("厂商软件安装方式无效。")
+            return super()._validate_item(raw)
+
+        # These records deliberately have no dpkg identity, even when a
+        # community package uses the same label. Never accept package fields.
+        fixed = {"package_name": "", "version": None, "architectures": [], "dependencies": [],
+                 "identity": {"type": "website"}, "installation_mode": "website", "install_method": "website"}
+        channel = raw.get("vendor_channel")
+        if (set(raw) != set(fixed) | {"app_id", "name", "categories", "vendor_homepage", "link_role",
+                                      "vendor_channel", "availability", "disabled_reason", "license",
+                                      "enabled", "protected"}
+                or raw["enabled"] is not False or raw["protected"] is not True
+                or any(raw[k] != v for k, v in fixed.items())
+                or channel not in ("official-deb", "official-other", "website")
+                or raw["availability"] != ("website" if channel == "website" else "hold")
+                or raw["link_role"] not in ("web", "download", "publisher")
+                or not isinstance(raw["categories"], list) or not raw["categories"]
+                or not all(isinstance(s, str) and s.strip() for s in
+                           [raw["name"], raw["license"], raw["disabled_reason"], *raw["categories"]])):
+            raise InvalidCatalog("官网入口仅供浏览，不得绑定安装、更新或卸载操作。")
+        item = copy.deepcopy(raw)
+        item["installation_note"] = raw["disabled_reason"]
+        return item
 
     def resolve(self, app_id):
         item = self.get(app_id)
+        if ((app_id in _VENDOR_PAGE_ROWS and not _approved_brand(app_id))
+                or item.get("installation_mode") == "website"):
+            raise ProviderUnavailable(item.get("disabled_reason") or "仅提供官网入口。")
+        if not item.get("enabled"):
+            raise ProviderUnavailable(item.get("disabled_reason") or "此版本尚未通过兼容检查。")
+        if app_id in BRAND_DEB_PINS and not matches_brand_deb(app_id, item):
+            # A suspended channel retains the original explicit local-file
+            # flow, never its pinned DEB or an automatic download action.
+            local_ids = {"dingtalk": "com.alibabainc.dingtalk", "feishu": "bytedance-feishu"}
+            if not (app_id in local_ids and not _approved_brand(app_id)
+                    and item.get("installation_mode") == "user-provided"
+                    and item.get("package_name") == local_ids[app_id]
+                    and not item.get("download_url") and item.get("version") is None):
+                raise ProviderUnavailable("发行包未通过审核或与核验记录不符。")
         if item.get("installation_mode") == "user-provided":
             resolved = copy.deepcopy(item)
             resolved["requires_user_artifact"] = True
-            resolved["installation_note"] = (
+            resolved["installation_note"] = item.get("installation_note") or (
                 "请从软件厂商官方渠道下载 DEB，再通过 Ming Store 的本地安装入口确认安装。"
             )
             return resolved
@@ -903,7 +1569,33 @@ class VendorOfficialProvider(CatalogProvider):
             or not isinstance(url, str) or not url.startswith("https://")
         ):
             raise ProviderUnavailable("厂商软件尚未固定官方版本与 SHA256，暂不可安装。")
-        return item
+        # The provider label and a digest alone cannot authorize arbitrary
+        # URLs. Each direct vendor integration binds its exact release layout.
+        version = str(item["version"])
+        if app_id == "dbeaver" and re.fullmatch(r"\d+\.\d+\.\d+", version):
+            filename = "dbeaver-ce-%s-linux-x86_64.deb" % version
+            expected_url = "https://github.com/dbeaver/dbeaver/releases/download/%s/%s" % (version, filename)
+            expected = ("dbeaver-ce", version, expected_url)
+        elif app_id in PUBLISHER_DEB_PINS:
+            if not matches_publisher_deb(app_id, item):
+                raise ProviderUnavailable("发布者、版本或文件摘要与已核验的发行包不一致，请刷新软件目录。")
+            filename = url.rsplit("/", 1)[-1]
+            expected = (item["package_name"], version, url)
+        else:
+            expected = VENDOR_AMD64_DEBS.get(app_id)
+            filename = url.rsplit("/", 1)[-1]
+        if (expected != (item["package_name"], version, url)
+                or item.get("architectures") != ["amd64"]
+                or item.get("install_method") != "vendor-deb"
+                or type(item.get("download_size")) is not int or item["download_size"] <= 0):
+            raise ProviderUnavailable("尚未验证厂商软件包的发布路径，请访问官网。")
+        return dict(item, resolved_version=version, resolved_architecture="amd64",
+                    sha256=digest, artifact_filename=filename)
+
+    def installed_state(self, app_id):
+        if app_id in _VENDOR_PAGE_ROWS and not _approved_brand(app_id):
+            return super().installed_state(app_id)
+        return MingOfficialProvider.installed_state(self, app_id)
 
 
 class WineOfficialProvider(CatalogProvider):
@@ -1224,6 +1916,8 @@ class SparkPublicProvider(Provider):
         if unknown:
             raise ValueError("星火分类无效：%s" % ",".join(unknown))
         self.fetcher = fetcher or self._default_fetcher
+        self.mirrored = fetcher is None and base_url is None
+        self._resource_snapshot = {}
         self.release_verifier = release_verifier
         self.keyring_path = pathlib.Path(keyring_path or "/etc/ming-os/store/spark-archive-keyring.gpg")
         self.base_url = str(base_url or SPARK_BASE_URL).rstrip("/")
@@ -1404,7 +2098,16 @@ class SparkPublicProvider(Provider):
         if headers:
             request_headers.update(dict(headers))
         request = urllib.request.Request(str(url), headers=request_headers, method="GET")
-        with urllib.request.urlopen(request, timeout=30) as response:
+        try:
+            opener = urllib.request.build_opener(_CheckedRedirect(SPARK_ALLOWED_HOSTS))
+            response = opener.open(request, timeout=self.fetch_timeout)
+        except urllib.error.HTTPError as exc:
+            # urllib represents a conditional GET hit as an exception.
+            with exc:
+                if exc.code != 304 or not self._safe_host(exc.geturl()):
+                    raise
+                return {"status": 304, "headers": dict(exc.headers.items()), "final_url": exc.geturl()}
+        with response:
             status = int(response.getcode() or 0)
             final_url = response.geturl() if hasattr(response, "geturl") else str(url)
             if not self._safe_host(final_url):
@@ -1529,6 +2232,8 @@ class SparkPublicProvider(Provider):
                 or document.get("schema") != "ming.store.spark-resources.v1"
                 or not isinstance(resources, dict)):
             raise IntegrityError("星火资源缓存 schema 无效。")
+        if document.get("origin", SPARK_BASE_URL) != self.base_url:
+            return {}
         checked = {}
         for key, entry in resources.items():
             if not isinstance(key, str) or not isinstance(entry, dict):
@@ -1564,8 +2269,7 @@ class SparkPublicProvider(Provider):
 
     def _fetch_resource(self, path, deadline=None):
         key = str(path).lstrip("/")
-        resources = self._load_resource_cache(required=False)
-        cached = resources.get(key)
+        cached = self._resource_snapshot.get(key)
         response = None
         retry_error = None
         for attempt in range(self.max_fetch_attempts):
@@ -1628,7 +2332,7 @@ class SparkPublicProvider(Provider):
         _catalog_path, _metadata_path, resources_path = self._cache_paths()
         self._atomic_write(resources_path, {
             "schema": "ming.store.spark-resources.v1",
-            "resources": resources,
+            "resources": resources, "origin": self.base_url,
         })
 
     def _verify_inrelease(self, inrelease):
@@ -1705,6 +2409,7 @@ class SparkPublicProvider(Provider):
                 "filename": filename,
                 "sha256": digest,
                 "sha512": str(record.get("SHA512") or "").strip().lower(),
+                "size": int(record["Size"]) if re.fullmatch(r"[0-9]{1,12}", record.get("Size", "")) else None,
                 "depends": str(record.get("Depends") or "").strip(),
                 "pre_depends": str(record.get("Pre-Depends") or "").strip(),
             })
@@ -1775,6 +2480,8 @@ class SparkPublicProvider(Provider):
         item["resolved_version"] = version
         item["resolved_architecture"] = match["architecture"]
         item["artifact_filename"] = filename
+        item["download_size"] = match["size"]
+        item["sha256"] = match["sha256"]
         if install_method == "spark-wine-deb":
             item["compatibility_state"] = "toolbox_required"
             item["compatibility_reason"] = (
@@ -1783,12 +2490,68 @@ class SparkPublicProvider(Provider):
             )
             item["disabled_reason"] = "该星火 Wine 软件需要兼容声明/工具箱，不能通过普通 APT 安装。"
             item["enabled"] = False
+        elif legacy_runtime_package(package) or any(
+                legacy_runtime_package(atom.split("(", 1)[0].split(":", 1)[0])
+                for group in dependencies + pre_depends for atom in group.split("|")):
+            item["disabled_reason"] = "依赖已退役的兼容运行时，当前仅供浏览。"
+        elif not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+~ -]{0,127}\.deb", filename):
+            item["disabled_reason"] = "软件包文件名不符合安装要求。"
         else:
             item["enabled"] = True
         return item
 
     def _remote_refresh(self):
+        # Never combine indexes from out-of-sync mirrors or reuse a different
+        # server's ETag. A fallback has to pass the complete verification again.
+        origins = (SPARK_BASE_URL, SPARK_MIRROR_URL) if self.mirrored else (self.base_url,)
         deadline = time.monotonic() + self.refresh_timeout
+        for number, origin in enumerate(origins):
+            self.base_url = origin
+            try:
+                return self._refresh_origin(deadline - (self.refresh_timeout * .45
+                                                        if len(origins) > 1 and not number else 0))
+            except (DownloadRejected, DownloadFailed, IntegrityError, InvalidCatalog,
+                    ProviderUnavailable, OSError, ValueError):
+                if number == len(origins) - 1:
+                    raise
+            finally:
+                self._resource_snapshot = {}
+
+    def _verified_packages(self, inrelease, deadline):
+        # The public CDN sometimes serves a newer plain index than its signed
+        # release. Prefer the smaller compressed representation when available.
+        formats = ("Packages.xz", "Packages") if self.mirrored else ("Packages", "Packages.xz")
+        last_error = None
+        for filename in formats:
+            try:
+                advertised = parse_spark_inrelease(inrelease, filename)
+            except InvalidCatalog as exc:
+                last_error = last_error or exc
+                continue
+            try:
+                response = self._fetch_resource("store/" + filename, deadline=deadline)
+                raw = response["raw_body"]
+                if hashlib.sha256(raw).hexdigest() != advertised:
+                    raise IntegrityError("星火 %s 索引 SHA256 与 InRelease 不一致。" % filename)
+                if filename.endswith(".xz"):
+                    stream = lzma.LZMADecompressor(format=lzma.FORMAT_XZ)
+                    raw = stream.decompress(raw, max_length=self.max_response_bytes + 1)
+                    if len(raw) > self.max_response_bytes or not stream.eof or stream.unused_data:
+                        raise IntegrityError("星火 Packages.xz 解压结果超过安全限制。")
+                return advertised, raw.decode("utf-8", errors="replace")
+            except (IntegrityError, DownloadFailed, OSError, ProviderUnavailable) as exc:
+                last_error = exc
+            except lzma.LZMAError:
+                last_error = IntegrityError("星火 Packages.xz 解压失败。")
+        raise last_error
+
+    def _refresh_origin(self, deadline):
+        try:
+            self._resource_snapshot = self._load_resource_cache(required=False)
+        except IntegrityError:
+            # Recover by making unconditional requests. A 304 without a valid
+            # cache will still fail, and stale display data remains read-only.
+            self._resource_snapshot = {}
         policy = self._load_policy()
         policy_enabled = bool(policy.get("installation_enabled"))
         self._resource_updates = {}
@@ -1814,39 +2577,7 @@ class SparkPublicProvider(Provider):
                 previous_date = None
             if previous_date is not None and release_timestamp < previous_date:
                 raise IntegrityError("星火仓库 InRelease Date 回退，已拒绝重放。")
-            packages_response = self._fetch_resource("store/Packages", deadline=deadline)
-            packages = packages_response["body"]
-            # The signed InRelease digest covers the exact bytes served by
-            # the repository.  Keep the tolerant text view only for parsing
-            # stanzas; never hash a re-encoded replacement-decoded string.
-            packages_raw = packages_response.get("raw_body")
-            if not isinstance(packages_raw, (bytes, bytearray)):
-                packages_raw = packages.encode("utf-8")
-            advertised = parse_spark_inrelease(inrelease)
-            actual = hashlib.sha256(bytes(packages_raw)).hexdigest()
-            if actual != advertised:
-                compressed_response = self._fetch_resource(
-                    "store/Packages.xz", deadline=deadline)
-                compressed_raw = compressed_response.get("raw_body")
-                if not isinstance(compressed_raw, (bytes, bytearray)):
-                    raise IntegrityError("星火 Packages.xz 原始内容无效。")
-                compressed_raw = bytes(compressed_raw)
-                advertised = parse_spark_inrelease(inrelease, "Packages.xz")
-                compressed_actual = hashlib.sha256(compressed_raw).hexdigest()
-                if compressed_actual != advertised:
-                    raise IntegrityError(
-                        "星火 Packages.xz 索引 SHA256 与 InRelease 不一致。")
-                try:
-                    decompressor = lzma.LZMADecompressor(format=lzma.FORMAT_XZ)
-                    packages_raw = decompressor.decompress(
-                        compressed_raw, max_length=self.max_response_bytes + 1)
-                    if (len(packages_raw) > self.max_response_bytes
-                            or not decompressor.eof
-                            or decompressor.unused_data):
-                        raise IntegrityError("星火 Packages.xz 解压结果超过安全限制。")
-                except lzma.LZMAError as exc:
-                    raise IntegrityError("星火 Packages.xz 解压失败。") from exc
-                packages = packages_raw.decode("utf-8", errors="replace")
+            advertised, packages = self._verified_packages(inrelease, deadline)
             package_index = self._record_index(parse_spark_packages(packages))
         # Category JSON documents are independent presentation resources. Fetch
         # them with a small bounded pool so a slow category cannot make the
@@ -2021,15 +2752,16 @@ class SparkPublicProvider(Provider):
             except ProviderUnavailable:
                 return
 
-    def search(self, query):
+    def search(self, query, *, predicate=None):
         self._ensure_loaded()
         needle = str(query or "").casefold().strip()
         return [
             copy.deepcopy(item) for item in self._items
-            if not needle or needle in " ".join((
+            if (predicate is None or predicate(item))
+            and (not needle or needle in " ".join((
                 str(item.get("name", "")), str(item.get("package_name", "")),
                 str(item.get("summary", "")), " ".join(item.get("spark_tags", [])),
-            )).casefold()
+            )).casefold())
         ]
 
     def get(self, app_id):
@@ -2054,13 +2786,7 @@ class SparkPublicProvider(Provider):
             "dpkg-query", "-W", "-f=${db:Status-Abbrev}\t${Version}\t${Architecture}",
             item["package_name"],
         ), timeout=15)
-        fields = (output or "").strip().split("\t")
-        installed = rc == 0 and len(fields) == 3 and fields[0].strip().startswith("ii")
-        return {
-            "installed": installed,
-            "version": fields[1].strip() if installed else None,
-            "architecture": fields[2].strip() if installed else None,
-        }
+        return _installed_deb_state(rc, output)
 
 
 class DebianAptProvider(CatalogProvider):
@@ -2068,6 +2794,48 @@ class DebianAptProvider(CatalogProvider):
         super().__init__("debian-apt", catalog_root=catalog_root)
         self.runner = runner or _default_runner
         self.appstream_paths = self._resolve_appstream_paths(appstream_paths)
+
+    def _validate_item(self, raw):
+        item = super()._validate_item(raw)
+        if "firmware-b43-installer" in (item["app_id"], item["package_name"]):
+            # Debian's reviewed postinst downloads firmware separately and
+            # verifies its fixed SHA512 before extraction. Never generalize
+            # this exception to arbitrary contrib or proprietary packages.
+            if not (item["app_id"] == item["package_name"] == "firmware-b43-installer"
+                    and item.get("origin") == "debian-contrib" and item.get("source_package") == "b43-fwcutter"
+                    and item["version"] == B43_INSTALLER_VERSION and item["architectures"] == ["amd64"]
+                    and item.get("desktop_ids") == [] and item["install_method"] == "apt"
+                    and item["identity"] == {"type": "apt-repository-signature", "required": True}):
+                raise InvalidCatalog("Broadcom 固件安装器仅允许固定版本的 Debian contrib 签名渠道。")
+        elif ("steam-installer" in (item["app_id"], item["package_name"])
+                or item.get("origin") == "debian-contrib"):
+            # A single audited contrib channel, not a general allow-list for
+            # proprietary or third-party packages. Keep the versioned legacy
+            # catalog intact; normalize only its exact known Steam identity.
+            source_identity = (item.get("origin"), item.get("source_package"))
+            if not (item["app_id"] == item["package_name"] == "steam-installer"
+                    and source_identity in ((None, None), ("debian-contrib", "steam-installer"))
+                    and item["architectures"] == ["amd64"] and item.get("desktop_ids") == ["steam.desktop"]
+                    and item["version"] == "candidate" and item["install_method"] == "apt"
+                    and item["identity"] == {"type": "apt-repository-signature", "required": True}):
+                raise InvalidCatalog("Steam 安装器仅允许经审核的 Debian contrib 签名渠道。")
+            item.update(origin="debian-contrib", source_package="steam-installer",
+                        summary="Steam 游戏平台的 Debian 安装器；首次打开需联网下载 Steam 客户端。",
+                        installation_note="仅接受 Debian 官方签名 contrib 的 Steam 安装器。需要 32 位（i386）运行库，系统不会静默添加其他架构；首次启动需要联网下载客户端并按 Valve 许可使用。安装器不代表游戏已经适配或能够运行。")
+        if item["app_id"] == item["package_name"] == "blender":
+            # Blender was already present in Debian's dynamic AppStream. Do
+            # not manufacture an untested release-catalog entry or count a
+            # second brand. Retain a real dynamic row, strictly bind its
+            # candidate to the corresponding signed Debian main source.
+            item.update(name="Blender", origin="debian-main", source_package="blender",
+                        summary="三维建模、动画制作、渲染与视频编辑。", categories=["设计"],
+                        installation_note="仅接受 Debian 官方 main 签名仓库中匹配的软件包。本机 OpenGL 与 GPU、渲染性能需另行验证；首次安装可能需要较多空间。")
+            if (item.get("desktop_ids") != ["blender.desktop"] or item["version"] != "candidate"
+                    or item["architectures"] != ["amd64"] or item["install_method"] != "apt"
+                    or item["identity"] != {"type": "apt-repository-signature", "required": True}):
+                item["enabled"] = False
+                item["disabled_reason"] = "Blender 桌面启动器或软件包身份与已核实的 Debian 条目不一致。"
+        return item
 
     @staticmethod
     def _resolve_appstream_paths(paths):
@@ -2088,12 +2856,26 @@ class DebianAptProvider(CatalogProvider):
         except (OSError, UnicodeError):
             return ""
 
+    @staticmethod
+    def _dep11_rows(path):
+        # Parse the decompression stream in bounded chunks, avoiding a
+        # second full Unicode copy in the Store process on small machines.
+        try:
+            reader = gzip.open if path.suffix.casefold() == ".gz" else open
+            with reader(path, "rt", encoding="utf-8") as stream:
+                return parse_dep11_yaml(stream)
+        except (OSError, EOFError, UnicodeError):
+            return []
+
     def refresh_catalog(self):
         curated = super().refresh_catalog()
         merged = {item["package_name"]: item for item in curated}
         for path in self.appstream_paths:
-            parser = parse_dep11_yaml if path.suffix.casefold() in {".yml", ".yaml"} or path.name.casefold().endswith((".yml.gz", ".yaml.gz")) else parse_appstream_xml
-            for raw in parser(self._read_appstream(path)):
+            if path.name.casefold().endswith((".yml", ".yaml", ".yml.gz", ".yaml.gz")):
+                rows = self._dep11_rows(path)
+            else:
+                rows = parse_appstream_xml(self._read_appstream(path))
+            for raw in rows:
                 if raw["package_name"] in merged:
                     continue
                 item = self._validate_item(raw)
@@ -2106,6 +2888,206 @@ class DebianAptProvider(CatalogProvider):
         if not self._items:
             self.refresh_catalog()
 
+    def preview(self, app_id):
+        return self.install_plan(app_id)[1]
+
+    def install_plan(self, app_id):
+        """Use APT's solver in simulation mode. Never parse shell commands or URLs."""
+        target = self.resolve(app_id)["apt_target"]
+        rc, output, error = self.runner(["apt-get", "-s", "--no-remove",
+                                         "--no-install-recommends", "install", target], timeout=12)
+        if rc or re.search(r"^Remv ", output, re.M):
+            if app_id == "steam-installer" and "steam-libs-i386" in (output or "") + (error or ""):
+                return False, "当前缺少 Steam 所需的 32 位运行库。请核对软件源与架构支持，系统不会自动添加其他架构。"
+            return False, "目前无法在保留其他软件的情况下完成依赖检查。请检查软件源和依赖。"
+        targets = []
+        for name, version in re.findall(r"^Inst (\S+)(?: \[[^\]]+\])? \((\S+)", output, re.M):
+            if re.fullmatch(r"[a-z0-9+.-]+(?::[a-z0-9-]+)?", name) and re.fullmatch(r"[0-9A-Za-z.+:~-]+", version):
+                targets.append(name + "=" + version)
+        if not targets:
+            return False, "安装计划为空，请刷新安装状态。"
+        if len(targets) > 400:
+            return True, "需要处理 %d 个软件包，暂时无法估算空间。" % len(targets)
+        count = len(targets)
+        dependencies = [entry.split("=")[0] for entry in targets if entry != target]
+        parts = ["需处理 %d 个包" % count]
+        if dependencies:
+            parts.append("包括 " + "、".join(dependencies[:4]) + (" 等" if len(dependencies) > 4 else ""))
+        rc, metadata, _ = self.runner(["apt-cache", "show", *targets], timeout=12)
+        if not rc:
+            sizes = re.findall(r"^Size: (\d+)$", metadata, re.M)
+            installed = re.findall(r"^Installed-Size: (\d+)$", metadata, re.M)
+            if len(sizes) == count and len(installed) == count:
+                archive = sum(map(int, sizes))
+                expanded = 1024 * sum(map(int, installed))
+                parts.append("包大小 %.1f MiB，展开后约 %.1f MiB" %
+                             (archive / 1024**2, expanded / 1024**2))
+                if archive + expanded + 64 * 1024**2 > min(
+                        shutil.disk_usage("/").free, shutil.disk_usage("/var").free):
+                    parts.append("可用空间不足，请清理后重新检查")
+                    return False, " · ".join(parts)
+        return True, " · ".join(parts)
+
+    @staticmethod
+    def _policies(output):
+        """Ignore dpkg-only records, which APT reports as installed candidates."""
+        result = {}
+        package = candidate = None
+        selected = False
+        for line in output.splitlines():
+            if line and not line[0].isspace() and line.endswith(":"):
+                package = line.split(":", 1)[0]
+                candidate = None
+                selected = False
+            elif package and line.strip().startswith("Candidate:"):
+                candidate = line.split(":", 1)[1].strip()
+            elif candidate:
+                version = re.fullmatch(r"(?:\*\*\* )?(\S+)\s+-?\d+", line.strip())
+                if version:
+                    selected = version[1] == candidate
+                elif selected:
+                    origin = re.match(r"\s*-?\d+\s+(\S+)", line)
+                    if origin and not origin[1].startswith("/"):
+                        result.setdefault(package, {"version": candidate, "origins": []})["origins"].append(origin[1])
+        return result
+
+    @staticmethod
+    def _accept_candidate(item, candidate):
+        if not candidate or not candidate.get("origins"):
+            return False
+        if item.get("origin") == "ming-local":
+            return all(re.fullmatch(r"file:/+usr/share/ming-os/packages/*", source)
+                       for source in candidate["origins"])
+        return True
+
+    @staticmethod
+    def _debian_main_cache():
+        """Read APT's authenticated metadata, without opening a network connection."""
+        try:
+            import apt
+            return apt.Cache()
+        except (ImportError, OSError, RuntimeError):
+            return None
+
+    @staticmethod
+    def _debian_archive_candidate(item, version, cache, component):
+        """Curated Debian archive channels must resolve to an authenticated source.
+
+        A version string alone is insufficient: APT can report a local-only
+        installed version or the same version from a different archive.
+        """
+        try:
+            candidate = cache[item["package_name"]].candidate
+            if (not candidate or candidate.version != version
+                    or candidate.source_name != item["source_package"]
+                    or not SHA256.fullmatch(candidate.record["SHA256"])):
+                return False
+            origins = [origin for origin in candidate.origins if origin.archive != "now"]
+            return bool(origins) and all(
+                origin.trusted is True and origin.origin == "Debian"
+                and origin.label in {"Debian", "Debian-Security"}
+                and origin.codename in {"trixie", "trixie-updates", "trixie-security"}
+                and origin.component == component
+                for origin in origins
+            )
+        except (AttributeError, KeyError, TypeError, OSError, RuntimeError):
+            return False
+
+    @staticmethod
+    def _debian_main_candidate(item, version, cache):
+        return DebianAptProvider._debian_archive_candidate(item, version, cache, "main")
+
+    @staticmethod
+    def _debian_contrib_candidate(item, version, cache):
+        if item.get("app_id") == item.get("package_name") == "firmware-b43-installer":
+            if (item.get("origin") != "debian-contrib" or item.get("source_package") != "b43-fwcutter"
+                    or item.get("version") != B43_INSTALLER_VERSION or version != B43_INSTALLER_VERSION):
+                return False
+            for package, arch, digest in B43_FIRMWARE_PACKAGES:
+                try:
+                    candidate = cache[package].candidate
+                    if candidate.architecture != arch or candidate.record["SHA256"] != digest:
+                        return False
+                except (AttributeError, KeyError, TypeError, OSError, RuntimeError):
+                    return False
+                if not DebianAptProvider._debian_archive_candidate(
+                        {"package_name": package, "source_package": "b43-fwcutter"}, version, cache, "contrib"):
+                    return False
+            return True
+        if not (item.get("app_id") == item.get("package_name") == item.get("source_package") == "steam-installer"
+                and item.get("origin") == "debian-contrib"):
+            return False
+        return DebianAptProvider._debian_archive_candidate(item, version, cache, "contrib")
+
+    def trusted_debian_main_versions(self, items):
+        """Reuse one read-only APT cache for a catalog or updates-list refresh.
+
+        The privileged transaction always opens a fresh cache independently
+        and compares its candidate to current APT policy before installing.
+        """
+        return self._trusted_debian_archive_versions(items, {"debian-main": self._debian_main_candidate})
+
+    def trusted_debian_contrib_versions(self, items):
+        return self._trusted_debian_archive_versions(items, {"debian-contrib": self._debian_contrib_candidate})
+
+    def trusted_debian_archive_versions(self, items):
+        return self._trusted_debian_archive_versions(items, {
+            "debian-main": self._debian_main_candidate,
+            "debian-contrib": self._debian_contrib_candidate,
+        })
+
+    def _trusted_debian_archive_versions(self, items, accept_by_origin):
+        entries = [item for item in items if item.get("origin") in accept_by_origin]
+        if not entries:
+            return {}
+        cache = self._debian_main_cache()
+        if cache is None:
+            return {}
+        try:
+            versions = {}
+            for item in entries:
+                try:
+                    candidate = cache[item["package_name"]].candidate
+                except (AttributeError, KeyError, TypeError, OSError, RuntimeError):
+                    continue
+                if candidate and accept_by_origin[item["origin"]](item, candidate.version, cache):
+                    versions[item["app_id"]] = candidate.version
+            return versions
+        finally:
+            cache.close()
+
+    def availability(self, items):
+        """One policy query per batch. Never use AppStream as install evidence."""
+        packages = [item["package_name"] for item in items]
+        policies = {}
+        for start in range(0, len(packages), 600):
+            rc, output, _ = self.runner(["apt-cache", "policy", *packages[start:start + 600]], timeout=15)
+            if not rc:
+                policies.update(self._policies(output))
+        trusted_versions = self.trusted_debian_archive_versions(items)
+        for item in items:
+            policy = policies.get(item["package_name"])
+            if not self._accept_candidate(item, policy):
+                item["enabled"] = False
+                item["disabled_reason"] = ("镜像内置仓库缺少对应版本，请检查软件源。"
+                                           if item.get("origin") == "ming-local" else
+                                           "APT 索引中没有可获取的版本，请检查镜像并刷新索引。")
+            elif (item.get("origin") == "debian-main"
+                  and trusted_versions.get(item["app_id"]) != policy["version"]):
+                item["enabled"] = False
+                item["disabled_reason"] = "当前候选未通过 Debian main 仓库、签名索引或软件包身份检查。"
+            elif (item.get("origin") == "debian-contrib"
+                  and trusted_versions.get(item["app_id"]) != policy["version"]):
+                item["enabled"] = False
+                item["disabled_reason"] = "该安装器未通过固定 Debian contrib 仓库、签名索引或软件包身份检查。"
+            else:
+                item["resolved_version"] = policy["version"]
+                item["repository"] = {
+                    "ming-local": "Ming 镜像内置",
+                    "debian-main": "Debian 官方 main",
+                    "debian-contrib": "Debian 官方 contrib",
+                }.get(item.get("origin"), "系统 APT")
+
     def resolve(self, app_id):
         item = super().resolve(app_id)
         package = item["package_name"]
@@ -2114,6 +3096,16 @@ class DebianAptProvider(CatalogProvider):
         if rc != 0 or not match or match.group(1) in ("(none)", "none"):
             raise ProviderUnavailable("APT 仓库中没有可安装版本。")
         version = match.group(1)
+        if (item.get("origin") == "debian-main"
+                and self.trusted_debian_main_versions([item]).get(app_id) != version):
+            raise ProviderUnavailable("当前候选未通过 Debian main 仓库、签名索引或软件包身份检查。")
+        if (item.get("origin") == "debian-contrib"
+                and self.trusted_debian_contrib_versions([item]).get(app_id) != version):
+            raise ProviderUnavailable("该安装器未通过固定 Debian contrib 仓库、签名索引或软件包身份检查。")
+        if item.get("origin") == "ming-local" or "Version table:" in output:
+            policy = self._policies(output).get(package)
+            if not self._accept_candidate(item, policy):
+                raise ProviderUnavailable("该版本没有匹配的软件仓库，请检查镜像并刷新索引。")
         rc, output, error = self.runner(["dpkg", "--print-architecture"], timeout=15)
         architecture = (output or "").strip()
         if rc != 0 or architecture not in item["architectures"]:
@@ -2129,15 +3121,7 @@ class DebianAptProvider(CatalogProvider):
             ["dpkg-query", "-W", "-f=${db:Status-Abbrev}\t${Version}\t${Architecture}", item["package_name"]],
             timeout=15,
         )
-        if rc != 0:
-            return {"installed": False, "version": None, "architecture": None}
-        fields = (output or "").strip().split("\t")
-        installed = len(fields) == 3 and fields[0].strip().startswith("ii")
-        return {
-            "installed": installed,
-            "version": fields[1].strip() if installed else None,
-            "architecture": fields[2].strip() if installed else None,
-        }
+        return _installed_deb_state(rc, output)
 
 
 class MemoryProvider(Provider):
@@ -2425,11 +3409,26 @@ class TransactionJournal:
                 os.close(descriptor)
 
 
+class _CheckedRedirect(urllib.request.HTTPRedirectHandler):
+    """Check the next hop before sending an HTTP request, including 30x chains."""
+    def __init__(self, hosts):
+        self.hosts = hosts
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        target = urllib.parse.urlsplit(newurl)
+        if (target.scheme != "https" or not target.hostname or target.username or target.password
+                or (self.hosts and target.hostname not in self.hosts)):
+            raise DownloadRejected("下载地址被重定向到不受信任的来源。")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 class SecureDownloader:
     def __init__(self, opener=None, sleeper=None, attempts=3, timeout=30,
                  chunk_size=1024 * 256, max_bytes=8 * 1024 * 1024 * 1024,
-                 allowed_hosts=None):
-        self.opener = opener or urllib.request.urlopen
+                 allowed_hosts=None, redirect_hosts=(), progress=None, reserve_bytes=0, pinned_fd=None):
+        self.pinned_fd = pinned_fd
+        self.progress = progress
+        self.reserve_bytes = reserve_bytes
         self.sleeper = sleeper or time.sleep
         self.attempts = attempts
         self.timeout = timeout
@@ -2438,6 +3437,8 @@ class SecureDownloader:
         self.allowed_hosts = frozenset(
             str(host).casefold() for host in (allowed_hosts or ()) if str(host).strip()
         )
+        self.redirect_hosts = self.allowed_hosts.union(host.casefold() for host in redirect_hosts)
+        self.opener = opener or urllib.request.build_opener(_CheckedRedirect(self.redirect_hosts)).open
 
     @staticmethod
     def _validate(url, expected_sha256):
@@ -2482,24 +3483,38 @@ class SecureDownloader:
             if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
                 raise DownloadRejected("下载目标父目录不得是符号链接或普通文件。")
 
-    def download(self, url, destination, expected_sha256):
+    def download(self, url, destination, expected_sha256, mirrors=()):
+        urls = tuple(dict.fromkeys((url, *mirrors)))
+        for candidate in urls:
+            if (self.allowed_hosts
+                    and urllib.parse.urlsplit(candidate).hostname not in self.allowed_hosts):
+                raise DownloadRejected("下载来源主机不在受信白名单中。")
+            self._validate(candidate, expected_sha256)
         expected = self._validate(url, expected_sha256)
-        source_host = urllib.parse.urlsplit(str(url)).hostname
-        if self.allowed_hosts and (not source_host or source_host.casefold() not in self.allowed_hosts):
-            raise DownloadRejected("下载来源主机不在受信白名单中。")
         destination = pathlib.Path(destination)
         partial = destination.with_suffix(destination.suffix + ".part")
-        self._ensure_destination_parent(destination)
+        if self.pinned_fd is None:
+            self._ensure_destination_parent(destination)
+        else:
+            # A held FD from a verified private lease, never a caller-selected
+            # symlink. Neither an intermediate directory nor a second path is
+            # accepted under this capability.
+            info = os.fstat(self.pinned_fd)
+            if (destination.parent != pathlib.Path("/proc/self/fd") / str(self.pinned_fd)
+                    or not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
+                    or info.st_mode & 0o077 or not os.path.samestat(info, destination.parent.stat())):
+                raise DownloadRejected("软件包缓存已变化。")
         if destination.is_symlink() or partial.is_symlink():
             raise DownloadRejected("下载目标不能是符号链接。")
         last_error = None
         for attempt in range(1, self.attempts + 1):
+            url = urls[(attempt - 1) % len(urls)]
             flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_CLOEXEC", 0)
             flags |= getattr(os, "O_NOFOLLOW", 0)
             try:
                 descriptor = os.open(partial, flags, 0o600)
                 opened = os.fstat(descriptor)
-                if not stat.S_ISREG(opened.st_mode):
+                if not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1:
                     os.close(descriptor)
                     raise DownloadRejected("下载临时目标不是普通文件。")
             except DownloadRejected:
@@ -2510,7 +3525,8 @@ class SecureDownloader:
             headers = {"User-Agent": "Ming-Store/1"}
             if offset:
                 headers["Range"] = "bytes=%d-" % offset
-            request = urllib.request.Request(str(url), headers=headers, method="GET")
+            escaped = urllib.parse.quote(str(url), safe=":/?&=%+@,;")
+            request = urllib.request.Request(escaped, headers=headers, method="GET")
             try:
                 stream = os.fdopen(descriptor, "r+b")
                 descriptor = None
@@ -2522,10 +3538,12 @@ class SecureDownloader:
                                 or final_parts.password
                                 or (self.allowed_hosts and (
                                     not final_parts.hostname
-                                    or final_parts.hostname.casefold() not in self.allowed_hosts))):
+                                    or final_parts.hostname.casefold() not in self.redirect_hosts))):
                             raise DownloadRejected("下载地址被重定向到不安全的非 HTTPS 来源。")
                         status = response.getcode()
                         append = bool(offset and status == 206)
+                        if status not in (200, 206):
+                            raise DownloadFailed("下载服务器未返回软件包。")
                         if not append:
                             offset = 0
                         content_length = None
@@ -2537,6 +3555,12 @@ class SecureDownloader:
                                 content_length = None
                         if content_length is not None and offset + content_length > self.max_bytes:
                             raise DownloadRejected("下载文件超过允许大小。")
+                        expected_total = offset + content_length if content_length is not None else None
+                        if self.reserve_bytes and shutil.disk_usage(destination.parent).free < (
+                                self.reserve_bytes + max(0, content_length or 0)):
+                            raise InsufficientSpace("磁盘空间不足，请释放空间后继续。")
+                        if self.progress:
+                            self.progress(offset, expected_total, urllib.parse.urlsplit(url).hostname)
                         digest = hashlib.sha256()
                         if append:
                             stream.seek(0)
@@ -2554,8 +3578,16 @@ class SecureDownloader:
                             total += len(chunk)
                             if total > self.max_bytes:
                                 raise DownloadRejected("下载文件超过允许大小。")
+                            if self.reserve_bytes:
+                                space = os.fstatvfs(stream.fileno())
+                                if space.f_bavail * (space.f_frsize or space.f_bsize) < self.reserve_bytes + len(chunk):
+                                    raise InsufficientSpace("下载时剩余空间不足，已停止写入。")
                             stream.write(chunk)
                             digest.update(chunk)
+                            if self.progress:
+                                self.progress(total, expected_total, urllib.parse.urlsplit(url).hostname)
+                        if expected_total is not None and total < expected_total:
+                            raise OSError("下载中断，保留已下载部分。")
                         stream.flush()
                         os.fsync(stream.fileno())
                         completed = os.fstat(stream.fileno())
@@ -2574,7 +3606,11 @@ class SecureDownloader:
                     "ok": True, "state": "verified", "sha256": actual,
                     "attempts": attempt, "bytes": destination.stat().st_size,
                 }
-            except (IntegrityError, DownloadRejected):
+            except IntegrityError:
+                if len(urls) > 1 and attempt < self.attempts:
+                    continue
+                raise
+            except DownloadRejected:
                 if descriptor is not None:
                     os.close(descriptor)
                 _unlink_if_exists(partial)
@@ -2584,6 +3620,8 @@ class SecureDownloader:
                 if descriptor is not None:
                     os.close(descriptor)
                 last_error = exc
+                if getattr(exc, "code", None) == 416:
+                    _unlink_if_exists(partial)
                 if attempt < self.attempts:
                     self.sleeper(min(attempt, 2))
         raise DownloadFailed("下载失败，已重试 %d 次：%s" % (self.attempts, redact(str(last_error))))
@@ -2596,4 +3634,5 @@ def default_catalog(catalog_root=None, runner=None):
         "debian-apt": DebianAptProvider(root, runner=runner),
         "vendor-official": VendorOfficialProvider(root),
         "wine-official": WineOfficialProvider(root),
+        SPARK_SOURCE_ID: SparkPublicProvider(config_path=root / "spark-public.json"),
     }))

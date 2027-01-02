@@ -1,0 +1,126 @@
+name: Ming 27.0.3 signed transport and local update UI
+on:
+  push:
+    branches: [codex/ming-os-27-0-3]
+    paths: ['tools/qa/hybrid2703/request']
+permissions:
+  contents: read
+jobs:
+  hybrid:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-0-3'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install hosted Linux fixture dependencies
+        timeout-minutes: 6
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update -qq
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -yqq install --no-install-recommends aria2 python3-libtorrent minisign jq python3-pytest wget openssl iproute2 python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 xvfb xauth imagemagick fonts-noto-cjk
+      - name: Read one signed piece from the official previous ISO for migration preflight
+        id: baseline
+        continue-on-error: true
+        run: python3 -IBu tools/qa/signedab2703/baseline.py sample
+      - name: Existing signed OTA regression and strict metainfo contracts
+        run: |
+          set -Eeuo pipefail
+          bash -n modules/06_ota_update.sh
+          /usr/bin/python3 -B -m unittest tests.test_ota_hybrid_torrent tests.test_ota_hybrid_import tests.test_ota_hybrid_state
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --clear-groups             --no-new-privs env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP"             /usr/bin/python3 -B -m pytest -q -p no:cacheprovider tests/test_ota_domain_migration.py               tests/test_ota_mirror_cli.py tests/test_ota_2641_compatibility.py tests/test_update_single_flow.py
+      - name: Existing HTTPS range and R2 TLS regressions in a loopback namespace
+        run: |
+          sudo unshare --net bash -s "$(id -u)" "$(id -g)" "$RUNNER_TEMP" <<'LOCAL'
+          set -Eeuo pipefail
+          ip link set lo up
+          exec setpriv --reuid="$1" --regid="$2" --clear-groups --no-new-privs env -i PATH=/usr/bin:/bin HOME="$3" \
+            /usr/bin/python3 -B -m pytest -q -p no:cacheprovider tests/test_ota_r2_resume.py tests/test_ota_r2_acceleration.py tests/test_ota_security_contracts.py
+          LOCAL
+      - name: Verify the actual ordinary-to-root ISO import without mounting or installing
+        run: |
+          set -Eeuo pipefail
+          uid="$(id -u)"
+          home="$(getent passwd "$uid" | cut -d: -f6)"
+          [[ "$home" == /home/* && ! -e "$home/.cache/ming-update" && ! -L "$home/.cache/ming-update" ]]
+          mkdir -p "$home/.cache"
+          mkdir -m700 "$home/.cache/ming-update"
+          file="$home/.cache/ming-update/ming-os-hybrid-fixture.iso"
+          printf 'isolated signed release bytes' > "$file"
+          chmod 600 "$file"
+          size="$(stat -c %s "$file")"; digest="$(sha256sum "$file" | cut -d' ' -f1)"
+          dest="$RUNNER_TEMP/root-import"
+          sudo install -d -o root -g root -m 0700 "$dest"
+          sudo unshare --net -- /usr/bin/python3 -I assets/ming_ota_import.py "$uid" "$(basename "$file")" "$size" "$digest" "$dest"
+          target="$dest/$(basename "$file").$digest.tmp"
+          [[ "$(sudo sha256sum "$target" | cut -d' ' -f1)" == "$digest" && "$(sudo stat -c '%u:%a' "$target")" == 0:600 ]]
+          printf 'isolated tamper release bytes' > "$file"
+          if sudo unshare --net -- /usr/bin/python3 -I assets/ming_ota_import.py "$uid" "$(basename "$file")" "$size" "$digest" "$dest"; then
+            exit 1
+          fi
+          [[ "$(sudo sha256sum "$target" | cut -d' ' -f1)" == "$digest" ]]
+          rm -f -- "$file"
+          rmdir "$home/.cache/ming-update"
+      - name: Real GTK consent button, cancellation, separate authorization
+        run: |
+          set -Eeuo pipefail
+          mkdir "$RUNNER_TEMP/hybrid-ui"
+          MING_UI_EVIDENCE_DIR="$RUNNER_TEMP/hybrid-ui" GTK_A11Y=none xvfb-run -a /usr/bin/python3 -B -m unittest -v tests.test_update27_ui
+          test -s "$RUNNER_TEMP/hybrid-ui/hybrid-opt-in.png"
+      - name: Real GTK shell, local offline chooser and rejection gates
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          sudo unshare --net bash -s "$(id -u)" "$(id -g)" "$RUNNER_TEMP" <<'LOCAL'
+          set -euo pipefail
+          ip link set lo up
+          exec setpriv --reuid="$1" --regid="$2" --clear-groups --no-new-privs \
+            env -i PATH=/usr/bin:/bin HOME="$3" GTK_A11Y=none LC_ALL=C.UTF-8 \
+            xvfb-run -a /usr/bin/python3 -B -m pytest -q -p no:cacheprovider \
+                tests/test_adaptive_transport2703.py tests/test_offline_update2703.py \
+                tests/test_offline_update_contracts.py tests/test_ab_public_status27.py \
+                tests/test_security_control.py desktop/shell/tests/test_install_shortcuts.py
+          LOCAL
+      - name: Real signed CLI, aria2 peer, TLS range, fallback and cancellation
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: |
+          set -Eeuo pipefail
+          lab="$RUNNER_TEMP/hybrid-ota"
+          mkdir -m700 "$lab"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -keyout "$lab/tls.key" -out "$lab/tls.cert" \
+            -subj '/CN=downloads.sca-hub.cn' -addext 'subjectAltName=DNS:downloads.sca-hub.cn' \
+            -addext 'basicConstraints=critical,CA:TRUE' >/dev/null 2>&1
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -keyout "$lab/tracker.key" -out "$lab/tracker.cert" \
+            -subj '/CN=ming.sca-hub.cn' -addext 'subjectAltName=DNS:ming.sca-hub.cn' \
+            -addext 'basicConstraints=critical,CA:TRUE' >/dev/null 2>&1
+          cat "$lab/tls.cert" "$lab/tracker.cert" > "$lab/trust.pem"
+          printf '127.0.0.1 localhost downloads.sca-hub.cn\n127.0.0.2 ming.sca-hub.cn\n' > "$lab/hosts"
+          sudo unshare --net --mount --propagation private bash -s "$PWD" "$lab" "$(id -u)" "$(id -g)" <<'NAMESPACE'
+          set -Eeuo pipefail
+          root="$1"; lab="$2"; uid="$3"; gid="$4"
+          ip link set lo up
+          sysctl -q -w net.ipv4.ip_unprivileged_port_start=0
+          mount --bind "$lab/hosts" /etc/hosts
+          mount --bind "$lab/trust.pem" /etc/ssl/certs/ca-certificates.crt
+          exec setpriv --reuid="$uid" --regid="$gid" --clear-groups --no-new-privs             env -i PATH=/usr/bin:/bin HOME="$lab" SSL_CERT_FILE="$lab/trust.pem" LC_ALL=C.UTF-8             /usr/bin/python3 -B "$root/tests/ota/hybrid_local_acceptance.py" "$lab" "$lab/tls.cert" "$lab/tls.key" "$lab/tracker.cert" "$lab/tracker.key"
+          NAMESPACE
+          jq -e '.passed and .no_range_clean_restart and .corrupt_repaired and .https_cancel_reused_bytes>0 and
+                 .peer_cancel_reused_bytes>0 and (.peer_cancel_reused_bytes+.peer_cancel_r2_bytes)==.fixture_bytes and .peer_then_r2 and .r2_then_peer and .strong_if_range and .native_peer_bytes>0 and .webseed_ranges>0 and .default_https_only and
+                 .combined_peer_bytes>0 and .combined_webseed_ranges>0 and .stall_to_https and .tracker_redirect_refused and
+                 .separate_tls_origins and .tracker_wrong_certificate_refused and .payload_wrong_certificate_refused and
+                 .bad_descriptor_fallback and .metadata_hash_fallback and .bad_release_no_transport and
+                 .wrong_payload_rejected and .piece_valid_wrong_whole_sha and .cancel_resume_no_background and (.production|not)' "$lab/report.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming-2703-hybrid-client
+          path: |
+            ${{ runner.temp }}/hybrid-ota/report.json
+            ${{ runner.temp }}/hybrid-ui/hybrid-opt-in.png
+          retention-days: 14
+          if-no-files-found: warn
+      - name: Check previous release availability separately
+        if: ${{ !cancelled() }}
+        run: test "${{ steps.baseline.outcome }}" = success

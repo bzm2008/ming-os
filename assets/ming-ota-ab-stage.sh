@@ -9,6 +9,8 @@ VERSION=""
 BUILD_ID=""
 CHECKSUM=""
 ISO_MOUNT=""
+CHECK_ROOT=""
+REQUIRE_BETA_RELEASE=false
 TRUSTED_STAGING_ROOT="${MING_OTA_AB_TRUSTED_STAGING_ROOT:-/var/lib/ming-update/ab-staging}"
 
 fail() { printf 'ming-ota-ab-stage: %s\n' "$*" >&2; exit 2; }
@@ -16,15 +18,21 @@ cleanup() {
     if mountpoint -q "${MOUNT_ROOT}" 2>/dev/null; then
         umount "${MOUNT_ROOT}" || true
     fi
+    if [[ -n "${CHECK_ROOT}" ]]; then
+        if mountpoint -q "${CHECK_ROOT}" 2>/dev/null; then
+            umount "${CHECK_ROOT}" || true
+        fi
+        rmdir "${CHECK_ROOT}" 2>/dev/null || true
+    fi
     if [[ -n "${ISO_MOUNT}" ]] && mountpoint -q "${ISO_MOUNT}" 2>/dev/null; then
         umount "${ISO_MOUNT}" || true
     fi
     [[ -z "${ISO_MOUNT}" ]] || rmdir "${ISO_MOUNT}" 2>/dev/null || true
 }
-trap cleanup EXIT INT TERM
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
+        --require-beta-release) REQUIRE_BETA_RELEASE=true; shift ;;
         --iso) [[ $# -ge 2 ]] || fail "--iso requires a path"; ISO="$2"; shift 2 ;;
         --version) [[ $# -ge 2 ]] || fail "--version requires a value"; VERSION="$2"; shift 2 ;;
         --build-id) [[ $# -ge 2 ]] || fail "--build-id requires a value"; BUILD_ID="$2"; shift 2 ;;
@@ -34,10 +42,26 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ ${EUID:-$(id -u)} -eq 0 ]] || fail "root privileges are required"
+# All signed online, offline and beta writers share this guard. Do not
+# install cleanup until we own the lock and know the mountpoint was free.
+exec 9>>/run/ming-ota-ab-stage.lock
+flock -n 9 || fail "another A/B stage is running"
+if [[ -e "$TRANSACTION" || -L "$TRANSACTION" ]]; then
+    [[ -f "$TRANSACTION" && ! -L "$TRANSACTION" ]] &&
+        jq -e '.status == "confirmed" or .status == "rolled_back"' "$TRANSACTION" >/dev/null ||
+        fail "pending, rollback-required or invalid A/B transaction"
+fi
+if mountpoint -q "$MOUNT_ROOT" 2>/dev/null; then
+    fail "inactive staging mount is busy"
+fi
+trap cleanup EXIT
+trap 'exit 130' INT TERM HUP
 [[ -f "${ISO}" && ! -L "${ISO}" ]] || fail "ISO is missing or unsafe"
 [[ "${CHECKSUM}" =~ ^[A-Fa-f0-9]{64}$ ]] || fail "checksum is invalid"
 [[ "${VERSION}" =~ ^[0-9]+(\.[0-9]+){1,3}([A-Za-z0-9._-]*)?$ ]] || fail "version is invalid"
-[[ "${BUILD_ID}" =~ ^[0-9]+(\.[0-9]+){0,3}-rc[0-9]+-[A-Fa-f0-9]{7,40}-[0-9]{8}T[0-9]{6}Z$ ]] || fail "build id is invalid"
+[[ -n "${BUILD_ID}" ]] || fail "build id is invalid"
+ming-ota-ab validate-identity --version "${VERSION}" --build-id "${BUILD_ID}" \
+    || fail "build id is invalid"
 command -v grub-reboot >/dev/null 2>&1 || fail "grub-reboot is unavailable"
 command -v grub-editenv >/dev/null 2>&1 || fail "grub-editenv is unavailable"
 ISO="$(readlink -f -- "${ISO}")" || fail "cannot resolve trusted ISO staging path"
@@ -94,6 +118,30 @@ headroom=$((expanded_bytes / 10))
 [[ "${headroom}" -ge 1073741824 ]] || headroom=1073741824
 required=$((expanded_bytes + headroom))
 [[ "${capacity}" -gt "${required}" ]] || fail "inactive slot is too small for expanded filesystem"
+
+# Check the authenticated payload as data only, before touching the previous
+# fallback slot. Recheck on first boot after the active session has stopped.
+CHECK_ROOT="$(mktemp -d /run/ming-ota-check.XXXXXX)"
+mount -t squashfs -o loop,ro,nosuid,nodev,noexec "${squash}" "${CHECK_ROOT}"
+if [[ "$REQUIRE_BETA_RELEASE" == true ]]; then
+    # Only the separately authenticated beta route requires this additional
+    # embedded release receipt. A signed index cannot upgrade a lab build
+    # into a release or make it safe to overwrite the inactive slot.
+    receipt="$CHECK_ROOT/etc/ming-os-build.json"
+    [[ -f "$receipt" && ! -L "$receipt" && $(realpath "$receipt") == "$receipt" ]] ||
+        fail "缺少可验证的内测发行记录"
+    jq -e --arg version "$VERSION" --arg build "$BUILD_ID" '
+        .release_eligible==true and .profile!="vm-test" and (.profile|type=="string" and length>0)
+        and .architecture=="amd64" and .version==$version and .build_id==$build
+        and (.source_commit|type=="string" and test("^[a-f0-9]{40}$"))' "$receipt" >/dev/null ||
+        fail "此镜像没有获准进入内测通道，未写入备用系统槽"
+fi
+/usr/local/sbin/ming-slot-users --preflight-root "${CHECK_ROOT}" \
+    --version "${VERSION}" --build-id "${BUILD_ID}" \
+    || fail "无法确认账户和个人资料可安全升级及回滚，原系统未更改"
+umount "${CHECK_ROOT}"
+rmdir "${CHECK_ROOT}"
+CHECK_ROOT=""
 
 mkdir -p "${MOUNT_ROOT}"
 mount -o rw,nosuid,nodev "${target_device}" "${MOUNT_ROOT}"

@@ -24,7 +24,7 @@ def load_device_control():
 
 
 def c_command(*command):
-    return ("env", "LC_ALL=C", *command)
+    return ("env", "LC_ALL=C.UTF-8", *command)
 
 
 class FakeRunner:
@@ -36,7 +36,7 @@ class FakeRunner:
         command = tuple(command)
         self.commands.append(command)
         response = self.responses.get(command)
-        if response is None and command[:2] == ("env", "LC_ALL=C"):
+        if response is None and command[:2] == ("env", "LC_ALL=C.UTF-8"):
             response = self.responses.get(command[2:])
         if response is None:
             response = (1, "", "not available")
@@ -70,6 +70,10 @@ class BinaryRecordingRunner(FakeRunner):
 
 
 class WifiClassificationTests(unittest.TestCase):
+    DELL_BCM43228 = ("02:00.0 Network controller [0280]: Broadcom BCM43228 [14e4:4359]\n"
+                     "\tSubsystem: Dell [1028:0014]\n"
+                     "\tKernel driver in use: bcma-pci-bridge\n"
+                     "\tKernel modules: bcma")
     @classmethod
     def setUpClass(cls):
         cls.device = load_device_control()
@@ -86,6 +90,232 @@ class WifiClassificationTests(unittest.TestCase):
         snapshot.update(overrides)
         return self.device.classify_wifi(**snapshot)
 
+    MIXED_RFKILL = ("0: phy0: Wireless LAN\n\tSoft blocked: no\n\tHard blocked: yes\n"
+                    "1: phy1: Wireless LAN\n\tSoft blocked: no\n\tHard blocked: no")
+
+    def test_internal_block_does_not_hide_independent_usable_usb_interface(self):
+        status = self.classify(
+            pci_output=self.DELL_BCM43228,
+            usb_output="Bus 001 Device 006: ID abcd:1234 USB Wi-Fi Adapter",
+            rfkill_output=self.MIXED_RFKILL,
+            wifi_devices=[("wlan0", "unavailable"), ("wlx0123", "disconnected")])
+        self.assertEqual("ready", status["state"])
+        self.assertTrue(status["available"])
+        self.assertEqual("none", status["action"])
+        self.assertIn("部分", status["detail"])
+        self.assertIn("abcd:1234", status["detail"])
+
+    def test_mixed_rfkill_without_any_usable_interface_is_not_all_blocked(self):
+        status = self.classify(
+            pci_output=self.DELL_BCM43228,
+            rfkill_output=self.MIXED_RFKILL,
+            wifi_devices=[("wlan0", "unavailable"), ("wlx0123", "unavailable")])
+        self.assertFalse(status["available"])
+        self.assertNotEqual("rfkill_blocked", status["state"])
+        self.assertIn("部分", status["detail"])
+
+    def test_all_explicit_rfkill_entries_still_block(self):
+        status = self.classify(
+            wifi_devices=[("wlan0", "disconnected"), ("wlx0123", "disconnected")],
+            rfkill_output=self.MIXED_RFKILL.replace("Hard blocked: no", "Hard blocked: yes"))
+        self.assertFalse(status["available"])
+        self.assertEqual("rfkill_blocked", status["state"])
+
+    def test_interface_driver_topology_uses_both_bus_and_device_number(self):
+        usb = ("Bus 001 Device 006: ID abcd:1234 USB 802.11n NIC\n"
+               "Bus 002 Device 006: ID abcd:2345 USB Wi-Fi Adapter")
+        recognized = self.device.DeviceController._wireless_usb(usb)
+        status = self.classify(
+            usb_output=recognized, usb_inventory_output=usb,
+            usb_tree_output=
+            "/:  Bus 001.Port 001: Dev 001, Class=root_hub, Driver=xhci_hcd/4p, 480M\n"
+            "    |__ Port 003: Dev 006, If 0, Class=Vendor Specific Class, Driver=[none], 480M\n"
+            "/:  Bus 002.Port 001: Dev 001, Class=root_hub, Driver=xhci_hcd/4p, 480M\n"
+            "    |__ Port 004: Dev 006, If 0, Class=Vendor Specific Class, Driver=test_radio, 480M\n"
+            "    |__ Port 004: Dev 006, If 1, Class=Vendor Specific Class, Driver=[none], 480M")
+        by_id = {record["id"]: record for record in status["usb_diagnostics"]}
+        self.assertEqual("wireless_hint", by_id["abcd:1234"]["kind"])
+        self.assertEqual([], by_id["abcd:1234"]["drivers"])
+        self.assertTrue(by_id["abcd:1234"]["unbound_interface"])
+        self.assertEqual(["test_radio"], by_id["abcd:2345"]["drivers"])
+        self.assertTrue(by_id["abcd:2345"]["unbound_interface"])
+        self.assertEqual("driver_interface_missing", status["state"])
+        self.assertFalse(status["available"])
+
+    def test_incomplete_rfkill_probe_never_assumes_an_unblocked_radio(self):
+        suffix = "Hard blocked: no"
+        self.assertTrue(self.MIXED_RFKILL.endswith(suffix))
+        status = self.classify(
+            wifi_devices=[("wlan0", "disconnected")],
+            rfkill_output=self.MIXED_RFKILL[:-len(suffix)])
+        self.assertFalse(status["available"])
+        self.assertEqual("rfkill_blocked", status["state"])
+
+    def test_current_b43_bridge_and_usb_candidate_remain_separate(self):
+        runner = FakeRunner({
+            ("nmcli", "-t", "-f", "DEVICE,TYPE,STATE", "device", "status"): (0, "", ""),
+            ("lspci", "-nnk"): (0, self.DELL_BCM43228, ""),
+            ("lsusb",): (0, "Bus 001 Device 006: ID abcd:1234 USB 802.11 Adapter", ""),
+            ("lsusb", "-t"): (0, "/:  Bus 001.Port 001: Dev 001, Class=root_hub, Driver=xhci_hcd/4p, 480M\n    |__ Port 003: Dev 006, If 0, Class=Vendor Specific Class, Driver=[none], 480M", ""),
+            ("/usr/sbin/rfkill", "list", "wifi"): (0, "", ""),
+            ("journalctl", "-k", "-b", "--no-pager", "-g",
+             "firmware.*(failed|missing|not found)|failed to load.*firmware",
+             "-n", "8"): (0, "", ""),
+        })
+        status = self.device.DeviceController(runner=runner).wifi_status()
+        self.assertEqual("driver_interface_missing", status["state"])
+        self.assertFalse(status["firmware_missing_confirmed"])
+        self.assertEqual("firmware-b43-installer", status["firmware_install_app_id"])
+        self.assertIn("abcd:1234", status["detail"])
+        self.assertIn("未绑定", status["detail"])
+        self.assertIn("不代表", status["detail"])
+
+    def test_suspicious_usb_visible_alongside_b43_without_claiming_wifi(self):
+        status = self.classify(pci_output=self.DELL_BCM43228,
+                               suspicious_usb_output="Bus 001 Device 006: ID abcd:1234 USB Network Adapter")
+        self.assertEqual("driver_interface_missing", status["state"])
+        self.assertIn("疑似", status["detail"])
+        self.assertIn("abcd:1234", status["detail"])
+        self.assertIn("不能确认", status["detail"])
+
+    def test_old_b43_log_does_not_authorize_b43_help_for_usb_only(self):
+        status = self.classify(
+            usb_output="Bus 001 Device 006: ID abcd:1234 USB Wi-Fi Adapter",
+            firmware_output='b43-phy0 ERROR: Firmware file "b43/ucode30_mimo.fw" not found')
+        self.assertEqual("driver_missing", status["state"])
+        self.assertEqual("none", status["action"])
+        self.assertIsNone(status["firmware_install_app_id"])
+        self.assertFalse(status["firmware_missing_confirmed"])
+
+    def test_wireless_keyboard_description_does_not_certify_wifi(self):
+        usb = self.device.DeviceController._wireless_usb(
+            "Bus 001 Device 005: ID abcd:4321 USB Wireless Keyboard")
+        self.assertEqual("", usb)
+
+    def test_opaque_usb_enumeration_is_visible_without_claiming_wireless(self):
+        runner = FakeRunner({
+            ("nmcli", "-t", "-f", "DEVICE,TYPE,STATE", "device", "status"): (0, "", ""),
+            ("lspci", "-nnk"): (0, self.DELL_BCM43228, ""),
+            ("lsusb",): (0, "Bus 001 Device 006: ID abcd:1234 USB Device", ""),
+            ("lsusb", "-t"): (0, "", ""),
+        })
+        status = self.device.DeviceController(runner=runner).wifi_status()
+        self.assertIn("abcd:1234", status["detail"])
+        self.assertIn("不代表", status["detail"])
+        self.assertEqual("driver_interface_missing", status["state"])
+
+    def test_unclassified_usb_is_visible_while_existing_wifi_remains_ready(self):
+        status = self.classify(wifi_devices=[("wlan0", "connected")],
+                               usb_inventory_output="Bus 001 Device 006: ID abcd:1234 USB Device")
+        self.assertEqual("ready", status["state"])
+        self.assertIn("abcd:1234", status["detail"])
+        self.assertEqual("enumerated_only", status["usb_diagnostics"][0]["kind"])
+
+    def test_failed_nm_probe_does_not_use_stale_connected_output(self):
+        runner = FakeRunner({
+            ("nmcli", "-t", "-f", "DEVICE,TYPE,STATE", "device", "status"): (1, "wlan0:wifi:connected", "timeout"),
+            ("lspci", "-nnk"): (0, "", ""), ("lsusb",): (0, "", ""),
+        })
+        status = self.device.DeviceController(runner=runner).wifi_status()
+        self.assertFalse(status["available"])
+        self.assertEqual([], status["interfaces"])
+        self.assertEqual("diagnostic_unavailable", status["state"])
+
+    def test_nm_wifi_interfaces_resolve_actual_usb_and_bcma_pci_parent(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            net = root / "net"
+            net.mkdir()
+            pci = root / "pci-card"
+            pci.mkdir()
+            (pci / "subsystem").symlink_to(root / "bus/pci")
+            (pci / "vendor").write_text("0x14e4\n")
+            (pci / "device").write_text("0x4359\n")
+            bcma = pci / "bcma-radio"
+            bcma.mkdir()
+            (bcma / "subsystem").symlink_to(root / "bus/bcma")
+            (bcma / "driver").symlink_to(root / "drivers/b43")
+            usb = root / "usb-card"
+            usb.mkdir()
+            (usb / "subsystem").symlink_to(root / "bus/usb")
+            (usb / "idVendor").write_text("abcd\n")
+            (usb / "idProduct").write_text("1234\n")
+            interface = usb / "usb-radio"
+            interface.mkdir()
+            (interface / "subsystem").symlink_to(root / "bus/usb")
+            (interface / "driver").symlink_to(root / "drivers/test_wifi")
+            for name, parent in (("wlan0", bcma), ("wlx1", interface)):
+                (net / name).mkdir()
+                (net / name / "device").symlink_to(parent)
+            runner = FakeRunner({
+                ("nmcli", "-t", "-f", "DEVICE,TYPE,STATE", "device", "status"):
+                    (0, "wlan0:wifi:unavailable\nwlx1:wifi:connected", ""),
+                ("lspci", "-nnk"): (0, self.DELL_BCM43228, ""),
+                ("lsusb",): (0, "Bus 001 Device 006: ID abcd:1234 USB Device", ""),
+            })
+            controller = self.device.DeviceController(runner=runner, net_root=net)
+            status = controller.wifi_status()
+            self.assertEqual("ready", status["state"])
+            self.assertEqual([
+                dict(name="wlan0", state="unavailable", bus="pci", id="14e4:4359", driver="b43"),
+                dict(name="wlx1", state="connected", bus="usb", id="abcd:1234", driver="test_wifi"),
+            ], status["interfaces"])
+            # Hot-unplug with a stale NM interface must never reuse the old mapping.
+            (net / "wlx1" / "device").unlink()
+            self.assertEqual("unknown", controller.wifi_status()["interfaces"][1]["bus"])
+
+    def test_aic_storage_mode_is_recognized_not_ready(self):
+        for vidpid in ("a69c:5721", "0bda:1a2b", "0cf3:20ff", "0e8d:2870"):
+            with self.subTest(vidpid=vidpid):
+                status = self.classify(usb_inventory_output=f"Bus 001 Device 006: ID {vidpid} Aic MSC",
+                    usb_tree_output="/:  Bus 001.Port 001: Dev 001, Class=root_hub, Driver=xhci_hcd/4p, 480M\n"
+                    "    |__ Port 004: Dev 006, If 0, Class=Mass Storage, Driver=usb-storage, 480M")
+                self.assertEqual("usb_storage_mode", status["state"])
+                self.assertTrue(status["hardware_detected"])
+                self.assertFalse(status["present"])
+                self.assertFalse(status["available"])
+                self.assertEqual("show_usb_wifi_help", status["action"])
+                self.assertTrue(status["usb_diagnostics"][0]["storage_mode"])
+                self.assertIn("安装介质模式", status["title"])
+                self.assertIn(vidpid, status["detail"])
+
+    def test_dual_mode_usb_does_not_hide_b43_or_break_working_wifi(self):
+        storage = "Bus 001 Device 006: ID a69c:5721 aicsemi Aic MSC"
+        status = self.classify(pci_output=self.DELL_BCM43228, usb_inventory_output=storage)
+        self.assertEqual("show_b43_help", status["action"])
+        self.assertIn("a69c:5721", status["detail"])
+        self.assertIn("安装介质模式", status["detail"])
+        status = self.classify(wifi_devices=[("wlan0", "connected")], usb_inventory_output=storage)
+        self.assertTrue(status["available"])
+        self.assertEqual("ready", status["state"])
+
+    def test_opaque_multibrand_usb_uses_exact_kernel_aliases_only(self):
+        aliases = self.device.wifi_usb_module_aliases(
+            "alias usb:v2357p011Ed*dc*dsc*dp*icFFiscFFipFFin* rtw88_8821cu\n"
+            "alias usb:v0E8Dp7612d*dc*dsc*dp*ic*isc*ip*in* mt76x2u\n"
+            "alias usb:v0A5CpBD29d*dc*dsc*dp*ic*isc*ip*in* brcmfmac\n"
+            "alias usb:v0BDAp8152d*dc*dsc*dp*ic*isc*ip*in* r8152\n"
+            "alias usb:v0BDAp8150d*dc*dsc*dp*ic*isc*ip*in* rtl8150\n"
+            "alias usb:v0A5Cp21E8d*dc*dsc*dp*ic*isc*ip*in* btusb\n"
+            "alias usb:v*p*d*dc*dsc*dp*ic08isc*ip*in* rtl8xxxu\n")
+        self.assertEqual({"2357:011e": ["rtw88_8821cu"], "0e8d:7612": ["mt76x2u"],
+                          "0a5c:bd29": ["brcmfmac"]}, aliases)
+        usb = "\n".join(f"Bus 001 Device {i+2:03d}: ID {vidpid} USB Device" for i, vidpid in enumerate(aliases))
+        status = self.classify(usb_inventory_output=usb, usb_module_aliases=aliases)
+        self.assertTrue(status["hardware_detected"])
+        self.assertFalse(status["available"])
+        self.assertEqual("driver_missing", status["state"])
+        self.assertIn("内核匹配候选", status["detail"])
+
+    def test_generic_storage_even_same_vendor_is_not_a_modeswitch_target(self):
+        status = self.classify(usb_inventory_output=
+            "Bus 001 Device 005: ID a69c:ffff USB Storage\n"
+            "Bus 002 Device 005: ID 1111:1111 USB Mass Storage\n"
+            "Bus 003 Device 008: ID 0781:5581 SanDisk Flash Drive")
+        self.assertEqual("no_hardware", status["state"])
+        self.assertFalse(status["hardware_detected"])
+        self.assertTrue(all(not item["storage_mode"] for item in status["usb_diagnostics"]))
+
     def test_no_wireless_hardware_is_not_reported_as_driver_failure(self):
         status = self.classify()
         self.assertEqual("no_hardware", status["state"])
@@ -101,6 +331,38 @@ class WifiClassificationTests(unittest.TestCase):
             firmware_output="iwlwifi: failed to load firmware",
         )
         self.assertEqual("firmware_missing", status["state"])
+
+    def test_dell_bcma_binding_is_bridge_only_without_proof_of_missing_firmware(self):
+        status = self.classify(pci_output=self.DELL_BCM43228)
+        self.assertEqual("driver_interface_missing", status["state"])
+        self.assertTrue(status["hardware_detected"])
+        self.assertFalse(status["present"])
+        self.assertFalse(status["available"])
+        self.assertFalse(status["firmware_missing_confirmed"])
+        self.assertEqual("show_b43_help", status["action"])
+        self.assertEqual("firmware-b43-installer", status["firmware_install_app_id"])
+        self.assertIn("firmware-b43-installer", status["detail"])
+
+    def test_dell_b43_firmware_error_is_distinct_from_bridge_detection(self):
+        status = self.classify(pci_output=self.DELL_BCM43228,
+                               firmware_output='b43-phy0 ERROR: Firmware file "b43/n16initvals30.fw" not found')
+        self.assertEqual("firmware_external_required", status["state"])
+        self.assertTrue(status["firmware_missing_confirmed"])
+
+    def test_ready_interface_with_historical_b43_error_remains_usable(self):
+        status = self.classify(pci_output=self.DELL_BCM43228,
+                               wifi_devices=[("wlan0", "disconnected")],
+                               firmware_output='b43-phy0 ERROR: Firmware file "b43/ucode30_mimo.fw" not found')
+        self.assertEqual("ready", status["state"])
+        self.assertEqual("none", status["action"])
+        self.assertIsNone(status["firmware_install_app_id"])
+        self.assertTrue(status["available"])
+
+    def test_unrelated_bridge_does_not_offer_b43_installer(self):
+        status = self.classify(pci_output=self.DELL_BCM43228.replace("14e4:4359", "14e4:9999"))
+        self.assertEqual("driver_interface_missing", status["state"])
+        self.assertEqual("none", status["action"])
+        self.assertIsNone(status["firmware_install_app_id"])
 
     def test_b43_missing_ucode_is_compatibility_help_not_installable_firmware(self):
         status = self.classify(
@@ -133,6 +395,13 @@ class WifiClassificationTests(unittest.TestCase):
             rfkill_output="Soft blocked: yes\nHard blocked: no",
         )
         self.assertEqual("rfkill_blocked", status["state"])
+
+    def test_resume_waits_for_one_managed_wifi_device(self):
+        devices = [("wlan0", "unavailable"), ("wlan1", "unmanaged")]
+        waiting = self.classify(wifi_devices=devices)
+        self.assertFalse(waiting["available"])
+        self.assertTrue(waiting["present"])
+        self.assertTrue(self.classify(wifi_devices=devices + [("wlan2", "disconnected")])["available"])
 
     def test_unblocked_networkmanager_interface_is_ready(self):
         status = self.classify(wifi_devices=[("wlan0", "disconnected")])
@@ -217,18 +486,25 @@ class DeviceControlTests(unittest.TestCase):
     def setUpClass(cls):
         cls.device = load_device_control()
 
+    @staticmethod
+    def pulse_sink(level, muted=False):
+        return (0, json.dumps([{"name": "speaker", "index": 21, "mute": muted,
+                                "volume": {"mono": {"value_percent": "%d%%" % level}}}]), "")
+
+    @staticmethod
+    def wpctl_record():
+        return (0, 'id 11, type PipeWire:Interface:Node\nnode.name = "speaker"\n'
+                   'object.serial = "27"\n', "")
+
     def test_volume_prefers_pactl_and_reads_back_effective_value(self):
         runner = FakeRunner({
-            ("pactl", "set-sink-volume", "@DEFAULT_SINK@", "63%"): (0, "", ""),
-            ("pactl", "set-sink-mute", "@DEFAULT_SINK@", "0"): (0, "", ""),
-            ("pactl", "get-sink-volume", "@DEFAULT_SINK@"): (
-                0, "Volume: front-left: 41287 /  63% / -12.00 dB", ""),
-            ("pactl", "get-sink-mute", "@DEFAULT_SINK@"): (0, "Mute: no", ""),
+            ("pactl", "get-default-sink"): (0, "speaker", ""),
+            ("pactl", "--format=json", "list", "sinks"): [
+                self.pulse_sink(52), self.pulse_sink(63)],
+            ("pactl", "set-sink-volume", "21", "63%"): (0, "", ""),
         })
         controller = self.device.DeviceController(
-            runner=runner,
-            executable=lambda name: name in {"pactl", "amixer"},
-        )
+            runner=runner, executable=lambda name: name in {"pactl", "amixer"})
         result = controller.set_volume(63)
         self.assertTrue(result["ok"])
         self.assertEqual("pactl", result["backend"])
@@ -236,68 +512,55 @@ class DeviceControlTests(unittest.TestCase):
         self.assertTrue(result["available"])
         self.assertEqual("ready", result["state"])
         self.assertEqual(63, result["requested"])
-        self.assertTrue(0 <= result["value"] <= 100)
+        self.assertFalse(any("set-sink-mute" in cmd for cmd in runner.commands))
 
-    def test_volume_prefers_pipewire_wpctl_and_confirms_unmuted_readback(self):
+    def test_volume_uses_wpctl_node_and_confirms_unmuted_readback(self):
         runner = FakeRunner({
-            ("wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "63%"): (0, "", ""),
-            ("wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0"): (0, "", ""),
-            ("wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"): (0, "Volume: 0.63", ""),
+            ("wpctl", "inspect", "@DEFAULT_AUDIO_SINK@"): self.wpctl_record(),
+            ("wpctl", "set-volume", "11", "63%"): (0, "", ""),
+            ("wpctl", "set-mute", "11", "0"): (0, "", ""),
+            ("wpctl", "get-volume", "11"): [
+                (0, "Volume: 0.25 [MUTED]", ""), (0, "Volume: 0.63 [MUTED]", ""),
+                (0, "Volume: 0.63", "")],
         })
         controller = self.device.DeviceController(
             runner=runner, executable=lambda name: name in {"wpctl", "pactl", "amixer"})
-
         result = controller.set_volume(63)
-
         self.assertTrue(result["ok"])
         self.assertEqual("wpctl", result["backend"])
         self.assertEqual(63, result["value"])
-        self.assertEqual(
-            ("wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "63%"),
-            runner.commands[0])
-        self.assertNotIn(
-            ("pactl", "set-sink-volume", "@DEFAULT_SINK@", "63%"),
-            runner.commands)
+        self.assertEqual([c_command("wpctl", "set-volume", "11", "63%"),
+                          c_command("wpctl", "set-mute", "11", "0")],
+                         [cmd for cmd in runner.commands if any(s.startswith("set-") for s in cmd)])
 
     def test_volume_readback_mismatch_is_reported_as_a_failed_write(self):
         runner = FakeRunner({
-            ("wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "80%"): (0, "", ""),
-            ("wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0"): (0, "", ""),
-            ("wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"): [
-                (0, "Volume: 0.80", ""),
-                (0, "Volume: 0.50", ""),
-            ],
+            ("wpctl", "inspect", "@DEFAULT_AUDIO_SINK@"): self.wpctl_record(),
+            ("wpctl", "set-volume", "11", "80%"): (0, "", ""),
+            ("wpctl", "get-volume", "11"): [(0, "Volume: 0.40", ""), (0, "Volume: 0.50", "")],
         })
         controller = self.device.DeviceController(
             runner=runner, executable=lambda name: name == "wpctl")
-
         result = controller.set_volume(80)
-
         self.assertFalse(result["ok"])
         self.assertEqual("error", result["state"])
         self.assertEqual("wpctl", result["backend"])
         self.assertEqual(50, result["value"])
         self.assertIn("读回", result["error"])
 
-    def test_wpctl_muted_readback_falls_through_instead_of_claiming_success(self):
+    def test_wpctl_muted_readback_does_not_write_other_mixers(self):
         runner = FakeRunner({
-            ("wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "40%"): (0, "", ""),
-            ("wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0"): (0, "", ""),
-            ("wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"): (0, "Volume: 0.40 [MUTED]", ""),
-            ("pactl", "set-sink-volume", "@DEFAULT_SINK@", "40%"): (1, "", "no server"),
-            ("amixer", "sset", "Master", "40%"): (0, "", ""),
-            ("amixer", "sget", "Master"): (0, "Front Left: Playback 26 [40%] [on]", ""),
+            ("wpctl", "inspect", "@DEFAULT_AUDIO_SINK@"): self.wpctl_record(),
+            ("wpctl", "set-mute", "11", "0"): (0, "", ""),
+            ("wpctl", "get-volume", "11"): (0, "Volume: 0.40 [MUTED]", ""),
         })
         controller = self.device.DeviceController(
             runner=runner, executable=lambda name: name in {"wpctl", "pactl", "amixer"})
-
         result = controller.set_volume(40)
-
-        self.assertTrue(result["ok"])
-        self.assertEqual("amixer", result["backend"])
-        self.assertLess(
-            runner.commands.index(("wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "40%")),
-            runner.commands.index(("pactl", "set-sink-volume", "@DEFAULT_SINK@", "40%")))
+        self.assertFalse(result["ok"])
+        self.assertEqual("wpctl", result["backend"])
+        self.assertIn("静音", result["error"])
+        self.assertFalse(any("amixer" in cmd or "set-sink-volume" in cmd for cmd in runner.commands))
 
     def test_audio_status_keeps_wpctl_when_pactl_diagnostics_are_unavailable(self):
         runner = FakeRunner({
@@ -332,7 +595,7 @@ class DeviceControlTests(unittest.TestCase):
         status = controller.audio_status()
 
         self.assertEqual("pactl", status["backend"])
-        self.assertEqual("wpctl", status["control_backend"])
+        self.assertEqual("pactl", status["control_backend"])
         self.assertTrue(status["physical_input_present"])
         self.assertEqual("source", status["default_source"])
 
@@ -387,21 +650,21 @@ class DeviceControlTests(unittest.TestCase):
             ("amixer", "sget", "Master"),
         ], runner.commands)
 
-    def test_volume_unmutes_the_current_sink_and_reads_back_its_mute_state(self):
+    def test_volume_unmutes_the_current_sink_only_after_volume_readback(self):
         runner = FakeRunner({
-            ("pactl", "set-sink-volume", "@DEFAULT_SINK@", "63%"): (0, "", ""),
-            ("pactl", "set-sink-mute", "@DEFAULT_SINK@", "0"): (0, "", ""),
-            ("pactl", "get-sink-volume", "@DEFAULT_SINK@"): (0, "Volume: 63%", ""),
-            ("pactl", "get-sink-mute", "@DEFAULT_SINK@"): (0, "Mute: no", ""),
+            ("pactl", "get-default-sink"): (0, "speaker", ""),
+            ("pactl", "--format=json", "list", "sinks"): [
+                self.pulse_sink(95, True), self.pulse_sink(63, True), self.pulse_sink(63)],
+            ("pactl", "set-sink-volume", "21", "63%"): (0, "", ""),
+            ("pactl", "set-sink-mute", "21", "0"): (0, "", ""),
         })
         controller = self.device.DeviceController(
             runner=runner, executable=lambda name: name == "pactl")
-
         result = controller.set_volume(63)
-
         self.assertTrue(result["ok"])
-        self.assertIn(("pactl", "set-sink-mute", "@DEFAULT_SINK@", "0"), runner.commands)
-        self.assertIn(("pactl", "get-sink-mute", "@DEFAULT_SINK@"), runner.commands)
+        self.assertEqual(c_command("pactl", "set-sink-volume", "21", "63%"), runner.commands[2])
+        self.assertEqual(c_command("pactl", "set-sink-mute", "21", "0"), runner.commands[5])
+        self.assertEqual(c_command("pactl", "--format=json", "list", "sinks"), runner.commands[-1])
 
     def test_volume_without_usable_backend_is_explicitly_unavailable(self):
         controller = self.device.DeviceController(
@@ -416,20 +679,16 @@ class DeviceControlTests(unittest.TestCase):
         self.assertIsNone(result["value"])
         self.assertEqual(63, result["requested"])
 
-    def test_volume_falls_back_to_amixer_when_pactl_fails(self):
+    def test_volume_never_writes_master_when_default_identity_unknown(self):
         runner = FakeRunner({
-            ("pactl", "set-sink-volume", "@DEFAULT_SINK@", "40%"): (1, "", "no server"),
+            ("pactl", "get-default-sink"): (1, "", "no server"),
             ("amixer", "sset", "Master", "40%"): (0, "", ""),
-            ("amixer", "sget", "Master"): (0, "Front Left: Playback 26 [40%] [on]", ""),
         })
         controller = self.device.DeviceController(
-            runner=runner,
-            executable=lambda name: name in {"pactl", "amixer"},
-        )
+            runner=runner, executable=lambda name: name in {"pactl", "amixer"})
         result = controller.set_volume(40)
-        self.assertTrue(result["ok"])
-        self.assertEqual("amixer", result["backend"])
-        self.assertEqual(40, result["value"])
+        self.assertFalse(result["ok"])
+        self.assertFalse(any("amixer" in command for command in runner.commands))
 
     def test_audio_status_reports_call_ready_input_and_duplex_profile(self):
         runner = FakeRunner({
@@ -1031,41 +1290,41 @@ class DeviceControlTests(unittest.TestCase):
         self.assertIn("between 1 and 100", result["error"])
         self.assertEqual([], runner.commands)
 
-    def test_brightness_is_read_back_after_setting(self):
-        runner = FakeRunner({
-            ("brightnessctl", "set", "72%"): (0, "", ""),
-            ("brightnessctl", "-m"): (0, "intel_backlight,backlight,720,1000,72%", ""),
-        })
+    def _brightness_case(self, request=72, limit=1000, actual=None, failure=None):
         with tempfile.TemporaryDirectory() as directory:
-            pathlib.Path(directory, "intel_backlight").mkdir()
+            panel = pathlib.Path(directory, "intel_backlight")
+            panel.mkdir()
+            (panel / "max_brightness").write_text(str(limit))
+            (panel / "brightness").write_text(str(round(.61 * limit)))
+            if actual is not None:
+                (panel / "actual_brightness").write_text(str(actual))
+
+            def runner(argv, timeout=0):
+                self.assertEqual(c_command("brightnessctl", "--class=backlight",
+                                           "--device=intel_backlight", "set", "720"), tuple(argv))
+                if failure == "unplug":
+                    (panel / "brightness").unlink()
+                return 1, "", "Permission denied"
+
             controller = self.device.DeviceController(
-                runner=runner,
-                executable=lambda name: name == "brightnessctl",
-                backlight_root=pathlib.Path(directory),
-            )
-            result = controller.set_brightness(72)
+                runner=runner, executable=lambda name: name == "brightnessctl",
+                backlight_root=pathlib.Path(directory))
+            if failure:
+                with mock.patch("os.open", side_effect=PermissionError()):
+                    return controller.set_brightness(request)
+            return controller.set_brightness(request)
+
+    def test_brightness_is_read_back_after_setting(self):
+        result = self._brightness_case()
         self.assertTrue(result["ok"])
         self.assertEqual(72, result["value"])
         self.assertTrue(result["available"])
         self.assertEqual("ready", result["state"])
-        self.assertEqual("brightnessctl", result["backend"])
+        self.assertEqual("sysfs", result["backend"])
         self.assertEqual(72, result["requested"])
 
     def test_brightness_readback_mismatch_reports_error_and_actual_value(self):
-        runner = FakeRunner({
-            ("brightnessctl", "set", "72%"): (0, "", ""),
-            ("brightnessctl", "-m"): (0, "intel_backlight,backlight,1000,1000,100%", ""),
-        })
-        with tempfile.TemporaryDirectory() as directory:
-            pathlib.Path(directory, "intel_backlight").mkdir()
-            controller = self.device.DeviceController(
-                runner=runner,
-                executable=lambda name: name == "brightnessctl",
-                backlight_root=pathlib.Path(directory),
-            )
-
-            result = controller.set_brightness(72)
-
+        result = self._brightness_case(actual=1000)
         self.assertFalse(result["ok"])
         self.assertTrue(result["available"])
         self.assertEqual("error", result["state"])
@@ -1075,61 +1334,24 @@ class DeviceControlTests(unittest.TestCase):
         self.assertIn("100%", result["error"])
 
     def test_hardware_brightness_write_failure_returns_actual_value_for_ui_rollback(self):
-        runner = FakeRunner({
-            ("brightnessctl", "set", "72%"): (1, "", "Permission denied"),
-            ("brightnessctl", "-m"): (0, "intel_backlight,backlight,610,1000,61%", ""),
-        })
-        with tempfile.TemporaryDirectory() as directory:
-            pathlib.Path(directory, "intel_backlight").mkdir()
-            controller = self.device.DeviceController(
-                runner=runner,
-                executable=lambda name: name == "brightnessctl",
-                backlight_root=pathlib.Path(directory),
-            )
-
-            result = controller.set_brightness(72)
-
+        result = self._brightness_case(failure="permission")
         self.assertFalse(result["ok"])
         self.assertTrue(result["available"])
         self.assertEqual("error", result["state"])
         self.assertEqual(72, result["requested"])
         self.assertEqual(61, result["value"])
-        self.assertIn("Permission denied", result["error"])
-        self.assertIn(("brightnessctl", "-m"), runner.commands)
+        self.assertIn("权限", result["error"])
+        self.assertEqual("brightnessctl", result["backend"])
 
     def test_hardware_brightness_write_and_read_failure_is_not_available(self):
-        runner = FakeRunner({
-            ("brightnessctl", "set", "72%"): (1, "", "Permission denied"),
-            ("brightnessctl", "-m"): (1, "", "read denied"),
-        })
-        with tempfile.TemporaryDirectory() as directory:
-            pathlib.Path(directory, "intel_backlight").mkdir()
-            controller = self.device.DeviceController(
-                runner=runner, executable=lambda name: name == "brightnessctl",
-                backlight_root=pathlib.Path(directory))
-
-            result = controller.set_brightness(72)
-
+        result = self._brightness_case(failure="unplug")
         self.assertFalse(result["ok"])
         self.assertFalse(result["available"])
         self.assertIsNone(result["value"])
         self.assertEqual("error", result["state"])
 
     def test_brightness_readback_accepts_a_single_hardware_quantization_step(self):
-        runner = FakeRunner({
-            ("brightnessctl", "set", "72%"): (0, "", ""),
-            ("brightnessctl", "-m"): (0, "intel_backlight,backlight,11,15,73%", ""),
-        })
-        with tempfile.TemporaryDirectory() as directory:
-            pathlib.Path(directory, "intel_backlight").mkdir()
-            controller = self.device.DeviceController(
-                runner=runner,
-                executable=lambda name: name == "brightnessctl",
-                backlight_root=pathlib.Path(directory),
-            )
-
-            result = controller.set_brightness(72)
-
+        result = self._brightness_case(limit=15)
         self.assertTrue(result["ok"])
         self.assertTrue(result["available"])
         self.assertEqual("ready", result["state"])
@@ -1137,49 +1359,18 @@ class DeviceControlTests(unittest.TestCase):
         self.assertEqual(72, result["requested"])
 
     def test_brightness_readback_rejects_a_nonmatching_coarse_hardware_step(self):
-        runner = FakeRunner({
-            ("brightnessctl", "set", "50%"): (0, "", ""),
-            ("brightnessctl", "-m"): (0, "intel_backlight,backlight,2,2,100%", ""),
-        })
-        with tempfile.TemporaryDirectory() as directory:
-            pathlib.Path(directory, "intel_backlight").mkdir()
-            controller = self.device.DeviceController(
-                runner=runner,
-                executable=lambda name: name == "brightnessctl",
-                backlight_root=pathlib.Path(directory),
-            )
-
-            result = controller.set_brightness(50)
-
+        result = self._brightness_case(request=50, actual=2, limit=2)
         self.assertFalse(result["ok"])
         self.assertEqual("error", result["state"])
         self.assertEqual(100, result["value"])
 
-    def test_brightness_invalid_readback_is_bounded_and_reports_error(self):
-        runner = FakeRunner({
-            ("brightnessctl", "set", "72%"): (0, "", ""),
-            ("brightnessctl", "-m"): (
-                0, "intel_backlight,backlight,1200,1000,120%", ""),
-        })
-        with tempfile.TemporaryDirectory() as directory:
-            pathlib.Path(directory, "intel_backlight").mkdir()
-            controller = self.device.DeviceController(
-                runner=runner,
-                executable=lambda name: name == "brightnessctl",
-                backlight_root=pathlib.Path(directory),
-            )
-
-            result = controller.set_brightness(72)
-
+    def test_brightness_invalid_readback_is_unavailable_instead_of_a_fake_percentage(self):
+        result = self._brightness_case(actual=1200)
         self.assertFalse(result["ok"])
-        self.assertEqual(100, result["value"])
-        self.assertTrue(0 <= result["value"] <= 100)
-        self.assertTrue(result["available"])
-        self.assertEqual("error", result["state"])
-        self.assertEqual("brightnessctl", result["backend"])
+        self.assertIsNone(result["value"])
+        self.assertFalse(result["available"])
+        self.assertEqual("unavailable", result["state"])
         self.assertEqual(72, result["requested"])
-        self.assertIn("72%", result["error"])
-        self.assertIn("100%", result["error"])
         self.assertEqual(
             {"ok", "available", "state", "backend", "requested", "value", "error"},
             set(result),
@@ -1426,7 +1617,8 @@ class WifiCliTests(unittest.TestCase):
             "dev", "wifi", "list",
         )
         readback_command = c_command(
-            "nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device", "status")
+            "nmcli", "-t", "-f", "IN-USE,BSSID,SSID,DEVICE",
+            "device", "wifi", "list", "ifname", "wlan0", "--rescan", "no")
         connect_command = c_command(
             "nmcli", "--ask", "--wait", "30", "device", "wifi", "connect", "家庭网络",
             "bssid", "AA:BB:CC:DD:EE:FF", "ifname", "wlan0",
@@ -1440,7 +1632,7 @@ class WifiCliTests(unittest.TestCase):
             network_id = scanner.wifi_scan()["networks"][0]["network_id"]
             input_runner = FakeInputRunner({connect_command: (0, "Device activated", "")})
             controller = self.device.DeviceController(
-                runner=FakeRunner({readback_command: (0, "wlan0:wifi:connected:家庭网络", "")} ),
+                runner=FakeRunner({readback_command: (0, r"*:AA\:BB\:CC\:DD\:EE\:FF:家庭网络:wlan0", "")} ),
                 input_runner=input_runner, executable=lambda _name: True,
                 wifi_scan_cache_path=cache_path)
             output = io.StringIO()
@@ -1458,7 +1650,8 @@ class WifiCliTests(unittest.TestCase):
 
     def test_network_id_connect_allows_driver_scan_without_bssid(self):
         readback_command = c_command(
-            "nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device", "status")
+            "nmcli", "-t", "-f", "IN-USE,BSSID,SSID,DEVICE",
+            "device", "wifi", "list", "ifname", "wlan0", "--rescan", "no")
         connect_command = c_command(
             "nmcli", "--ask", "--wait", "30", "device", "wifi", "connect", "Hidden AP",
             "ifname", "wlan0",
@@ -1478,7 +1671,7 @@ class WifiCliTests(unittest.TestCase):
             input_runner = FakeInputRunner({connect_command: (0, "Device activated", "")})
             controller = self.device.DeviceController(
                 runner=FakeRunner({
-                    readback_command: (0, "wlan0:wifi:connected:Hidden AP", ""),
+                    readback_command: (0, r"*:AA\:BB\:CC\:DD\:EE\:FF:Hidden AP:wlan0", ""),
                 }),
                 input_runner=input_runner, executable=lambda _name: True,
                 wifi_scan_cache_path=cache_path)
@@ -1494,7 +1687,8 @@ class WifiCliTests(unittest.TestCase):
             "dev", "wifi", "list",
         )
         readback_command = c_command(
-            "nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device", "status")
+            "nmcli", "-t", "-f", "IN-USE,BSSID,SSID,DEVICE",
+            "device", "wifi", "list", "ifname", "wlan0", "--rescan", "no")
         connect_command = c_command(
             "nmcli", "--ask", "--wait", "30", "device", "wifi", "connect", "Office",
             "bssid", "AA:BB:CC:DD:EE:FF", "ifname", "wlan0",
@@ -1514,7 +1708,7 @@ class WifiCliTests(unittest.TestCase):
             controller = self.device.DeviceController(
                 runner=FakeRunner({
                     scan_command: (0, ":AA\\:BB\\:CC\\:DD\\:EE\\:FF:Office:1:2412 MHz:75:WPA2:wlan0", ""),
-                    readback_command: (0, "wlan0:wifi:connected:Office", ""),
+                    readback_command: (0, r"*:AA\:BB\:CC\:DD\:EE\:FF:Office:wlan0", ""),
                 }),
                 input_runner=input_runner, executable=lambda _name: True,
                 wifi_scan_cache_path=cache_path)
@@ -1523,6 +1717,92 @@ class WifiCliTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertEqual("connected", result["state"])
         self.assertEqual([(connect_command, "secret\n")], input_runner.inputs)
+
+    def test_wifi_wrong_access_point_is_not_success_and_retry_verifies_new_ap(self):
+        scan = ("nmcli", "-t", "-f", "IN-USE,BSSID,SSID,CHAN,FREQ,SIGNAL,SECURITY,DEVICE",
+                "dev", "wifi", "list")
+        readback = ("nmcli", "-t", "-f", "IN-USE,BSSID,SSID,DEVICE", "device", "wifi",
+                    "list", "ifname", "wlan0", "--rescan", "no")
+        connect = ("nmcli", "--ask", "--wait", "30", "device", "wifi", "connect",
+                   "Cafe:测试", "bssid", "AA:BB:CC:DD:EE:FF", "ifname", "wlan0")
+        runner = FakeRunner({
+            scan: (0, r":AA\:BB\:CC\:DD\:EE\:FF:Cafe\:测试:1:2412 MHz:80:WPA2:wlan0", ""),
+            readback: [(0, r"*:AA\:BB\:CC\:DD\:EE\:01:Cafe\:测试:wlan0", ""),
+                       (0, r"*:AA\:BB\:CC\:DD\:EE\:FF:Cafe\:测试:wlan0", "")],
+        })
+        inputs = FakeInputRunner({connect: [(4, "", "Secrets were required"),
+                                            (0, "activated", ""), (0, "activated", "")]})
+        with tempfile.TemporaryDirectory() as directory:
+            control = self.device.DeviceController(
+                runner=runner, input_runner=inputs,
+                wifi_scan_cache_path=pathlib.Path(directory) / "scan.json")
+            network_id = control.wifi_scan()["networks"][0]["network_id"]
+            results = [control.wifi_connect_network_id(network_id, "wlan0", password=value)
+                       for value in ("test-wrong", "test-retry", "test-retry")]
+        self.assertEqual([result["reason_code"] for result in results],
+                         ["E_WIFI_AUTH_REQUIRED", "E_WIFI_READBACK_PENDING", "OK"])
+        self.assertTrue(results[0]["retryable"])
+        self.assertNotIn("test-retry", repr((results, inputs.commands)))
+        self.assertEqual([value for _, value in inputs.inputs],
+                         ["test-wrong\n", "test-retry\n", "test-retry\n"])
+
+    def test_saved_wifi_forget_uses_only_selected_uuid_and_checks_removal(self):
+        first = "00000001-1111-1111-1111-111111111111"
+        second = "00000002-1111-1111-1111-111111111111"
+        query = ("nmcli", "-t", "-f", "UUID,TYPE,DEVICE,AUTOCONNECT,NAME,STATE",
+                 "connection", "show")
+        delete = ("nmcli", "--wait", "30", "connection", "delete", "uuid", second)
+        keep = first + r":802-11-wireless:wlan0:yes:Cafe\:测试:activated"
+        rows = "\n".join([keep, second + r":wifi::no:Cafe\:测试:",
+                          "00000003-1111-1111-1111-111111111111:ethernet:eth0:yes:Office"])
+        runner = FakeRunner({query: [(0, rows, ""), (0, rows, ""), (0, keep, ""),
+                                     (0, keep, "")], delete: (0, "", "")})
+        controller = self.device.DeviceController(runner=runner)
+        profiles = controller.saved_wifi_profiles()
+        self.assertEqual(["Cafe:测试", "Cafe:测试"], [p["name"] for p in profiles])
+        self.assertTrue(profiles[0]["active"])
+        self.assertFalse(profiles[1]["auto"])
+        self.assertEqual("", controller.change_wifi_profile(profiles[1], "forget"))
+        self.assertTrue(controller.change_wifi_profile(profiles[1], "forget"))
+        self.assertEqual(1, runner.commands.count(c_command(*delete)))
+
+    def test_saved_wifi_reconnect_and_autoconnect_require_readback(self):
+        uuid = "00000001-1111-1111-1111-111111111111"
+        query = ("nmcli", "-t", "-f", "UUID,TYPE,DEVICE,AUTOCONNECT,NAME,STATE",
+                 "connection", "show")
+        inactive = (0, uuid + ":wifi::no:Test:", "")
+        active = (0, uuid + ":wifi:wlan0:no:Test:activated", "")
+        prefix = ("nmcli", "--wait", "30", "connection")
+        runner = FakeRunner({
+            query: [inactive, inactive, active, active, active, active],
+            ("nmcli", "radio", "wifi"): (0, "enabled", ""),
+            prefix + ("up", "uuid", uuid): (0, "", ""),
+            prefix + ("modify", "uuid", uuid, "connection.autoconnect", "yes"): (0, "", ""),
+        })
+        control = self.device.DeviceController(runner=runner)
+        profile = control.saved_wifi_profiles()[0]
+        self.assertEqual("", control.change_wifi_profile(profile, "connect"))
+        profile = control.saved_wifi_profiles()[0]
+        self.assertIn("尚未确认", control.change_wifi_profile(profile, "auto"))
+
+    def test_saved_wifi_reconnect_never_enables_wifi_or_confuses_activating_with_active(self):
+        uuid = "00000001-1111-1111-1111-111111111111"
+        query = ("nmcli", "-t", "-f", "UUID,TYPE,DEVICE,AUTOCONNECT,NAME,STATE", "connection", "show")
+        inactive = (0, uuid + ":wifi::yes:Test:", "")
+        pending = (0, uuid + ":wifi:wlan0:yes:Test:activating", "")
+        connect = ("nmcli", "--wait", "30", "connection", "up", "uuid", uuid)
+        for radio in ("disabled", "", "enabled"):
+            with self.subTest(radio=radio):
+                runner = FakeRunner({
+                    ("nmcli", "radio", "wifi"): (0, radio, ""),
+                    connect: (0, "", ""), query: [inactive, inactive, pending]})
+                control = self.device.DeviceController(runner=runner)
+                profile = control.saved_wifi_profiles()[0]
+                self.assertTrue(control.change_wifi_profile(profile, "connect"))
+                expected = [c_command(*query)] * 2 + [c_command("nmcli", "radio", "wifi")]
+                if radio == "enabled":
+                    expected.extend([c_command(*connect), c_command(*query)])
+                self.assertEqual(expected, runner.commands)
 
     def test_lossy_ssid_scan_is_not_labeled_utf8_or_allowed_to_connect(self):
         scan_command = (
@@ -1551,13 +1831,83 @@ class EthernetCliTests(unittest.TestCase):
     def setUpClass(cls):
         cls.device = load_device_control()
 
+    def test_ethernet_online_keeps_ip_and_dns_with_real_nmcli_fields(self):
+        # NetworkManager rejects WIRED-PROPERTIES.SPEED as an invalid field;
+        # the whole detail command fails, although routing and internet work.
+        status = c_command("nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION",
+                           "device", "status")
+        invalid = c_command(
+            "nmcli", "-t", "-f",
+            "GENERAL.DEVICE,GENERAL.STATE,GENERAL.CONNECTION,WIRED-PROPERTIES.CARRIER,"
+            "WIRED-PROPERTIES.SPEED,IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP6.ADDRESS,IP6.GATEWAY,IP6.DNS",
+            "device", "show", "enp1s0")
+        valid = c_command(
+            "nmcli", "-t", "-f",
+            "GENERAL.DEVICE,GENERAL.STATE,GENERAL.CONNECTION,WIRED-PROPERTIES.CARRIER,"
+            "IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP6.ADDRESS,IP6.GATEWAY,IP6.DNS",
+            "device", "show", "enp1s0")
+        route = c_command("ip", "-4", "route", "get", "1.1.1.1", "oif", "enp1s0")
+        probe = ("curl", "--interface", "enp1s0", "--connect-timeout", "2",
+                 "--max-time", "5", "--silent", "--show-error", "--output",
+                 "/dev/null", "--write-out", "%{http_code}",
+                 "https://connectivitycheck.gstatic.com/generate_204")
+        runner = FakeRunner({
+            status: (0, "enp1s0:ethernet:connected:Wired connection", ""),
+            invalid: (2, "", "Error: invalid field 'WIRED-PROPERTIES.SPEED'"),
+            valid: (0, "WIRED-PROPERTIES.CARRIER:on\nIP4.ADDRESS[1]:192.168.1.8/24\n"
+                       "IP4.GATEWAY:192.168.1.1\nIP4.DNS[1]:192.168.1.1\n"
+                       "IP4.DNS[2]:1.1.1.1", ""),
+            route: (0, "1.1.1.1 via 192.168.1.1 dev enp1s0 src 192.168.1.8", ""),
+            probe: (0, "204", ""),
+        })
+        with tempfile.TemporaryDirectory() as directory:
+            sysfs = pathlib.Path(directory) / "net"
+            interface = sysfs / "enp1s0"
+            interface.mkdir(parents=True)
+            (interface / "carrier").write_text("1\n", encoding="utf-8")
+            (interface / "speed").write_text("100\n", encoding="utf-8")
+            controller = self.device.DeviceController(
+                runner=runner, executable=lambda name: name == "curl", net_root=sysfs)
+            result = controller.ethernet_status()["devices"][0]
+        self.assertEqual("online", result["internet"]["state"])
+        self.assertEqual(["192.168.1.8/24"], result["ipv4"]["addresses"])
+        self.assertEqual(["192.168.1.1", "1.1.1.1"], result["ipv4"]["dns"])
+        self.assertEqual(100, result["speed_mbps"])
+        self.assertTrue(result["detail_read_ok"])
+
+    def test_ethernet_detail_failure_is_not_misrepresented_as_empty_success(self):
+        status = c_command("nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION",
+                           "device", "status")
+        valid = c_command(
+            "nmcli", "-t", "-f",
+            "GENERAL.DEVICE,GENERAL.STATE,GENERAL.CONNECTION,WIRED-PROPERTIES.CARRIER,"
+            "IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP6.ADDRESS,IP6.GATEWAY,IP6.DNS",
+            "device", "show", "enp1s0")
+        route = c_command("ip", "-4", "route", "get", "1.1.1.1", "oif", "enp1s0")
+        runner = FakeRunner({
+            status: (0, "enp1s0:ethernet:connected:Wired connection", ""),
+            valid: (1, "IP4.ADDRESS[1]:192.168.1.8/24", "temporary error"),
+            route: (0, "1.1.1.1 via 192.168.1.1 dev enp1s0 src 192.168.1.8", ""),
+        })
+        with tempfile.TemporaryDirectory() as directory:
+            sysfs = pathlib.Path(directory) / "net"
+            (sysfs / "enp1s0").mkdir(parents=True)
+            (sysfs / "enp1s0" / "carrier").write_text("1\n", encoding="utf-8")
+            controller = self.device.DeviceController(
+                runner=runner, executable=lambda _name: False, net_root=sysfs)
+            result = controller.ethernet_status(probe_internet=False)["devices"][0]
+        self.assertFalse(result["detail_read_ok"])
+        self.assertEqual([], result["ipv4"]["addresses"])
+        self.assertEqual([], result["ipv4"]["dns"])
+        self.assertTrue(result["internet"]["network_manager"]["route_confirmed"])
+
     def test_ethernet_connectivity_probe_is_bound_to_the_requested_interface(self):
         status_command = c_command(
             "nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device", "status")
         detail_command = c_command(
             "nmcli", "-t", "-f",
             "GENERAL.DEVICE,GENERAL.STATE,GENERAL.CONNECTION,WIRED-PROPERTIES.CARRIER,"
-            "WIRED-PROPERTIES.SPEED,IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP6.ADDRESS,IP6.GATEWAY",
+            "IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP6.ADDRESS,IP6.GATEWAY,IP6.DNS",
             "device", "show", "enp0s25")
         route_command = c_command("ip", "-4", "route", "get", "1.1.1.1", "oif", "enp0s25")
         probe_command = (
@@ -1569,7 +1919,7 @@ class EthernetCliTests(unittest.TestCase):
             status_command: (0, "enp0s25:ethernet:connected:Wired connection 1\\nwlan0:wifi:connected:家庭网络", ""),
             detail_command: (0, "GENERAL.DEVICE:enp0s25\\nGENERAL.STATE:100 (connected)\\n"
                                 "GENERAL.CONNECTION:Wired connection 1\\nWIRED-PROPERTIES.CARRIER:on\\n"
-                                "WIRED-PROPERTIES.SPEED:1000 Mb/s\\nIP4.ADDRESS[1]:192.168.1.8/24\\n"
+                                "IP4.ADDRESS[1]:192.168.1.8/24\\n"
                                 "IP4.GATEWAY:192.168.1.1\\nIP4.DNS[1]:192.168.1.1", ""),
             route_command: (0, "1.1.1.1 via 192.168.1.1 dev enp0s25 src 192.168.1.8", ""),
             probe_command: (0, "204", ""),
@@ -1596,7 +1946,7 @@ class EthernetCliTests(unittest.TestCase):
         detail_command = c_command(
             "nmcli", "-t", "-f",
             "GENERAL.DEVICE,GENERAL.STATE,GENERAL.CONNECTION,WIRED-PROPERTIES.CARRIER,"
-            "WIRED-PROPERTIES.SPEED,IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP6.ADDRESS,IP6.GATEWAY",
+            "IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP6.ADDRESS,IP6.GATEWAY,IP6.DNS",
             "device", "show", "enp0s25")
         route_command = c_command("ip", "-4", "route", "get", "1.1.1.1", "oif", "enp0s25")
 
@@ -1655,7 +2005,7 @@ class EthernetCliTests(unittest.TestCase):
         detail_command = c_command(
             "nmcli", "-t", "-f",
             "GENERAL.DEVICE,GENERAL.STATE,GENERAL.CONNECTION,WIRED-PROPERTIES.CARRIER,"
-            "WIRED-PROPERTIES.SPEED,IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP6.ADDRESS,IP6.GATEWAY",
+            "IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP6.ADDRESS,IP6.GATEWAY,IP6.DNS",
             "device", "show", "enp0s25")
         route_command = c_command("ip", "-4", "route", "get", "1.1.1.1", "oif", "enp0s25")
         runner = FakeRunner({
@@ -1880,6 +2230,7 @@ class BluetoothStatusTests(unittest.TestCase):
         stopped_status = stopped.bluetooth_status()
         self.assertIn("state", stopped_status)
         self.assertEqual("service_stopped", stopped_status["state"])
+        self.assertFalse(any("bluetoothctl" in cmd for cmd in stopped.runner.commands))
 
         absent = self.controller_for({
             c_command("lspci", "-nnk"): (0, "", ""),
@@ -1927,6 +2278,44 @@ class BluetoothStatusTests(unittest.TestCase):
         self.assertEqual("rfkill_blocked", status["state"])
         self.assertTrue(status["rfkill"]["soft_blocked"])
 
+    def test_bluetooth_mixed_rfkill_and_multiple_controllers_keep_default_status(self):
+        control = self.controller_for({
+            ("lsusb",): (0, self.bluetooth_usb(), ""),
+            ("lsusb", "-t"): (0, "/: Bus 001.Port 001: Dev 001, Class=root_hub, Driver=xhci_hcd/4p, 480M\n"
+                                 "  |__ Port 003: Dev 003, If 0, Class=Wireless, Driver=btusb, 12M", ""),
+            ("lsmod",): (0, "btusb 65536 0", ""),
+            ("/usr/sbin/rfkill", "list", "bluetooth"):
+                (0, "0: hci0: Bluetooth\n Soft blocked: yes\n Hard blocked: no\n"
+                    "1: hci1: Bluetooth\n Soft blocked: no\n Hard blocked: no", ""),
+            ("systemctl", "is-active", "bluetooth.service"): (0, "active", ""),
+            ("bluetoothctl", "list"): (0, "Controller AA:BB:CC:DD:EE:FF Built-in\n"
+                                          "Controller AA:BB:CC:DD:EE:00 External", ""),
+            ("bluetoothctl", "show"): (0, "Controller AA:BB:CC:DD:EE:00\n Powered: yes", ""),
+        })
+        status = control.bluetooth_status()
+        self.assertEqual("ready", status["state"])
+        self.assertTrue(status["rfkill"]["partially_blocked"])
+        self.assertEqual(2, status["controller"]["count"])
+        self.assertEqual("AA:BB:CC:DD:EE:00", status["controller"]["id"])
+        self.assertEqual(["btusb"], status["usb_diagnostics"][0]["drivers"])
+        self.assertIn("多个控制器", status["detail"])
+        self.assertTrue(control.reconnect_bluetooth("01:02:03:04:05:06", status["controller"]["id"]))
+        self.assertFalse(any("connect" in cmd for cmd in control.runner.commands))
+
+    def test_unknown_usb_bluetooth_driver_is_evidence_without_controller_success(self):
+        control = self.controller_for({
+            ("lspci", "-nnk"): (0, "", ""),
+            ("lsusb",): (0, "Bus 001 Device 003: ID abcd:1234 USB Device", ""),
+            ("lsusb", "-t"): (0, "/: Bus 001.Port 001: Dev 001, Class=root_hub, Driver=xhci_hcd/4p, 480M\n"
+                                 "  |__ Port 003: Dev 003, If 0, Class=Wireless, Driver=btusb, 12M", ""),
+        })
+        status = control.bluetooth_status()
+        self.assertEqual("diagnostic_unavailable", status["state"])
+        self.assertEqual("abcd:1234", status["suspected_hardware"][0]["id"])
+        self.assertFalse(status["available"])
+        self.assertIn("btusb", status["detail"])
+        self.assertFalse(any("bluetoothctl" in cmd for cmd in control.runner.commands))
+
     def test_firmware_missing_is_distinct_from_driver_missing(self):
         hardware = ("lsusb",)
         firmware = self.controller_for({
@@ -1973,6 +2362,48 @@ class BluetoothStatusTests(unittest.TestCase):
         self.assertEqual("ready", status["state"])
         self.assertEqual("none", status["action"])
         self.assertTrue(status["controller"]["powered"])
+
+    def test_resume_absent_or_transient_controller_is_not_a_power_off(self):
+        for show in ((1, "Controller AA:BB:CC:DD:EE:FF\n Powered: no", "timeout"),
+                     (0, "No default controller available", "")):
+            control = self.controller_for({
+                ("lsusb",): (0, self.bluetooth_usb(), ""),
+                ("lsmod",): (0, "btusb 65536 0", ""),
+                ("systemctl", "is-active", "bluetooth.service"): (0, "active", ""),
+                ("bluetoothctl", "list"): (0, "Controller AA:BB:CC:DD:EE:FF Built-in", ""),
+                ("bluetoothctl", "show"): show})
+            self.assertEqual("diagnostic_unavailable", control.bluetooth_status()["state"])
+
+    def test_paired_list_excludes_unknown_peers_and_does_not_start_discovery(self):
+        control = self.controller_for({
+            ("bluetoothctl", "devices", "Paired"): (0, "Device 01:02:03:04:05:06 My <Headset>", ""),
+            ("bluetoothctl", "devices", "Connected"): (0, "Device 02:02:03:04:05:07 Other", "")})
+        self.assertEqual([dict(address="01:02:03:04:05:06", name="My <Headset>", connected=False)],
+                         control.paired_bluetooth_devices())
+        self.assertEqual(2, len(control.runner.commands))
+
+    def test_bluetooth_reconnect_checks_adapter_pair_block_and_connection_readback(self):
+        address, adapter = "01:02:03:04:05:06", "AA:BB:CC:DD:EE:FF"
+        info = ("bluetoothctl", "info", address)
+        connect = ("bluetoothctl", "connect", address)
+        disconnected = "Device %s (public)\n Paired: yes\n Blocked: no\n Connected: no" % address
+        connected = disconnected.replace("Connected: no", "Connected: yes")
+        for state, before, after, success in (
+                ("controller_off", disconnected, None, False),
+                ("ready", disconnected.replace("Paired: yes", "Paired: no"), None, False),
+                ("ready", disconnected.replace("Blocked: no", "Blocked: yes"), None, False),
+                ("ready", connected, None, True),
+                ("ready", disconnected, disconnected, False),
+                ("ready", disconnected, connected, True)):
+            with self.subTest(state=state, before=before, after=after):
+                control = self.controller_for({
+                    info: [(0, before, ""), (0, after, "")], connect: (0, "", "")})
+                control.bluetooth_status = lambda: {"state": state, "controller": {"id": adapter}}
+                self.assertEqual(success, control.reconnect_bluetooth(address, adapter) == "")
+                expected = [c_command(*info)] if state == "ready" else []
+                if after:
+                    expected.extend([c_command(*connect), c_command(*info)])
+                self.assertEqual(expected, control.runner.commands)
 
     def test_rich_bluetooth_status_is_embedded_in_top_level_status(self):
         controller = self.controller_for({})

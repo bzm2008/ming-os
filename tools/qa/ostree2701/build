@@ -1,0 +1,88 @@
+#!/bin/bash
+# Fresh non-device files only, inside the disposable Debian CI container.
+set -Eeuo pipefail
+[[ -f /.dockerenv && -d /out && ! -e /out/controller.img && ! -e /out/target.img ]]
+apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update -qq
+DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 -yqq install --no-install-recommends \
+    linux-image-cloud-amd64 initramfs-tools kmod busybox-static cpio gzip iproute2 python3 \
+    genext2fs ostree gnupg gpgv
+if [[ ${MING_TREE_BOOT:-direct} == grub ]]; then
+    DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 -yqq install --no-install-recommends \
+        grub-common grub-pc-bin xorriso mtools
+    test ! -e /out/selector.iso
+    if [[ ${MING_TREE_BOOTFAULT:-0} == 1 ]]; then
+        sed 's|(hd0)/boot/grub/ming.cfg|(hd1)/grub/ming.cfg|' /src/grub-iso.cfg > /tmp/grub.cfg
+        install -Dm644 /tmp/grub.cfg /selector/boot/grub/grub.cfg
+    else
+        install -Dm644 /src/grub-iso.cfg /selector/boot/grub/grub.cfg
+    fi
+    grub-script-check /selector/boot/grub/grub.cfg
+    grub-mkrescue -o /out/selector.iso /selector
+    chmod 644 /out/selector.iso
+fi
+# Only extract prepare-root. Never register the package's GRUB/dracut hooks on the runner.
+mkdir /packages
+(cd /packages && apt-get -o Acquire::Retries=3 download ostree-boot && dpkg-deb -x ostree-boot_*.deb /)
+test -x /usr/lib/ostree/ostree-prepare-root
+cat >/etc/initramfs-tools/hooks/ming-qa <<'HOOK'
+#!/bin/sh
+[ "$1" != prereqs ] || exit 0
+. /usr/share/initramfs-tools/hook-functions
+copy_exec /usr/lib/ostree/ostree-prepare-root
+HOOK
+# Run before init-bottom/udev moves /dev into the physical root; otherwise
+# run-init would have no console in the selected deployment.
+mkdir -p /etc/initramfs-tools/scripts/local-bottom
+cat >/etc/initramfs-tools/scripts/local-bottom/ming-qa <<'HOOK'
+#!/bin/sh
+[ "$1" != prereqs ] || exit 0
+case " $(cat /proc/cmdline) " in
+    *" ostree=/ostree/boot."*)
+        /usr/lib/ostree/ostree-prepare-root "${rootmnt}" || { echo MING_PREPARE_FAILED; exit 1; }
+        echo MING_PREPARE_OK
+        ;;
+esac
+HOOK
+chmod +x /etc/initramfs-tools/{hooks,scripts/local-bottom}/ming-qa
+kernel=(/boot/vmlinuz-*)
+[[ ${#kernel[@]} == 1 ]]
+release=${kernel[0]#/boot/vmlinuz-}
+mkinitramfs -o /out/initrd "$release"
+lsinitramfs /out/initrd > /tmp/contents
+grep -x usr/lib/ostree/ostree-prepare-root /tmp/contents
+install -m644 "${kernel[0]}" /out/kernel
+install -d /image/{lab,dev,sys,proc,tmp,run,target} /empty
+cp -a /bin /lib /lib64 /sbin /usr /opt /home /etc /root /var /image/
+cp /out/{kernel,initrd} /image/lab/
+install -m644 /src/{controller.py,guest-init} /module/ostree_deploy.py /image/lab/
+install -m755 /src/controller-init /image/init
+if [[ ${MING_TREE_BOOT:-direct} == grub ]]; then
+    install -m644 /src/{grub_controller.py,grub-probe} /image/lab/
+fi
+printf '%s\n' "$release" >/image/lab/kernel-release
+printf '127.0.0.1 localhost\n' >/image/etc/hosts
+: >/image/etc/resolv.conf
+if [[ ${MING_TREE_CAPACITY:-0} == 1 ]]; then
+    [[ ${MING_TREE_BOOT:-direct} == grub ]]
+    install -m644 /src/{capacity.py,preflight.py} /image/lab/
+    # Separate mounted target: no disk device is passed to this container.
+    genext2fs -z -m 0 -B 4096 -b 65536 -N 4096 -d /empty /out/target.img
+else
+    genext2fs -z -B 4096 -b 393216 -N 64000 -d /empty /out/target.img
+fi
+if [[ ${MING_TREE_BOOTFAULT:-0} == 1 ]]; then
+    [[ ${MING_TREE_BOOT:-direct} == grub && ${MING_TREE_CAPACITY:-0} == 0 && ! -e /out/boot.img ]]
+    DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 -yqq install --no-install-recommends gcc libc6-dev e2fsprogs
+    gcc -Wall -Wextra -Werror -O2 -shared -fPIC /src/bootfault-intercept.c -o /image/lab/bootfault-intercept.so -ldl
+    install -m644 /src/bootfault.py /image/lab/
+    truncate -s 192M /out/boot.img
+    mkfs.ext4 -q -F -m 0 /out/boot.img
+    chmod 644 /out/boot.img
+fi
+genext2fs -z -B 4096 -b 786432 -N 120000 -d /image /out/controller.img
+chmod 644 /out/{controller.img,target.img,kernel,initrd}
+dpkg-query -W linux-image-cloud-amd64 ostree gnupg initramfs-tools genext2fs >/out/versions
+dpkg-deb -f /packages/ostree-boot_*.deb Package Version >>/out/versions
+if [[ ${MING_TREE_BOOT:-direct} == grub ]]; then
+    dpkg-query -W grub-common grub-pc-bin xorriso >>/out/versions
+fi

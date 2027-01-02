@@ -1166,11 +1166,13 @@ class BuildScriptContractTests(unittest.TestCase):
         self.assertIn("ota-release.minisign.pub", BUILD)
         self.assertIn('"etc/ming-update/ota-release.minisign.pub"', BUILD)
 
-    def test_release_profile_rejects_skipping_xiahai_and_sidecar_records_it(self):
+    def test_release_profile_allows_skipping_xiahai_and_sidecar_records_it(self):
         profile = BUILD.split("configure_build_profile() {", 1)[1].split(
             "acquire_build_lock() {", 1
         )[0]
-        self.assertIn("MING_SKIP_XIAHAI", profile)
+        self.assertNotIn("release profile requires the verified Xiahai", profile)
+        self.assertIn("MING_OTA_RELEASE_PUBLIC_KEY_SOURCE", profile)
+        self.assertIn("MING_OFFICIAL_CATALOG_SIGNATURE_SOURCE", profile)
         self.assertIn("release", profile)
         self.assertIn("release_eligible", BUILD)
         self.assertIn("skip_xiahai", BUILD)

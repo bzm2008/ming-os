@@ -58,6 +58,7 @@ test('SCA exposes actionable messages for quota, permission, conflict, and tool-
 test('SCA broker error responses preserve their public error codes', async t => {
   const cases = [
     [402, 'credit_balance_empty'],
+    [402, 'search_balance_empty'],
     [429, 'quota'],
     [403, 'denied'],
     [409, 'conflict'],
@@ -74,6 +75,7 @@ test('SCA broker error responses preserve their public error codes', async t => 
     await assert.rejects(account.searchWeb({query: 'news', topic: 'news', depth: 'deep'}),
       error => error.code === upstreamCode && error.message !== 'upstream detail');
   }
+  assert.match(new ScaError('search_balance_empty').message, /赠送搜索次数.*余额不足/u);
   assert.match(new ScaError('credit_balance_empty').message, /充值.*Free/u);
 });
 
@@ -173,6 +175,16 @@ test('web search sends a bounded request and returns only validated source field
     results: [{title: 'Fixture story', url: 'https://news.example.test/story', content: 'A recent development.',
       published: '2026-11-28T08:00:00Z', score: 0.93}]});
   assert.equal(JSON.stringify(result).includes(privateToken), false);
+});
+
+test('fast search keeps sources when the broker returns an empty summary', async t => {
+  const {connect} = await fixture(t, (_req, res) => {
+    res.end(JSON.stringify({answer: '', topic: 'news', depth: 'fast',
+      results: [{title: 'News', content: 'Source', url: 'https://example.org/'}]}));
+  });
+  const result = await createScaAccount({connect}).searchWeb({query: 'news', topic: 'news', depth: 'fast'});
+  assert.equal(result.results[0].title, 'News');
+  assert.equal(result.answer, undefined);
 });
 
 test('web search rejects unsafe URLs and malformed results from the broker', async t => {
@@ -276,3 +288,34 @@ test('provider cancellation and close tear down the original Unix request; an in
     await waitForClose;
     assert.equal(hit, 3);
   });
+
+test('desktop provider binds every turn to the starting account without passing its token', async t => {
+  const revision = 'a'.repeat(64);
+  const seen = [];
+  const {connect} = await fixture(t, (req, res) => {
+    assert.equal(req.headers.authorization, undefined);
+    res.setHeader('Content-Type', 'application/json');
+    if (req.url === '/account') {
+      res.end(JSON.stringify({loggedIn:true, mode:'free', revision, token:'never-project'}));
+      return;
+    }
+    seen.push(req.headers['x-ming-revision']);
+    assert.equal(req.headers['x-ming-app'], 'ming-tea');
+    req.resume();
+    res.end(JSON.stringify({choices:[]}));
+  });
+  const account = await createScaAccount({connect}).getAccount();
+  assert.equal(account.revision, revision);
+  assert.equal(account.token, undefined);
+  await assert.rejects(startScaProvider({connect,revision:'invalid'}), {code:'conflict'});
+  const service = await startScaProvider({connect, revision:account.revision});
+  t.after(()=>service.close());
+  for (const index of [1,2]) {
+    const response = await fetch(service.baseUrl + '/chat/completions', {
+      method:'POST', headers:{Authorization:'Bearer '+service.apiKey, 'X-Ming-Revision':'b'.repeat(64)},
+      body:JSON.stringify({model:'auto', messages:[{role:'user',content:String(index)}]}),
+    });
+    assert.deepEqual(await response.json(), {choices:[]});
+  }
+  assert.deepEqual(seen,[revision,revision]);
+});

@@ -12,6 +12,7 @@
 #endif
 
 #include <stdio.h>
+#include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -19,12 +20,16 @@
 /* M7：XF86 媒体键 → osd-request 文件（open/write/rename/unlink + errno）。 */
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <sys/stat.h>
 
 #include <xcb/xcb.h>
 #include <xcb/randr.h>
 
 #include "ming-wm.h"
+#include "jade.h"
+#include "pointer-drag.h"
+#include "agent-focus.h"
 /* M7：窗口循环（Alt+Tab）与工作区切换的纯逻辑。见 cycle.h 的契约引用。 */
 #include "cm_selection.h"
 #include "cycle.h"
@@ -61,7 +66,9 @@ typedef struct ming_client {
     bool maximized_v, maximized_h;
     bool above, below, hidden;
     bool modal, sticky, shaded, skip_taskbar, skip_pager, demands_attention, focused;
-    bool close_hover;
+    jade_button hover, pressed;
+    bool agent_map_pending; /* only a client MapRequest arms this one-shot */
+    xcb_window_t agent_previous;
     /* 契约 §5.3 / PM 要求：reparent 之后到客户端第一次稳定 configure 之前，
      * 不要主动改客户端几何，否则 GTK 会与 WM 互相改尺寸形成震荡。 */
     bool geometry_settled;
@@ -97,20 +104,14 @@ typedef struct ming_client {
      * drag_dx/drag_dy 是"指针根坐标 − frame 根坐标"的**固定偏移**，按下时
      * 算一次；之后每步用 指针绝对位置 − 偏移 求新位置（绝不增量累加，
      * 否则 MotionNotify 被合并时窗口会永久落后于指针，见 interact.c）。 */
-    bool dragging;
+    bool dragging, drag_moved;
+    unsigned drag_direction;
+    int32_t drag_x, drag_y;
+    ming_rect_t drag_origin;
+    int32_t drag_hints[8];
     int32_t drag_dx;
     int32_t drag_dy;
-    /* M7：当前吸附区域（MING_SNAP_NONE = 未吸附）。
-     *
-     * 为什么必须单独存一份、不能靠 maximized_v/h 推断：
-     * 吸附与"用户主动最大化"在**拖动语义**上完全不同 ——
-     *   · 用户主动最大化：拖动被拒（ming_drag_allowed，见其注释：不让窗口
-     *     突然跳变，用户想移动就先还原）。
-     *   · 吸附的半屏：拖动必须**先还原再跟随指针**。否则用户没有任何办法
-     *     把吸附的窗口弄走 —— 这比"最大化拖不动"严重得多：最大化至少还有
-     *     还原按钮，半屏没有任何按钮。
-     * 两者都会同时置 maximized_* 位（契约 §2.6 要求发 EWMH 状态），
-     * 所以那两位区分不出来，必须单独记。 */
+    /* Tiling and explicit maximization have distinct restore snapshots. */
     ming_snap_zone_t snap_zone;
     /* 吸附前的 frame 几何快照。退出吸附时恢复到**这里**，而不是恢复到
      * "居中"（ming_snap_geometry(NONE) 的默认落点）—— 用户吸附前把窗口
@@ -120,8 +121,7 @@ typedef struct ming_client {
      * "从没吸附过"都要读 snap_saved_geom，但后者读到的是未初始化的 0 矩形。
      * 不清这一位的话，还原会把窗口塞到 (0,0) 1x1。 */
     bool snap_saved_valid;
-    /* ICCCM 4.1.7：WM_PROTOCOLS 声明了 WM_TAKE_FOCUS → 焦点走 ClientMessage
-     * 而不是强设 input focus。manage 时读一次（与 ping/delete 同样的模式）。 */
+    /* WM_TAKE_FOCUS is independent of the WM_HINTS input field. */
     bool take_focus_supported;
     /* _NET_SHOWING_DESKTOP 的**每客户端标记位**（契约 §2.9）。
      *
@@ -141,6 +141,7 @@ typedef struct ming_client {
      * 每个 client 做判定，届时再逐窗口 get_property 会产生 N 次 round-trip，
      * 在 2GB 机器上会明显卡顿。 */
     bool showing_desktop_exempt;
+    bool motion_normal;
     struct ming_client *next;
 } ming_client_t;
 
@@ -174,6 +175,9 @@ typedef struct {
     bool new_window_primary;
     uint32_t snap_threshold;
     char workspace_switch_animation[16];
+    xcb_timestamp_t click_time;
+    xcb_window_t press_client;
+    int32_t press_x, press_y;
     bool keyboard_interaction_active;
     bool keyboard_interaction_resize;
     xcb_window_t keyboard_interaction_window;
@@ -195,6 +199,7 @@ typedef struct {
     bool randr_available;        /* RandR 扩展存在（决定要不要选 ScreenChange） */
     uint8_t randr_event_base;    /* RandR 事件编号基址 */
     uint64_t last_monitor_poll_ms;  /* 显示器轮询兜底的上次时间 */
+    uint64_t next_ping_sweep_ms;
     bool showing_desktop;
     /* 进入显示桌面时按**叠放序**拍下的隐藏名单（契约 §2.9 最后一条：
      * "退出时必须恢复进入前的叠放顺序与焦点"）。退出时只按这张名单恢复，
@@ -207,8 +212,57 @@ typedef struct {
      * 放在结构体里而不是逐层传参：decorate_and_map / publish_client_list /
      * handle_* 等深层函数都要问它一次，逐层传参漏一层就是"降级模式里建了 frame"。 */
     bool minimal;
+    bool frame_stats;
     uint32_t fullscreen_refcount;
 } ming_wm_t;
+
+/* Read only the persisted, bounded scale written by Settings. Changing a
+ * reparented client's extents mid-drag or mid-fullscreen loses its snapshot.
+ * Keep geometry stable for the session, including after monitor changes. */
+static jade_style jade = { .height = MING_FRAME_TOP };
+static unsigned title_px = MING_TB_FONT_PX;
+
+static bool preference_is(const char *text, const char *key, const char *value)
+{
+    size_t n;
+    const char *v = composite_config_string_value(text, key, &n);
+    return v != NULL && n == strlen(value) && memcmp(v, value, n) == 0;
+}
+
+static void titlebar_preferences(const char *text)
+{
+    const char *theme = getenv("GTK_THEME");
+    const char *style = getenv("MING_WM_BUTTONS");
+    const char *home = getenv("HOME");
+    unsigned percent = 100;
+    unsigned font = composite_config_uint_value(text, "appearance.font_size", 14);
+    jade.dark = preference_is(text, "appearance.theme", "dark") ||
+        (preference_is(text, "appearance.theme", "auto") &&
+         composite_config_bool_value(text, "appearance.dark", false));
+    jade.contrast = (theme && strncmp(theme, "HighContrast", 12) == 0) ||
+        (composite_config_bool_value(text, "care.enabled", false) &&
+         !preference_is(text, "care.contrast", "normal"));
+    jade.quiet = style && strcmp(style, "quiet") == 0;
+    if (home && home[0] == '/') {
+        char path[1024], data[256];
+        int n = snprintf(path, sizeof(path), "%s/.config/ming-os/scale-preference.json", home);
+        if (n > 0 && (size_t)n < sizeof(path)) {
+            int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW);
+            if (fd >= 0) {
+                ssize_t got = read(fd, data, sizeof(data) - 1);
+                close(fd);
+                if (got > 0) {
+                    data[got] = 0;
+                    percent = composite_config_uint_value(data, "percent", 100);
+                }
+            }
+        }
+    }
+    if (percent < 100 || percent > 200 || percent % 25 != 0) { percent = 100; }
+    title_px = (MING_TB_FONT_PX * percent + 50) / 100;
+    if (font > 14 && font <= 24 && font > title_px) { title_px = font; }
+    jade.height = ming_frame_height = MING_FRAME_TOP + ((int)title_px - MING_TB_FONT_PX) * 2;
+}
 
 static void wm_settings_load(ming_wm_t *wm)
 {
@@ -280,6 +334,7 @@ static void wm_settings_load(ming_wm_t *wm)
         return;
     }
     text[got] = '\0';
+    titlebar_preferences(text);
 
     wm->ndesktops = composite_config_uint_value(text, "workspaces.count", MING_DEFAULT_DESKTOPS);
     if (wm->ndesktops < 1u || wm->ndesktops > 9u) {
@@ -481,12 +536,28 @@ static void cm_selection_release(ming_wm_t *wm)
 /* 合成器顶层窗口的屏幕矩形（SSD=frame；CSD=客户端自身）。 */
 static void client_top_rect(const ming_client_t *cl, ming_rect_t *out)
 {
-    if (cl->frame != XCB_WINDOW_NONE) {
+    if (cl->frame != XCB_WINDOW_NONE && !cl->fullscreen) {
         *out = geometry_frame_rect(&cl->client_geom, MING_FRAME_LEFT,
-                                   MING_FRAME_RIGHT, MING_FRAME_TOP,
+                                   MING_FRAME_RIGHT, ming_frame_height,
                                    MING_FRAME_BOTTOM);
     } else {
         *out = cl->client_geom;
+    }
+}
+
+static void keyboard_interaction_end(ming_wm_t *wm, ming_client_t *cl, bool cancel);
+static void configure_client_rect(ming_wm_t *wm, ming_client_t *cl, ming_rect_t rect);
+
+static void finish_client_input(ming_wm_t *wm, ming_client_t *cl)
+{
+    if (!cl) { return; }
+    if (wm->press_client == cl->win) { wm->press_client = XCB_WINDOW_NONE; }
+    if (cl->dragging) {
+        cl->dragging = false;
+        xcb_ungrab_pointer(wm->c, XCB_CURRENT_TIME);
+    }
+    if (wm->keyboard_interaction_active && wm->keyboard_interaction_window == cl->win) {
+        keyboard_interaction_end(wm, cl, false);
     }
 }
 
@@ -519,7 +590,7 @@ static uint64_t now_ms(void)
  * 退回 manage 序而不是写空列表 —— 空 STACKING 会让面板把窗口全丢掉。 */
 static void publish_client_list(ming_wm_t *wm)
 {
-    xcb_window_t stack[MING_WM_MAX_CLIENTS];
+    xcb_window_t stack[MING_WM_MAX_CLIENTS] = { XCB_WINDOW_NONE };
     xcb_window_t tree_children[MING_WM_MAX_CLIENTS];
     ming_stack_client_t snap[MING_WM_MAX_CLIENTS];
     ming_client_t *it;
@@ -652,6 +723,10 @@ static void publish_active(ming_wm_t *wm)
 static ming_client_t *find_client(ming_wm_t *wm, xcb_window_t win)
 {
     ming_client_t *it;
+    /* A CSD client's frame is also NONE. An empty active XID is never a client. */
+    if (win == XCB_WINDOW_NONE) {
+        return NULL;
+    }
     for (it = wm->clients; it != NULL; it = it->next) {
         if (it->win == win || it->frame == win) {
             return it;
@@ -705,6 +780,7 @@ static bool any_fullscreen_client(const ming_wm_t *wm)
  */
 static void showing_desktop_enter(ming_wm_t *wm)
 {
+    composite_end_motion();
     ming_client_t *ordered[MING_SHOWING_DESKTOP_MAX_HIDDEN];
     ming_client_t *it;
     size_t n = 0u;
@@ -769,6 +845,7 @@ static void showing_desktop_enter(ming_wm_t *wm)
                                                    MING_SHOWING_DESKTOP_MAX_HIDDEN);
         for (i = 0u; i < npick; i++) {
             ming_client_t *cl = ordered[picked[i]];
+            finish_client_input(wm, cl);
             cl->showing_desktop_hidden = true;
             (void)ming_showing_desktop_set_add(&wm->showing_desktop_wins, cl->win);
             /* 通知合成器跳过绘制（契约 §2.9 的效果落地点）。传顶层窗口：
@@ -981,10 +1058,7 @@ static bool client_declares_delete(ming_wm_t *wm, xcb_window_t win)
     return client_declares_protocol(wm, win, wm->atoms.v[MING_ATOM_WM_DELETE_WINDOW]);
 }
 
-/* ICCCM 4.1.7（DE-MING-2650 P0 焦点）：声明了 WM_TAKE_FOCUS 的客户端，WM
- * **不得**直接 xcb_set_input_focus —— 必须发 WM_TAKE_FOCUS ClientMessage，
- * 由客户端自己决定把键盘焦点交给哪个内部子控件（GTK/Qt 都依赖这一点）。
- * 强设 input focus 会让这类应用"看着有焦点但打不进字"。 */
+/* ICCCM 4.1.7: Locally Active and Globally Active both use this protocol. */
 static bool client_declares_take_focus(ming_wm_t *wm, xcb_window_t win)
 {
     return client_declares_protocol(wm, win, wm->atoms.v[MING_ATOM_WM_TAKE_FOCUS]);
@@ -993,7 +1067,6 @@ static bool client_declares_take_focus(ming_wm_t *wm, xcb_window_t win)
 /* 前向声明：decorate_and_map 在定义前就要用标题栏重绘。 */
 static void titlebar_redraw(ming_wm_t *wm, ming_client_t *cl);
 static void titlebar_redraw_all(ming_wm_t *wm);
-static void titlebar_close_rect(ming_client_t *cl, ming_rect_t *out);
 static bool send_wm_delete(ming_wm_t *wm, ming_client_t *cl, uint32_t timestamp);
 static void publish_wm_state(ming_wm_t *wm, ming_client_t *cl);
 static void publish_allowed_actions(ming_wm_t *wm, ming_client_t *cl);
@@ -1006,6 +1079,8 @@ static void wm_screen_rect(ming_wm_t *wm, ming_rect_t *out);
 /* P0：交互三件事（拖动 / raise / 焦点）在 manage 流程与事件循环里都要用。 */
 static const ming_rect_t *client_monitor(ming_wm_t *wm, ming_client_t *cl);
 static void focus_window(ming_wm_t *wm, ming_client_t *cl);
+static void focus_fallback(ming_wm_t *wm);
+static void switch_workspace(ming_wm_t *wm, uint32_t target);
 static void raise_window(ming_wm_t *wm, ming_client_t *cl);
 static bool handle_pointer_press(ming_wm_t *wm, ming_client_t *cl, bool from_client,
                                  int32_t px, int32_t py, int32_t root_x, int32_t root_y);
@@ -1113,8 +1188,7 @@ static bool client_is_csd(ming_wm_t *wm, xcb_window_t win)
  *
  * 参数说明：
  *   - ANY 修饰键：Alt+点击、Ctrl+点击 也要能切换窗口（用户不会先松修饰键）；
- *   - ButtonPress 掩码 + Async 模式：sync 模式会让指针彻底冻结直到我们
- *     allow_events，一旦哪条路径漏了 allow，整个桌面就点不动了；
+ *   - 同步冻结指针直到 WM 明确放行，这样 X11 才能重放客户端的点击；
  *   - confine_to / cursor = NONE：不限制指针、不换光标；
  *   - owner_events = false：事件发给我们，不是客户端。
  * 只 grab 左键（Button1）：右键/中键（应用菜单、粘贴）不需要 WM 介入，
@@ -1125,7 +1199,7 @@ static void grab_client_buttons(ming_wm_t *wm, ming_client_t *cl)
                     0,                          /* owner_events = false */
                     cl->win,                    /* grab_window */
                     XCB_EVENT_MASK_BUTTON_PRESS,
-                    XCB_GRAB_MODE_ASYNC,        /* pointer_mode */
+                    XCB_GRAB_MODE_SYNC,         /* pointer_mode: required for ReplayPointer */
                     XCB_GRAB_MODE_ASYNC,        /* keyboard_mode */
                     XCB_WINDOW_NONE,            /* confine_to */
                     XCB_CURSOR_NONE,            /* cursor */
@@ -1133,8 +1207,242 @@ static void grab_client_buttons(ming_wm_t *wm, ming_client_t *cl)
                     XCB_MOD_MASK_ANY);          /* modifiers */
 }
 
+static bool client_visible_here(const ming_wm_t *wm, const ming_client_t *cl);
+
+/* QA 白名单：仅固定事件名、XID、几何与数字标志，绝不打印字符串属性。 */
+static void placement_trace(const ming_wm_t *wm, xcb_window_t win, const char *event,
+                            ming_rect_t geom, uint32_t flags)
+{
+    if (!wm->frame_stats) { return; }
+    printf("[ming-wm] placement %u %s %d %d %d %d %u\n", win, event,
+           geom.x, geom.y, geom.w, geom.h, flags);
+    fflush(stdout);
+}
+
+/* 同时检查 WM_CLASS 的 instance/class 和 GTK 应用 ID，避免将系统浮层、
+ * 安装器或焦点辅助窗口误认作普通主窗口。 */
+static bool placement_app_name(const unsigned char *data, size_t size, bool search_main,
+                               bool installer_main)
+{
+    static const char *const reserved[] = {
+        "shell", "desktop", "panel", "dock", "lock", "greeter", "installer", "calamares",
+        "oobe", "helper", "popup", "notification", "launcher", "osd", "ming-search",
+        "ming.search", "ming-ime", "focus-proxy", "splash", "tooltip"
+    };
+    char name[257];
+    if (size == 0 || size >= sizeof(name) || !data[0]) { return false; }
+    for (size_t i = 0; i < size; i++) {
+        name[i] = data[i] ? (char)tolower(data[i]) : ' ';
+    }
+    name[size] = '\0';
+    /* WM_CLASS 是 instance\0class\0。只有 GTK ID 精确匹配时，才接受
+     * 主程序的一对同名字段。辅助窗口、同前缀应用均不继承例外。 */
+    if (installer_main) {
+        return strcmp(name, "ming-install ming-install ") == 0;
+    }
+    if (search_main && (strcmp(name, "ming-search ming-search ") == 0
+                        || strcmp(name, "os.ming.search os.ming.search ") == 0)) {
+        return true;
+    }
+    for (size_t i = 0; i < sizeof(reserved) / sizeof(reserved[0]); i++) {
+        if (strstr(name, reserved[i])) { return false; }
+    }
+    return true;
+}
+
+/* 只在第一次 MapRequest 上调用。将属性请求一起发出，避免每项一次同步往返。
+ * X11 的 (0,0) 可以是明确位置，ICCCM 的 USPosition 和 PPosition 均须保留。 */
+static bool placement_allowed(ming_wm_t *wm, ming_client_t *cl, bool *maximize)
+{
+    enum { TYPE, GTK_ID, CLASS, HINTS, SIZE_HINTS, TRANSIENT, STATE, STRUT, PARTIAL, COUNT };
+    static const char *const reasons[COUNT] = {
+        "type", "gtk-id", "class", "hints", "size-hints", "transient", "state", "strut", "partial"
+    };
+    xcb_window_t win = cl->win;
+    const xcb_atom_t *a = wm->atoms.v;
+    const xcb_atom_t properties[COUNT] = {
+        a[MING_ATOM_NET_WM_WINDOW_TYPE], a[MING_ATOM_GTK_APPLICATION_ID], XCB_ATOM_WM_CLASS,
+        XCB_ATOM_WM_HINTS, XCB_ATOM_WM_NORMAL_HINTS, XCB_ATOM_WM_TRANSIENT_FOR,
+        a[MING_ATOM_NET_WM_STATE], a[MING_ATOM_NET_WM_STRUT], a[MING_ATOM_NET_WM_STRUT_PARTIAL]
+    };
+    xcb_get_property_cookie_t cookies[COUNT];
+    bool allowed = true;
+    bool search_main = false;
+    bool installer_main = false;
+    *maximize = false;
+    for (int i = 0; i < COUNT; i++) {
+        cookies[i] = xcb_get_property(wm->c, 0, win, properties[i],
+                                      XCB_GET_PROPERTY_TYPE_ANY, 0, 64);
+    }
+    for (int i = 0; i < COUNT; i++) {
+        xcb_get_property_reply_t *r = xcb_get_property_reply(wm->c, cookies[i], NULL);
+        bool prior = allowed;
+        if (!r || r->bytes_after) {
+            allowed = false;
+        } else {
+            int bytes = xcb_get_property_value_length(r);
+            const uint32_t *values = xcb_get_property_value(r);
+            if (i == TYPE) {
+                allowed &= r->type == XCB_ATOM_ATOM && r->format == 32 && bytes == 4
+                           && values[0] == a[MING_ATOM_NET_WM_WINDOW_TYPE_NORMAL];
+            } else if (i == GTK_ID && r->type != XCB_NONE) {
+                static const char search_id[] = "os.ming.Search";
+                static const char installer_id[] = "os.ming.Installer";
+                search_main = r->type == a[MING_ATOM_UTF8_STRING] && r->format == 8
+                    && bytes == (int)sizeof(search_id) - 1
+                    && !memcmp(values, search_id, sizeof(search_id) - 1u);
+                installer_main = r->type == a[MING_ATOM_UTF8_STRING] && r->format == 8
+                    && bytes == (int)sizeof(installer_id) - 1
+                    && !memcmp(values, installer_id, sizeof(installer_id) - 1u);
+                allowed &= search_main || installer_main || (r->format == 8
+                    && placement_app_name((const unsigned char *)values, (size_t)bytes, false, false));
+            } else if (i == CLASS) {
+                allowed &= r->format == 8
+                    && placement_app_name((const unsigned char *)values, (size_t)bytes,
+                                          search_main, installer_main);
+            } else if (i == SIZE_HINTS && r->type != XCB_NONE) {
+                allowed &= r->format == 32 && bytes >= 4 && !(values[0] & (1u | 4u));
+            } else if (i == HINTS && r->type != XCB_NONE) {
+                allowed &= r->format == 32 && bytes >= 12
+                           && (!(values[0] & 1u) || values[1])   /* InputHint */
+                           && (!(values[0] & 2u) || values[2] == 1u);
+            } else if (i == STATE && r->type == XCB_ATOM_ATOM && r->format == 32 && bytes == 8) {
+                /* Firefox 在映射前声明最大化。只接受完整的一对，其他状态
+                 * （如全屏、跳过任务栏或模态）仍交给原有窗口策略。 */
+                xcb_atom_t h = a[MING_ATOM_NET_WM_STATE_MAXIMIZED_HORZ];
+                xcb_atom_t v = a[MING_ATOM_NET_WM_STATE_MAXIMIZED_VERT];
+                *maximize = (values[0] == h && values[1] == v)
+                            || (values[0] == v && values[1] == h);
+                allowed &= *maximize;
+            } else if (bytes) {
+                allowed = false;
+            }
+        }
+        if (wm->frame_stats && prior && !allowed) {
+            uint32_t flags = 0;
+            if (r && r->format == 32 && xcb_get_property_value_length(r) >= 4) {
+                const uint32_t *v = xcb_get_property_value(r);
+                if (i == SIZE_HINTS || i == HINTS) { flags = v[0]; }
+                if (i == STATE) {
+                    for (int j = 0; j < xcb_get_property_value_length(r) / 4; j++) {
+                        if (v[j] == a[MING_ATOM_NET_WM_STATE_FULLSCREEN]) { flags |= 1u; }
+                        if (v[j] == a[MING_ATOM_NET_WM_STATE_MAXIMIZED_HORZ]) { flags |= 2u; }
+                        if (v[j] == a[MING_ATOM_NET_WM_STATE_MAXIMIZED_VERT]) { flags |= 4u; }
+                        if (v[j] == a[MING_ATOM_NET_WM_STATE_FOCUSED]) { flags |= 8u; }
+                    }
+                }
+            }
+            placement_trace(wm, win, reasons[i], cl->client_geom, flags);
+        }
+        free(r);
+    }
+    return allowed;
+}
+
+static void place_initial_csd(ming_wm_t *wm, ming_client_t *cl)
+{
+    if (cl->client_geom.x || cl->client_geom.y || cl->showing_desktop_exempt
+        || cl->desktop != wm->current_desktop) {
+        placement_trace(wm, cl->win, "skip", cl->client_geom,
+                        (cl->showing_desktop_exempt ? 1u : 0u)
+                        | (cl->desktop != wm->current_desktop ? 2u : 0u));
+        return;
+    }
+    bool maximize;
+    if (!placement_allowed(wm, cl, &maximize)) { return; }
+    ming_client_t *active = find_client(wm, wm->active);
+    const ming_rect_t *monitor = &wm->monitor;
+    if (client_visible_here(wm, active)) {
+        monitor = client_monitor(wm, active);
+    } else if (wm->monitor_count > 1) {
+        xcb_query_pointer_reply_t *p = xcb_query_pointer_reply(
+            wm->c, xcb_query_pointer(wm->c, wm->root), NULL);
+        if (p && p->same_screen) {
+            ming_rect_t point = {p->root_x, p->root_y, 1, 1};
+            int idx = ming_monitor_for_rect(&point, wm->monitors, wm->monitor_count);
+            if (idx >= 0 && (size_t)idx < wm->monitor_count) { monitor = &wm->monitors[idx]; }
+        }
+        free(p);
+    }
+    ming_rect_t screen;
+    wm_screen_rect(wm, &screen);
+    ming_rect_t area = ming_strut_workarea(&wm->struts, &screen, monitor);
+    placement_trace(wm, cl->win, "area", area, 0);
+    if (geometry_center_initial(&cl->client_geom, &area)) {
+        placement_trace(wm, cl->win, "center", cl->client_geom, 0);
+        uint16_t mask = XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y;
+        if (maximize) {
+            /* 先保存还原位置，再一次性配置最终几何。首次映射不显示
+             * 中间窗口，F11 使用独立的 saved_geom，互不覆盖。 */
+            cl->maximized_saved_geom = cl->client_geom;
+            cl->maximized_h = cl->maximized_v = true;
+            cl->client_geom = area;
+            mask |= XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT;
+            placement_trace(wm, cl->win, "maximize", area, 6u);
+        }
+        uint32_t geometry[4] = {(uint32_t)cl->client_geom.x, (uint32_t)cl->client_geom.y,
+                                (uint32_t)cl->client_geom.w, (uint32_t)cl->client_geom.h};
+        xcb_configure_window(wm->c, cl->win, mask, geometry);
+        client_update_monitor(wm, cl);
+    } else {
+        placement_trace(wm, cl->win, "size", cl->client_geom, 0);
+    }
+}
+
+/* Position a verified prompt immediately above the currently managed
+ * foreground window, not above the entire root stack. Do it before mapping
+ * so a lock surface already covering that client stays on top. */
+static void agent_stack_before_map(ming_wm_t *wm, ming_client_t *cl)
+{
+    if (!cl->agent_map_pending) { return; }
+    ming_client_t *previous = find_client(wm, cl->agent_previous);
+    xcb_window_t top = cl->frame ? cl->frame : cl->win;
+    if (previous && previous != cl && client_visible_here(wm, previous)) {
+        uint32_t order[] = {previous->frame ? previous->frame : previous->win, XCB_STACK_MODE_ABOVE};
+        xcb_configure_window(wm->c, top, XCB_CONFIG_WINDOW_SIBLING | XCB_CONFIG_WINDOW_STACK_MODE, order);
+    } else {
+        /* The lock can own X input even when there is no managed client. */
+        xcb_get_input_focus_reply_t *focus = xcb_get_input_focus_reply(
+            wm->c, xcb_get_input_focus(wm->c), NULL);
+        if (focus && focus->focus > XCB_INPUT_FOCUS_POINTER_ROOT && focus->focus != cl->win &&
+            focus->focus != wm->root && !find_client(wm, focus->focus)) {
+            uint32_t order[] = {focus->focus, XCB_STACK_MODE_BELOW};
+            xcb_configure_window(wm->c, top, XCB_CONFIG_WINDOW_SIBLING | XCB_CONFIG_WINDOW_STACK_MODE, order);
+        }
+        free(focus);
+    }
+}
+
+static void agent_prepare_map(ming_wm_t *wm, ming_client_t *cl)
+{
+    cl->agent_map_pending = !cl->showing_desktop_exempt &&
+        ming_verified_agent_window(wm->c, &wm->atoms, cl->win);
+    cl->agent_previous = wm->active;
+}
+
+/* Never replay a stale focus request after unlock, workspace navigation or
+ * an intervening click. Let the normal ICCCM path deliver WM_TAKE_FOCUS. */
+static void agent_mapped(ming_wm_t *wm, ming_client_t *cl)
+{
+    if (!cl->agent_map_pending) { return; }
+    cl->agent_map_pending = false;
+    /* Any reparent-caused UnmapNotify precedes this MapNotify. Do not
+     * consume the first genuine dismissal as a WM-generated unmap. */
+    cl->ignore_unmap_self = false;
+    if (wm->keyboard_interaction_active || wm->showing_desktop ||
+        !client_visible_here(wm, cl) || cl->fullscreen ||
+        wm->active != cl->agent_previous ||
+        !ming_verified_agent_window(wm->c, &wm->atoms, cl->win) ||
+        !ming_agent_focus_safe(wm->c, wm->root, wm->active, cl->win)) {
+        return;
+    }
+    focus_window(wm, cl);
+    printf("[ming-wm] verified local authentication dialog requested focus\n");
+    fflush(stdout);
+}
+
 /* 契约 §5.3 顺序硬约束：写 _NET_FRAME_EXTENTS → Reparent → Map → 首个 ConfigureNotify。 */
-static void decorate_and_map(ming_wm_t *wm, ming_client_t *cl, bool map_now)
+static void decorate_and_map(ming_wm_t *wm, ming_client_t *cl, bool map_now, bool initial)
 {
     uint32_t extents[4];
     uint32_t mask = XCB_CW_BACK_PIXEL | XCB_CW_EVENT_MASK;
@@ -1172,6 +1480,8 @@ static void decorate_and_map(ming_wm_t *wm, ming_client_t *cl, bool map_now)
          * 也不能 raise）。与 SSD 分支同一个函数，见那里的详细说明。 */
         grab_client_buttons(wm, cl);
         if (map_now) {
+            if (initial) { place_initial_csd(wm, cl); }
+            agent_stack_before_map(wm, cl);
             xcb_map_window(wm->c, cl->win);
             cl->mapped = true;
             cl->mapped_at_ms = now_ms();
@@ -1183,7 +1493,7 @@ static void decorate_and_map(ming_wm_t *wm, ming_client_t *cl, bool map_now)
     }
     extents[0] = MING_FRAME_LEFT;
     extents[1] = MING_FRAME_RIGHT;
-    extents[2] = MING_FRAME_TOP;
+    extents[2] = ming_frame_height;
     extents[3] = MING_FRAME_BOTTOM;
     cl->saved_extents[0] = extents[0];
     cl->saved_extents[1] = extents[1];
@@ -1198,19 +1508,11 @@ static void decorate_and_map(ming_wm_t *wm, ming_client_t *cl, bool map_now)
     frame_geom = geometry_frame_rect(&cl->client_geom, extents[0], extents[1],
                                      extents[2], extents[3]);
     values[0] = wm->screen->white_pixel;
-    /* 标题栏必须可点击（bug03 按右上角内缩 18px、顶栏垂直居中点击关闭控件）。
-     *
-     * DE-MING-2650 P0：MOTION_NOTIFY 曾经一条都没订阅 —— 于是窗口既不能拖动，
-     * 也收不到任何指针移动。现在补上三项：
-     *   BUTTON_RELEASE  拖动结束的唯一信号（没有它拖动状态永远退不出）
-     *   BUTTON_1_MOTION 按住左键移动（订阅成 MOTION_NOTIFY 会把不按键的
-     *                   划过也算进来，每划一下就 configure 一次，白白吵服务器）
-     * 客户区的按下**不在这里**：客户区事件仍归客户端（frame 不覆盖 client
-     * 窗口的指针事件，除了这次被 SUBSTRUCTURE 机制拦下的）。 */
+    /* Track unpressed motion too. Repaint only on slot changes. */
     values[1] = XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT | XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY
                 | XCB_EVENT_MASK_EXPOSURE | XCB_EVENT_MASK_BUTTON_PRESS
                 | XCB_EVENT_MASK_BUTTON_RELEASE | XCB_EVENT_MASK_BUTTON_1_MOTION
-                | XCB_EVENT_MASK_ENTER_WINDOW | XCB_EVENT_MASK_LEAVE_WINDOW;
+                | XCB_EVENT_MASK_POINTER_MOTION | XCB_EVENT_MASK_ENTER_WINDOW | XCB_EVENT_MASK_LEAVE_WINDOW;
     cl->frame = xcb_generate_id(wm->c);
     xcb_create_window(wm->c, XCB_COPY_FROM_PARENT, cl->frame, wm->root,
                       (int16_t)frame_geom.x, (int16_t)frame_geom.y,
@@ -1244,6 +1546,7 @@ static void decorate_and_map(ming_wm_t *wm, ming_client_t *cl, bool map_now)
     grab_client_buttons(wm, cl);
     /* 3) 只在需要时 map；adoption 遇到的已最小化窗口保持 unmap */
     if (map_now) {
+        agent_stack_before_map(wm, cl);
         xcb_map_window(wm->c, cl->frame);
         xcb_map_window(wm->c, cl->win);
         cl->mapped = true;
@@ -1322,8 +1625,8 @@ static void csd_switch_to_client_side(ming_wm_t *wm, ming_client_t *cl)
         g_destroying_frame = old_frame;
         xcb_destroy_window(wm->c, old_frame);
         /* 合成器：捕获对象从 frame 换成客户端本身。 */
-        composite_track_window(wm->c, old_frame, false);
-        composite_track_window(wm->c, cl->win, true);
+        composite_track_window(wm->c, old_frame, false, false);
+        composite_track_window(wm->c, cl->win, true, false);
     }
     /* 3) 客户端重新 map（撤框后它是 root 的直接子窗口，必须显式可见）。 */
     if (cl->mapped) {
@@ -1371,13 +1674,13 @@ static bool wintype_is_unmanaged(const ming_wm_t *wm, xcb_window_t win)
 }
 
 /* 统一可管理性判定：两条路径必须走这里。 */
-static bool should_manage(ming_wm_t *wm, xcb_window_t win, uint8_t map_state)
+static bool should_manage(ming_wm_t *wm, xcb_window_t win, uint8_t map_state, bool *iconic)
 {
     xcb_get_window_attributes_cookie_t ack;
     xcb_get_window_attributes_reply_t *arep;
     bool ok = true;
 
-    (void)map_state;
+    *iconic = false;
     if (win == wm->root || win == XCB_WINDOW_NONE) {
         return false;
     }
@@ -1393,6 +1696,23 @@ static bool should_manage(ming_wm_t *wm, xcb_window_t win, uint8_t map_state)
     if (!ok) {
         return false;
     }
+    if (map_state != XCB_MAP_STATE_VIEWABLE) {
+        /* A withdrawn X11 helper is not an application to adopt. Preserve
+         * minimized or off-workspace clients from a previous WM. */
+        xcb_atom_t state = wm->atoms.v[MING_ATOM_WM_STATE];
+        xcb_get_property_reply_t *reply = xcb_get_property_reply(
+            wm->c, xcb_get_property(wm->c, 0, win, state, state, 0u, 2u), NULL);
+        uint32_t value = 0u;
+
+        if (reply && reply->format == 32 && xcb_get_property_value_length(reply) >= 4) {
+            value = *(const uint32_t *)xcb_get_property_value(reply);
+        }
+        free(reply);
+        if (value != 1u && value != 3u) {
+            return false;
+        }
+        *iconic = value == 3u;
+    }
     return !wintype_is_unmanaged(wm, win);
 }
 
@@ -1406,13 +1726,16 @@ static bool should_manage(ming_wm_t *wm, xcb_window_t win, uint8_t map_state)
  * 返回 true = 豁免（不隐藏）。读失败/未设置 → false（按 NORMAL 处理）。
  * 在 manage 时调用一次并缓存到 cl->showing_desktop_exempt：进入显示桌面时
  * 要为每个 client 判定，届时再逐窗口 get_property 会产生 N 次 round-trip。 */
-static bool client_showing_desktop_exempt(ming_wm_t *wm, xcb_window_t win)
+static bool client_showing_desktop_exempt(ming_wm_t *wm, xcb_window_t win, bool *normal,
+                                           bool *explicit_normal)
 {
     xcb_get_property_cookie_t ck;
     xcb_get_property_reply_t *rep;
     xcb_atom_t *list;
     uint32_t n;
     bool exempt = false;
+    *normal = false;
+    *explicit_normal = false;
 
     ck = xcb_get_property(wm->c, 0, win, wm->atoms.v[MING_ATOM_NET_WM_WINDOW_TYPE],
                           XCB_ATOM_ATOM, 0u, 1u);
@@ -1422,6 +1745,9 @@ static bool client_showing_desktop_exempt(ming_wm_t *wm, xcb_window_t win)
     }
     list = (xcb_atom_t *)xcb_get_property_value(rep);
     n = (uint32_t)xcb_get_property_value_length(rep) / 4u;
+    *normal = rep->type == XCB_ATOM_NONE ||
+        (rep->type == XCB_ATOM_ATOM && rep->format == 32 && n && list[0] == wm->atoms.v[MING_ATOM_NET_WM_WINDOW_TYPE_NORMAL]);
+    *explicit_normal = *normal && n == 1u && !rep->bytes_after;
     if (n > 0u) {
         /* 用原子名反查（ewmh_atom_name 是静态表），把 XID 变回契约里的名字，
          * 于是"哪些类型豁免"这条策略只存在于 showing-desktop.c 一处。 */
@@ -1437,7 +1763,47 @@ static bool client_showing_desktop_exempt(ming_wm_t *wm, xcb_window_t win)
     return exempt;
 }
 
-static void manage_window(ming_wm_t *wm, xcb_window_t win, bool map_now)
+/* ICCCM WM_STATE tracks iconification, not workspace visibility. */
+static void publish_icon_state(ming_wm_t *wm, const ming_client_t *cl)
+{
+    xcb_atom_t state = wm->atoms.v[MING_ATOM_WM_STATE];
+    uint32_t values[2] = { cl->hidden ? 3u : 1u, XCB_WINDOW_NONE };
+
+    xcb_change_property(wm->c, XCB_PROP_MODE_REPLACE, cl->win, state, state, 32u, 2u, values);
+}
+
+static bool client_visible_here(const ming_wm_t *wm, const ming_client_t *cl)
+{
+    return cl && cl->mapped && !cl->hidden && !cl->showing_desktop_hidden
+           && ming_workspace_should_show(cl->desktop, wm->current_desktop, cl->sticky);
+}
+
+static void present_motion(ming_wm_t *wm, ming_client_t *cl, ming_motion_kind_t kind)
+{
+    if (wm->minimal || !composite_is_active() || !cl->motion_normal || cl->agent_map_pending ||
+        cl->fullscreen || cl->showing_desktop_exempt || !client_visible_here(wm, cl)) {
+        return;
+    }
+    ming_rect_t icon = {0};
+    if (kind == MING_MOTION_MINIMIZE || kind == MING_MOTION_RESTORE) {
+        /* Only transitions to/from the taskbar need an icon lookup. Never
+         * query a withdrawn window, nor poll the X server for animation. */
+        xcb_get_property_cookie_t cookie = xcb_get_property(wm->c, 0, cl->win,
+            wm->atoms.v[MING_ATOM_NET_WM_ICON_GEOMETRY], XCB_ATOM_CARDINAL, 0u, 4u);
+        xcb_get_property_reply_t *reply = xcb_get_property_reply(wm->c, cookie, NULL);
+        if (reply && reply->format == 32 && reply->type == XCB_ATOM_CARDINAL &&
+            !reply->bytes_after && xcb_get_property_value_length(reply) == 16) {
+            uint32_t *values = xcb_get_property_value(reply);
+            icon = (ming_rect_t){(int32_t)values[0], (int32_t)values[1],
+                                 (int32_t)values[2], (int32_t)values[3]};
+        }
+        free(reply);
+    }
+    composite_transition(cl->frame ? cl->frame : cl->win, kind, client_monitor(wm, cl),
+                         &icon, wm->settings_path, cl->frame != XCB_NONE);
+}
+
+static void manage_window(ming_wm_t *wm, xcb_window_t win, bool map_now, bool iconic, bool initial)
 {
     ming_client_t *cl;
     xcb_get_geometry_cookie_t gck;
@@ -1459,6 +1825,7 @@ static void manage_window(ming_wm_t *wm, xcb_window_t win, bool map_now)
         return;
     }
     cl->win = win;
+    cl->hidden = iconic;
     /* 契约 §5.3：reparent 前坐标相对原父窗口，必须 translate 到 root 坐标 */
     {
         xcb_translate_coordinates_cookie_t tck =
@@ -1471,6 +1838,11 @@ static void manage_window(ming_wm_t *wm, xcb_window_t win, bool map_now)
     }
     cl->client_geom.w = grep->width  > 1 ? grep->width  : 200;
     cl->client_geom.h = grep->height > 1 ? grep->height : 100;
+    if (initial && wm->frame_stats) {
+        ming_rect_t raw = {grep->x, grep->y, grep->width, grep->height};
+        placement_trace(wm, win, "map", raw, grep->border_width);
+    }
+    initial = initial && grep->width > 1 && grep->height > 1 && !grep->border_width;
     cl->desktop = wm->new_window_primary ? 0u : wm->current_desktop;
     free(grep);
 
@@ -1487,12 +1859,18 @@ static void manage_window(ming_wm_t *wm, xcb_window_t win, bool map_now)
     ewmh_set_cardinal(wm->c, win, wm->atoms.v[MING_ATOM_NET_WM_DESKTOP], cl->desktop);
 
     cl->ping_supported = client_declares_ping(wm, win);
-    /* ICCCM 4.1.7（P0 焦点）：声明了 WM_TAKE_FOCUS 的客户端不能强设 input focus。
-     * 与 ping/delete 一样在 manage 时读一次（客户端不会中途改 WM_PROTOCOLS）。 */
+    /* As for ping/delete, cache the protocol advertised on map. */
     cl->take_focus_supported = client_declares_take_focus(wm, win);
     /* 契约 §2.9：DOCK / DESKTOP 窗口**不受**显示桌面影响（"只留桌面与 dock"）。
      * 与 ping/take_focus 同样在 manage 时读一次并缓存。 */
-    cl->showing_desktop_exempt = client_showing_desktop_exempt(wm, win);
+    xcb_get_property_cookie_t transient = xcb_get_property(
+        wm->c, 0, win, XCB_ATOM_WM_TRANSIENT_FOR, XCB_GET_PROPERTY_TYPE_ANY, 0, 1);
+    bool explicit_normal;
+    cl->showing_desktop_exempt = client_showing_desktop_exempt(wm, win, &cl->motion_normal,
+                                                               &explicit_normal);
+    xcb_get_property_reply_t *parent = xcb_get_property_reply(wm->c, transient, NULL);
+    cl->motion_normal = cl->motion_normal && parent && parent->type == XCB_ATOM_NONE;
+    free(parent);
 
     /* P1-7 契约 §9：按窗口**中心点**落在哪块屏决定归属（跨屏时以中心为准）；
      * 中心点都不在则取重叠面积最大的那块。必须在 decorate_and_map 之前算，
@@ -1511,7 +1889,9 @@ static void manage_window(ming_wm_t *wm, xcb_window_t win, bool map_now)
     }
     wm->client_count++;
 
-    decorate_and_map(wm, cl, map_now);
+    publish_icon_state(wm, cl);
+    if (initial && map_now && !iconic) { agent_prepare_map(wm, cl); }
+    decorate_and_map(wm, cl, map_now, initial);
     if (map_now) { titlebar_redraw(wm, cl); }
     /* 合成器：捕获 root 上的直接子窗口（SSD=frame / CSD=客户端）。 */
     {
@@ -1519,15 +1899,25 @@ static void manage_window(ming_wm_t *wm, xcb_window_t win, bool map_now)
         xcb_window_t top = tracked ? cl->frame : cl->win;
         ming_rect_t tr;
         client_top_rect(cl, &tr);
-        composite_track_window(wm->c, top, true);
+        /* Only a fresh borderless normal CSD has no reparent or frame
+         * extent to account for. Unknown types keep the original path. */
+        bool local_csd = initial && !tracked && explicit_normal && cl->motion_normal &&
+            !cl->agent_map_pending && !wm->showing_desktop && !wm->fullscreen_refcount &&
+            wm->monitor_count == 1u && wm->randr_available && client_visible_here(wm, cl) &&
+            !wm->monitor.x && !wm->monitor.y && wm->monitor.w == wm->screen->width_in_pixels &&
+            wm->monitor.h == wm->screen->height_in_pixels;
+        composite_track_window(wm->c, top, true, local_csd);
         composite_update_window(wm->c, top, &tr, cl->mapped, cl->fullscreen);
     }
+    if (initial && map_now && !iconic) { present_motion(wm, cl, MING_MOTION_OPEN); }
     publish_client_list(wm);
-    if (wm->active == XCB_WINDOW_NONE) {
-        /* 首个窗口成为焦点 → 走统一焦点路径（设 input focus / WM_TAKE_FOCUS +
-         * 按焦点色重画所有标题栏，DE-MING-2650 P0/P1-4）。
-         * 以前这里只改 wm->active，**从不设 input focus** —— 新窗口看着有
-         * 焦点色却打不进字。 */
+    if (iconic) {
+        publish_wm_state(wm, cl);
+    }
+    /* Keep an existing visible user's focus, but never let an unmapped
+     * helper capture the first application launch or its shortcuts. */
+    if (client_visible_here(wm, cl) && !cl->showing_desktop_exempt
+        && !cl->agent_map_pending && !client_visible_here(wm, find_client(wm, wm->active))) {
         focus_window(wm, cl);
     }
     printf("[ming-wm] manage 0x%08x frame=0x%08x geom=%dx%d+%d+%d ping=%s\n",
@@ -1564,13 +1954,10 @@ static void unmanage_window_from(ming_wm_t *wm, xcb_window_t win, const char *wh
         (void)ming_showing_desktop_set_remove(&wm->showing_desktop_wins, cl->win);
         cl->showing_desktop_hidden = false;
     }
-    /* 拖动中被销毁（应用崩溃 / 用户从别处关掉）：必须补一次 ungrab_pointer，
-     * 否则那个 grab 会挂到连接结束为止，整个桌面指针都点不动。
-     * 这种"漏 ungrab"是经典 WM 的死机级 bug，宁可多放一次。 */
-    if (cl->dragging) {
-        cl->dragging = false;
-        xcb_ungrab_pointer(wm->c, XCB_CURRENT_TIME);
-    }
+    /* A lost window cannot deliver the release or finish a keyboard move. */
+    finish_client_input(wm, cl);
+    /* Drop the named pixmap before clearing the frame XID. */
+    composite_track_window(wm->c, cl->frame ? cl->frame : cl->win, false, false);
     if (cl->frame != XCB_WINDOW_NONE) {
         /* 先置 NONE 再销毁：destroy 产生 DestroyNotify，不置 NONE 会二次 unmanage */
         xcb_window_t frame = cl->frame;
@@ -1588,26 +1975,15 @@ static void unmanage_window_from(ming_wm_t *wm, xcb_window_t win, const char *wh
         xcb_flush(wm->c);
         xcb_destroy_window(wm->c, frame);
     }
-    /* 合成器：释放捕获（离屏 pixmap / picture / damage）。 */
-    composite_track_window(wm->c, cl->frame != XCB_WINDOW_NONE ? cl->frame : cl->win,
-                           false);
     /* DE-MING-2650 P0：焦点窗口消失 → 把焦点交给剩下的第一个窗口，并且**真的**
      * 设 input focus（旧代码只改 wm->active，键盘焦点还留在已销毁的窗口上，
      * 之后整个桌面打不进字）。没有剩余窗口 → 焦点退回 PointerRoot（ICCCM
      * 的默认回退语义），绝不留一个悬空的 focus 指向已销毁的 XID。
      * 注意必须在 free(cl) 之前取好 fallback 指针。 */
     if (wm->active == cl->win) {
-        ming_client_t *fallback = wm->clients;
         xcb_window_t gone = cl->win;
 
-        wm->active = (fallback != NULL) ? fallback->win : XCB_WINDOW_NONE;
-        if (fallback != NULL) {
-            focus_window(wm, fallback);
-        } else {
-            xcb_set_input_focus(wm->c, XCB_INPUT_FOCUS_POINTER_ROOT, XCB_WINDOW_NONE,
-                                XCB_CURRENT_TIME);
-            publish_active(wm);
-        }
+        focus_fallback(wm);
         printf("[ming-wm] focus fallback 0x%08x -> 0x%08x\n", gone, wm->active);
         fflush(stdout);
     }
@@ -1670,19 +2046,6 @@ static void publish_allowed_actions(ming_wm_t *wm, ming_client_t *cl)
     ewmh_set_atom_list(wm->c, cl->win, wm->atoms.v[MING_ATOM_NET_WM_ALLOWED_ACTIONS], a, n);
 }
 
-/* 标题栏：关闭控件热区（frame 内坐标，避开 client 绝对坐标的 28px 偏移陷阱）。 */
-#define MING_TB_CLOSE_SIZE   20
-#define MING_TB_CLOSE_MARGIN  8
-
-static void titlebar_close_rect(ming_client_t *cl, ming_rect_t *out)
-{
-    out->w = MING_TB_CLOSE_SIZE;
-    out->h = MING_TB_CLOSE_SIZE;
-    out->x = MING_FRAME_LEFT + cl->client_geom.w + MING_FRAME_RIGHT
-             - MING_TB_CLOSE_MARGIN - MING_TB_CLOSE_SIZE;
-    out->y = (MING_FRAME_TOP - MING_TB_CLOSE_SIZE) / 2;
-}
-
 /* 契约 §6.1 + ICCCM 4.2.8（DE-MING-2650 P2-4）：关闭请求必须按客户端能力分派。
  *
  *   A) WM_PROTOCOLS 含 WM_DELETE_WINDOW → 发 ClientMessage，客户端自己保存退出。
@@ -1703,6 +2066,13 @@ static bool send_wm_delete(ming_wm_t *wm, ming_client_t *cl, uint32_t timestamp)
     }
     win = cl->win;
 
+    /* The server removes a reparented client's pixels from the frame
+     * before the WM sees UnmapNotify. Preserve just that surface once.
+     * This is never the signal to start a close transition. */
+    if (!wm->minimal && cl->frame && cl->motion_normal && !cl->fullscreen &&
+        !cl->agent_map_pending && !cl->showing_desktop_exempt && client_visible_here(wm, cl)) {
+        composite_prepare_close(cl->frame, wm->settings_path);
+    }
     if (!client_declares_delete(wm, win)) {
         /* ICCCM 4.2.8 最后手段：老式程序不认 WM_DELETE_WINDOW，只能杀连接。
          * 注意这会让客户端丢失未保存数据 —— 因此日志必须留痕（killed=1）。 */
@@ -1730,66 +2100,114 @@ static bool send_wm_delete(ming_wm_t *wm, ming_client_t *cl, uint32_t timestamp)
  * face 集合，所有窗口共用；NULL = 文字渲染不可用（标题栏只画背景与按钮）。 */
 static ming_text_renderer_t *g_title_text = NULL;
 
+static int titlebar_width(const ming_client_t *cl)
+{
+    return MING_FRAME_LEFT + cl->client_geom.w + MING_FRAME_RIGHT;
+}
+
+static jade_button titlebar_at(const ming_client_t *cl, int x, int y)
+{
+    if (cl->frame == XCB_NONE || cl->fullscreen) { return JADE_NONE; }
+    return jade_hit(jade, titlebar_width(cl), x, y);
+}
+
+/* Cache shared glyphs in host byte order (local X11). Only four shapes and
+ * six states. No per-window pixmaps, round trip or text layout on hover. */
+static void titlebar_buttons(ming_wm_t *wm, ming_client_t *cl, xcb_gcontext_t gc)
+{
+    static struct {
+        bool valid;
+        uint32_t pixels[JADE_MAX_SIZE * JADE_MAX_SIZE];
+    } cache[4][6];
+    int size = jade_size(jade);
+    bool active = wm->active == cl->win || cl->focused;
+    for (int i = JADE_CLOSE; i <= JADE_MIN; ++i) {
+        jade_button b = (jade_button)i;
+        bool restore = b == JADE_MAX && cl->maximized_h && cl->maximized_v;
+        int x = jade_x(jade, titlebar_width(cl), b);
+        int y = (jade.height - size) / 2;
+        bool over = b == cl->hover, down = b == cl->pressed;
+        int shape = restore ? 3 : i - 1;
+        int state = (active ? 3 : 0) + (over ? (down ? 2 : 1) : 0);
+        uint32_t *pixels = cache[shape][state].pixels;
+        if (x < 0) { continue; }
+        if (!cache[shape][state].valid) {
+            jade_render(jade, b, restore, active, over, down, pixels);
+            cache[shape][state].valid = true;
+        }
+        if (wm->screen->root_depth == 24 || wm->screen->root_depth == 32) {
+            xcb_put_image(wm->c, XCB_IMAGE_FORMAT_Z_PIXMAP, cl->frame, gc,
+                          size, size, x, y, 0, wm->screen->root_depth,
+                          size * size * 4, (const uint8_t *)pixels);
+        } else {
+            /* Unusual legacy depth: use the server's black and white pixels
+             * rather than assuming an RGB565 mask or row stride. */
+            uint32_t ink = jade.dark ? wm->screen->white_pixel : wm->screen->black_pixel;
+            uint32_t bg = jade.dark ? wm->screen->black_pixel : wm->screen->white_pixel;
+            xcb_rectangle_t rect = {x, y, size, size};
+            xcb_change_gc(wm->c, gc, XCB_GC_FOREGROUND, over ? &ink : &bg);
+            xcb_poly_fill_rectangle(wm->c, cl->frame, gc, 1, &rect);
+            xcb_change_gc(wm->c, gc, XCB_GC_FOREGROUND, over ? &bg : &ink);
+            int cx = x + size / 2, cy = y + size / 2 + (over && down);
+            if (b == JADE_MAX) {
+                xcb_rectangle_t box = {cx - 5, cy - 5, 10, 10};
+                xcb_poly_rectangle(wm->c, cl->frame, gc, 1, &box);
+                if (restore) {
+                    box.x -= 2; box.y += 2;
+                    xcb_poly_rectangle(wm->c, cl->frame, gc, 1, &box);
+                }
+            } else {
+                int d = b == JADE_MIN ? 0 : 5;
+                xcb_segment_t marks[] = {{cx-5,cy-d,cx+5,cy+d}, {cx-5,cy+d,cx+5,cy-d}};
+                xcb_poly_segment(wm->c, cl->frame, gc, 2, marks);
+            }
+        }
+    }
+}
+
+static void titlebar_pointer(ming_wm_t *wm, ming_client_t *cl, jade_button hover,
+                             jade_button pressed)
+{
+    if (cl->hover == hover && cl->pressed == pressed) { return; }
+    cl->hover = hover;
+    cl->pressed = pressed;
+    if (!cl->mapped || cl->frame == XCB_NONE || cl->fullscreen) { return; }
+    xcb_gcontext_t gc = xcb_generate_id(wm->c);
+    xcb_create_gc(wm->c, gc, cl->frame, 0, NULL);
+    titlebar_buttons(wm, cl, gc);
+    xcb_free_gc(wm->c, gc);
+    xcb_flush(wm->c);
+}
+
 static void titlebar_redraw(ming_wm_t *wm, ming_client_t *cl)
 {
-    xcb_gcontext_t gc;
-    ming_rect_t r;
-    uint32_t v;
-    xcb_rectangle_t bar, btn;
-
-    if (cl->frame == XCB_WINDOW_NONE) {
-        return;
+    if (cl->frame == XCB_NONE || cl->fullscreen) { return; }
+    bool active = wm->active == cl->win || cl->focused;
+    uint32_t bg = jade_surface(jade, active);
+    if (wm->screen->root_depth < 24) {
+        bg = jade.dark ? wm->screen->black_pixel : wm->screen->white_pixel;
     }
-    titlebar_close_rect(cl, &r);
-    gc = xcb_generate_id(wm->c);
-    v = 0x2e3440u;
-    xcb_create_gc(wm->c, gc, cl->frame, XCB_GC_FOREGROUND, &v);
-
-    bar.x = 0; bar.y = 0;
-    bar.width = (uint16_t)(MING_FRAME_LEFT + cl->client_geom.w + MING_FRAME_RIGHT);
-    bar.height = MING_FRAME_TOP;
+    xcb_rectangle_t bar = {0, 0, titlebar_width(cl), jade.height};
+    xcb_gcontext_t gc = xcb_generate_id(wm->c);
+    xcb_create_gc(wm->c, gc, cl->frame, XCB_GC_FOREGROUND, &bg);
     xcb_poly_fill_rectangle(wm->c, cl->frame, gc, 1, &bar);
-
-    v = cl->close_hover ? 0xbf616au : 0x88c0d0u;
-    xcb_change_gc(wm->c, gc, XCB_GC_FOREGROUND, &v);
-    btn.x = (int16_t)r.x; btn.y = (int16_t)r.y;
-    btn.width = (uint16_t)r.w; btn.height = (uint16_t)r.h;
-    xcb_poly_fill_rectangle(wm->c, cl->frame, gc, 1, &btn);
-
+    titlebar_buttons(wm, cl, gc);
     xcb_free_gc(wm->c, gc);
-
-    /* 标题文字：背景与关闭按钮画完再画，否则会被后面的 fill 覆盖。
-     * 宽度预算 = 标题栏宽 - 左内边距 - 关闭按钮 - 间隙；超长由
-     * ming_text_draw 内部截断加省略号，绝不溢出到按钮上。 */
     if (g_title_text != NULL) {
         char title[MING_TB_TITLE_MAX];
-        int32_t avail = (int32_t)bar.width - MING_TB_TEXT_PAD
-                        - MING_TB_CLOSE_MARGIN - MING_TB_CLOSE_SIZE - MING_TB_TEXT_GAP;
-
-        if (avail > 0
-            && ming_window_title(wm->c, cl->win,
-                                 wm->atoms.v[MING_ATOM_NET_WM_NAME],
-                                 wm->atoms.v[MING_ATOM_UTF8_STRING],
-                                 title, sizeof(title))) {
-            uint32_t colour = (wm->active == cl->win || cl->focused)
-                              ? MING_TB_TEXT_FOCUSED : MING_TB_TEXT_UNFOCUSED;
-            (void)ming_text_draw(g_title_text, cl->frame,
-                                 (int16_t)MING_TB_TEXT_PAD,
-                                 ming_text_baseline(g_title_text, MING_FRAME_TOP),
-                                 (uint32_t)avail, title, colour);
+        int avail = jade_x(jade, bar.width, JADE_MIN) - MING_TB_TEXT_PAD - MING_TB_TEXT_GAP;
+        if (avail > 0 && ming_window_title(wm->c, cl->win,
+                                            wm->atoms.v[MING_ATOM_NET_WM_NAME],
+                                            wm->atoms.v[MING_ATOM_UTF8_STRING],
+                                            title, sizeof(title))) {
+            (void)ming_text_draw(g_title_text, cl->frame, MING_TB_TEXT_PAD,
+                                 ming_text_baseline(g_title_text, jade.height),
+                                 (uint32_t)avail, title, jade_title(jade, active));
         }
     }
     xcb_flush(wm->c);
 }
 
-/* DE-MING-2650 P0：关闭控件的点击分派已并入 handle_pointer_press
- * （走 interact.c 的 ming_hit_test / ming_press_plan 单一决策点），
- * 原来的 titlebar_handle_button 只剩"判命中 + 关窗"两件事，被它取代。
- * 保留本注释而不是留一个死函数：死函数会被 -Werror=unused-function 拦下，
- * 而注释能解释"为什么这里少了一个函数"。 */
-
-/* 焦点变化后重画**所有**标题栏：焦点/非焦点用不同文字颜色，
- * 只重画新的焦点窗口会留下旧窗口的"看起来还是焦点"的假象。 */
 static void titlebar_redraw_all(ming_wm_t *wm)
 {
     ming_client_t *it;
@@ -1831,25 +2249,38 @@ static void raise_window(ming_wm_t *wm, ming_client_t *cl)
     xcb_configure_window(wm->c, top, XCB_CONFIG_WINDOW_STACK_MODE, &mode);
     /* 合成器：root 子窗口栈序变了 → 下一帧重建绘制序列（与 XRaiseWindow
      * 走同一条 Circulate/Configure 路径，这里显式通知更及时）。 */
-    composite_note_root_change();
+    composite_note_popup_change(top);
     publish_client_list(wm);
 }
 
-/* 设焦点窗口：更新 wm->active、_NET_ACTIVE_WINDOW、_NET_WM_STATE_FOCUSED，
- * 按 ICCCM 4.1.7 决定"强设 input focus"还是"发 WM_TAKE_FOCUS"，最后重画所有
- * 标题栏（焦点色 ≠ 非焦点色，只重画新焦点窗口会留下旧窗口的假焦点外观）。
- *
- * 注意 CSD 窗口（frame == NONE）：它自己就是顶层，没有标题栏可重画，
- * 但**焦点语义完全一样**（点击它也要变成 active）。 */
+/* Read at handoff: dialogs/toolkits can change InputHint after mapping.
+ * An unspecified hint preserves the legacy behavior for each protocol. */
+static bool client_accepts_direct_focus(ming_wm_t *wm, const ming_client_t *cl)
+{
+    xcb_get_property_reply_t *rep = xcb_get_property_reply(wm->c,
+        xcb_get_property(wm->c, 0, cl->win, XCB_ATOM_WM_HINTS, XCB_ATOM_WM_HINTS, 0, 2), NULL);
+    bool accepts = false;
+    if (rep && rep->type == XCB_NONE) {
+        accepts = !cl->take_focus_supported;
+    } else if (rep && rep->type == XCB_ATOM_WM_HINTS && rep->format == 32 &&
+               xcb_get_property_value_length(rep) == 8) {
+        uint32_t fields[2];
+        memcpy(fields, xcb_get_property_value(rep), sizeof(fields));
+        accepts = (fields[0] & 1u) ? fields[1] == 1u : !cl->take_focus_supported;
+    }
+    free(rep);
+    return accepts;
+}
+
+/* EWMH attention and actual keyboard focus can diverge. */
 static void focus_window(ming_wm_t *wm, ming_client_t *cl)
 {
     ming_focus_transition_t ft;
     ming_client_t *it;
+    xcb_window_t previous = wm->active;
 
-    if (cl == NULL) {
-        return;
-    }
-    ming_focus_transition(wm->active, cl->win, cl->take_focus_supported, &ft);
+    ming_focus_transition(wm->active, cl ? cl->win : XCB_WINDOW_NONE,
+                          cl && cl->take_focus_supported, &ft);
 
     /* 内部状态是唯一真相（契约 §3.0）：focused 标志按 active 重算，
      * _NET_WM_STATE 从它派生。 */
@@ -1860,104 +2291,111 @@ static void focus_window(ming_wm_t *wm, ming_client_t *cl)
             publish_wm_state(wm, it);
         }
     }
+    if (ft.changed) { finish_client_input(wm, find_client(wm, previous)); }
     wm->active = ft.active;
     publish_active(wm);
 
-    if (ft.mode == MING_FOCUS_SEND_TAKE_FOCUS) {
-        /* ICCCM 4.1.7：客户端声明了 WM_TAKE_FOCUS → 由它自己决定焦点落点。
-         * 时间戳用 XCB_CURRENT_TIME（无真实事件时间可用时 ICCCM 允许）。 */
+    if (cl == NULL) {
+        /* EWMH 没有活动窗口时发布 NONE，但 X11 的 focus 不能是 NONE。
+         * 第 2 个参数仅指定回退方式，第 3 个才是当前键盘焦点。 */
+        xcb_set_input_focus(wm->c, XCB_INPUT_FOCUS_POINTER_ROOT,
+                            XCB_INPUT_FOCUS_POINTER_ROOT, XCB_CURRENT_TIME);
+    } else if (ft.mode == MING_FOCUS_SEND_TAKE_FOCUS) {
         xcb_client_message_event_t tf;
-
         memset(&tf, 0, sizeof(tf));
         tf.response_type = XCB_CLIENT_MESSAGE;
         tf.format = 32u;
         tf.window = cl->win;
         tf.type = wm->atoms.v[MING_ATOM_WM_PROTOCOLS];
         tf.data.data32[0] = wm->atoms.v[MING_ATOM_WM_TAKE_FOCUS];
-        tf.data.data32[1] = XCB_CURRENT_TIME;
+        tf.data.data32[1] = wm->click_time;
+        /* A Locally Active Qt client may only relay WM_TAKE_FOCUS to a
+         * modal. Once it closes with RevertToNone, assist on a real click
+         * before ReplayPointer, even if EWMH already names this window. */
+        if (wm->click_time && !wm->keyboard_interaction_active && !wm->showing_desktop &&
+            !cl->showing_desktop_exempt && !cl->dragging && client_visible_here(wm, cl) &&
+            ming_click_focus_unowned(wm->c, wm->root) && client_accepts_direct_focus(wm, cl)) {
+            xcb_set_input_focus(wm->c, XCB_INPUT_FOCUS_POINTER_ROOT, cl->win, wm->click_time);
+        }
         xcb_send_event(wm->c, 0, cl->win, 0u, (const char *)&tf);
-    } else {
-        xcb_set_input_focus(wm->c, XCB_INPUT_FOCUS_POINTER_ROOT, cl->win,
-                            XCB_CURRENT_TIME);
+    } else if (client_accepts_direct_focus(wm, cl)) {
+        xcb_set_input_focus(wm->c, XCB_INPUT_FOCUS_POINTER_ROOT, cl->win, wm->click_time);
     }
     if (ft.changed) {
-        titlebar_redraw_all(wm);
+        /* 先把焦点交给应用，随后只为新旧焦点查标题、重绘文字。 */
+        xcb_flush(wm->c);
+        composite_focus_frame(cl && !cl->fullscreen ? cl->frame : XCB_NONE, wm->settings_path);
+        for (it = wm->clients; it != NULL; it = it->next) {
+            if (it->mapped && (it->win == previous || it->win == ft.active)) {
+                titlebar_redraw(wm, it);
+            }
+        }
     }
     xcb_flush(wm->c);
 }
 
-/* 拖动状态的起点。返回 false = 该窗口不允许拖动（最大化/全屏，见
- * ming_drag_allowed 的选择说明：禁止拖动，而不是先取消最大化）。
- *
- * ── 吸附的窗口是例外：先还原，再拖 ──────────────────────────────────
- * 见 ming_client_t.snap_zone 的注释。用户半屏吸附后想把它弄走，唯一的手势
- * 就是拖标题栏；而半屏会置 maximized_h 位（契约 §2.6 要求），
- * 使 ming_drag_allowed 返回 false → **窗口永远拖不动**。
- * 最大化还有"还原"按钮兜底，半屏没有任何按钮，所以这里必须特判：
- * 若 snap_zone != NONE，先 apply_snap(NONE) 恢复到吸附前的几何与尺寸，
- * 再用**恢复后**的 frame 重算拖动偏移 —— 这样指针仍抓在标题栏上，
- * 窗口尺寸变回原样后跟着指针走（与 Windows/GNOME 的手感一致）。 */
-static bool drag_begin(ming_wm_t *wm, ming_client_t *cl, int32_t pointer_root_x,
-                       int32_t pointer_root_y)
+/* Snapshot the ICCCM size constraints once, never query them per motion. */
+static void drag_size_hints(ming_wm_t *wm, ming_client_t *cl)
 {
-    ming_rect_t frame;
+    int32_t *h = cl->drag_hints;
+    memset(h, 0, sizeof(cl->drag_hints));
+    xcb_get_property_reply_t *r = xcb_get_property_reply(wm->c,
+        xcb_get_property(wm->c, 0, cl->win, XCB_ATOM_WM_NORMAL_HINTS,
+                         XCB_ATOM_WM_SIZE_HINTS, 0, 18), NULL);
+    if (r && r->format == 32 && r->type == XCB_ATOM_WM_SIZE_HINTS &&
+        xcb_get_property_value_length(r) >= 18 * 4) {
+        uint32_t *v = xcb_get_property_value(r);
+        const unsigned offsets[] = {5, 7, 15, 9};
+        const unsigned flags[] = {16, 32, 256, 64};
+        for (unsigned i = 0; i < 8; ++i) {
+            unsigned value = v[offsets[i / 2] + i % 2];
+            if ((v[0] & flags[i / 2]) && value <= INT16_MAX) { h[i] = (int32_t)value; }
+        }
+    }
+    free(r);
+}
 
-    if (cl == NULL || cl->frame == XCB_WINDOW_NONE) {
-        return false;       /* CSD 窗口没有我们画的标题栏，无从拖起 */
-    }
-    if (cl->snap_zone != MING_SNAP_NONE) {
-        apply_snap(wm, cl, MING_SNAP_NONE);
-        /* apply_snap 已把 client_geom 恢复成快照；frame 会在下面重新算。 */
-    }
-    if (!ming_drag_allowed(cl->maximized_v, cl->maximized_h, cl->fullscreen)) {
-        printf("[ming-wm] drag refused 0x%08x (maximized=%d/%d fullscreen=%d)\n",
-               cl->win, cl->maximized_h ? 1 : 0, cl->maximized_v ? 1 : 0,
-               cl->fullscreen ? 1 : 0);
-        fflush(stdout);
+static bool drag_begin(ming_wm_t *wm, ming_client_t *cl, int32_t x, int32_t y,
+                       unsigned direction)
+{
+    if (!client_visible_here(wm, cl) || cl->dragging || cl->fullscreen ||
+        cl->showing_desktop_exempt || wm->keyboard_interaction_active ||
+        direction > MING_POINTER_MOVE || (direction != MING_POINTER_MOVE &&
+        (cl->frame || cl->maximized_h || cl->maximized_v || cl->snap_zone != MING_SNAP_NONE))) {
         return false;
     }
-    frame = geometry_frame_rect(&cl->client_geom, MING_FRAME_LEFT, MING_FRAME_RIGHT,
-                                MING_FRAME_TOP, MING_FRAME_BOTTOM);
-    /* M7：把"用户原来的摆放位置"记成吸附的还原点。
-     *
-     * **必须在拖动开始前记**。真 X 实测踩过：第一版是在 apply_snap 里记的，
-     * 那时 frame 已经被 ming_drag_target 钳过 —— 拖到左边缘时 x 变成
-     * `0 - 201 + 48 = -153`，快照存成 `201x137+-98+288`，还原后窗口在屏幕外。
-     * 在这里记，拿到的一定是用户松手前自己摆的位置。 */
-    if (cl->snap_zone == MING_SNAP_NONE) {
-        cl->snap_saved_geom = frame;
-        cl->snap_saved_valid = true;
-    }
-    if (!ming_drag_begin(&frame, pointer_root_x, pointer_root_y,
-                         &cl->drag_dx, &cl->drag_dy)) {
+    ming_rect_t frame;
+    client_top_rect(cl, &frame);
+    if (!ming_drag_begin(&frame, x, y, &cl->drag_dx, &cl->drag_dy)) { return false; }
+    xcb_window_t top = cl->frame ? cl->frame : cl->win;
+    xcb_grab_pointer_cookie_t cookie = xcb_grab_pointer(wm->c, 0, top,
+        XCB_EVENT_MASK_BUTTON_RELEASE | XCB_EVENT_MASK_BUTTON_1_MOTION,
+        XCB_GRAB_MODE_ASYNC, XCB_GRAB_MODE_ASYNC, XCB_WINDOW_NONE, XCB_CURSOR_NONE, XCB_CURRENT_TIME);
+    /* A release can precede the handoff from GTK. Check the live button
+     * after the grab, so even that race cannot freeze the entire desktop. */
+    xcb_query_pointer_cookie_t query = xcb_query_pointer(wm->c, wm->root);
+    xcb_grab_pointer_reply_t *grab = xcb_grab_pointer_reply(wm->c, cookie, NULL);
+    xcb_query_pointer_reply_t *pointer = xcb_query_pointer_reply(wm->c, query, NULL);
+    bool acquired = grab && grab->status == XCB_GRAB_STATUS_SUCCESS;
+    free(grab);
+    if (!acquired || !pointer || !pointer->same_screen || !(pointer->mask & XCB_BUTTON_MASK_1) ||
+        (!cl->frame && pointer->child != top)) {
+        if (acquired) { xcb_ungrab_pointer(wm->c, XCB_CURRENT_TIME); }
+        free(pointer);
         return false;
     }
-    /* 主动指针 grab：拖动期间**必须**独占指针，否则指针一旦跑出 frame
-     * （用户快速拖动时窗口总比指针慢半拍），MotionNotify 就投给指针底下那个
-     * 窗口而不是我们 —— 拖动会在中途"卡住"，直到指针又回到窗口上。
-     * 经典 WM 全都这么做。这里用 Async 模式 + 只订 Motion/Button 事件：
-     * 不订 Pointer/Enter 事件（省流量），Async 保证不会因为我们处理慢而冻结指针。
-     * 失败（BadAccess，极少见）不致命：退化成"指针在窗口内才跟手"。 */
-    {
-        xcb_grab_pointer_cookie_t gck = xcb_grab_pointer(
-            wm->c, 0, cl->frame,
-            XCB_EVENT_MASK_BUTTON_RELEASE | XCB_EVENT_MASK_BUTTON_1_MOTION,
-            XCB_GRAB_MODE_ASYNC, XCB_GRAB_MODE_ASYNC,
-            XCB_WINDOW_NONE, XCB_CURSOR_NONE, XCB_CURRENT_TIME);
-        xcb_grab_pointer_reply_t *grep = xcb_grab_pointer_reply(wm->c, gck, NULL);
-        free(grep);     /* status 为 0（失败）时也照常进入拖动：退化行为可接受 */
-    }
+    cl->drag_x = x;
+    cl->drag_y = y;
+    cl->drag_origin = cl->client_geom;
+    cl->drag_direction = direction;
+    cl->drag_moved = false;
     cl->dragging = true;
+    if (direction != MING_POINTER_MOVE) { drag_size_hints(wm, cl); }
+    drag_motion(wm, cl, pointer->root_x, pointer->root_y);
+    free(pointer);
     return true;
 }
 
-/* 一次指针移动：把 frame 挪到"指针当前位置 − 固定偏移"，并同步 client_geom。
- *
- * 三条硬约束：
- *   ① 绝不做增量累加（X 会合并 MotionNotify，累加会永久丢失位移）；
- *   ② client_geom 必须一起更新 —— 它是 unmanage 时把客户端搬回 root 的落点、
- *      也是下一次 frame 矩形的输入；只改 frame 会让两套几何漂开；
- *   ③ 只发 X 请求，不在这里重画标题栏（位置变了但尺寸没变，内容无需重绘）。 */
 static void drag_motion(ming_wm_t *wm, ming_client_t *cl, int32_t pointer_root_x,
                         int32_t pointer_root_y)
 {
@@ -1965,28 +2403,85 @@ static void drag_motion(ming_wm_t *wm, ming_client_t *cl, int32_t pointer_root_x
     const ming_rect_t *mon;
     uint32_t pos[2];
 
-    if (cl == NULL || !cl->dragging || cl->frame == XCB_WINDOW_NONE) {
+    if (!cl || !cl->dragging) { return; }
+    int32_t dx = pointer_root_x - cl->drag_x, dy = pointer_root_y - cl->drag_y;
+    if (!cl->drag_moved && !ming_drag_threshold(dx, dy)) { return; }
+    if (cl->fullscreen || !client_visible_here(wm, cl) ||
+        (cl->drag_moved && (cl->maximized_v || cl->maximized_h))) {
+        cl->drag_moved = false;
+        finish_client_input(wm, cl);
         return;
     }
-    frame = geometry_frame_rect(&cl->client_geom, MING_FRAME_LEFT, MING_FRAME_RIGHT,
-                                MING_FRAME_TOP, MING_FRAME_BOTTOM);
-    /* 裁剪到窗口所在显示器（不是主显示器 —— 双屏下右屏窗口要能在右屏拖）。 */
+    if (!cl->drag_moved) {
+        composite_end_motion();
+        cl->drag_moved = true;
+        client_top_rect(cl, &frame);
+        int32_t old_width = frame.w;
+        if (cl->snap_zone != MING_SNAP_NONE) {
+            apply_snap(wm, cl, MING_SNAP_NONE);
+        } else if (cl->maximized_h || cl->maximized_v) {
+            if (cl->maximized_saved_geom.w <= 0 || cl->maximized_saved_geom.h <= 0) {
+                cl->drag_moved = false;
+                finish_client_input(wm, cl);
+                return;
+            }
+            cl->maximized_h = cl->maximized_v = false;
+            configure_client_rect(wm, cl, cl->maximized_saved_geom);
+            titlebar_redraw(wm, cl);
+            publish_wm_state(wm, cl);
+            publish_allowed_actions(wm, cl);
+        }
+        client_top_rect(cl, &frame);
+        cl->drag_dx = ming_restore_anchor(cl->drag_dx, old_width, frame.w);
+        if (cl->drag_dy >= frame.h) { cl->drag_dy = frame.h - 1; }
+        if (cl->drag_direction == MING_POINTER_MOVE) {
+            cl->snap_saved_geom = frame;
+            cl->snap_saved_valid = true;
+        }
+    }
+    if (cl->drag_direction != MING_POINTER_MOVE) {
+        int x = ming_resize_axis(cl->drag_direction, true);
+        int y = ming_resize_axis(cl->drag_direction, false);
+        ming_rect_t original = cl->drag_origin, next = original;
+        int32_t *h = cl->drag_hints;
+        next.w += x * dx;
+        next.h += y * dy;
+        geometry_apply_size_hints(&next.w, &next.h, h[0], h[1], h[2], h[3],
+                                  h[4], h[5], h[6], h[7], 0, 0, 0, 0);
+        if (!x) { next.w = original.w; }
+        if (!y) { next.h = original.h; }
+        if (next.w < 1 || next.h < 1 || next.w > INT16_MAX || next.h > INT16_MAX) { return; }
+        if (x < 0) { next.x += original.w - next.w; }
+        if (y < 0) { next.y += original.h - next.h; }
+        if (next.x < INT16_MIN || next.x > INT16_MAX || next.y < 0 || next.y > INT16_MAX) { return; }
+        configure_client_rect(wm, cl, next);
+        client_update_monitor(wm, cl);
+        return;
+    }
+    client_top_rect(cl, &frame);
+    /* Follow the pointer across a vertical seam too. Clamping to the old
+     * monitor permanently trapped the titlebar above/below the boundary. */
     mon = client_monitor(wm, cl);
+    ming_rect_t pointer = {pointer_root_x, pointer_root_y, 1, 1};
+    for (size_t i = 0; i < wm->monitor_count; ++i) {
+        if (ming_rect_center_in(&pointer, &wm->monitors[i])) {
+            mon = &wm->monitors[i];
+            break;
+        }
+    }
     ming_drag_target(frame.w, frame.h, cl->drag_dx, cl->drag_dy,
                      pointer_root_x, pointer_root_y, mon, &frame);
 
-    cl->client_geom.x = frame.x + (int32_t)MING_FRAME_LEFT;
-    cl->client_geom.y = frame.y + (int32_t)MING_FRAME_TOP;
+    int32_t left = cl->frame ? (int32_t)MING_FRAME_LEFT : 0;
+    int32_t top = cl->frame ? (int32_t)ming_frame_height : 0;
+    if (cl->client_geom.x == frame.x + left && cl->client_geom.y == frame.y + top) { return; }
+    cl->client_geom.x = frame.x + left;
+    cl->client_geom.y = frame.y + top;
     pos[0] = (uint32_t)frame.x;
     pos[1] = (uint32_t)frame.y;
-    xcb_configure_window(wm->c, cl->frame,
-                         XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y, pos);
-    {
-        ming_rect_t tr;
-
-        client_top_rect(cl, &tr);
-        composite_update_window(wm->c, cl->frame, &tr, cl->mapped, cl->fullscreen);
-    }
+    xcb_window_t surface = cl->frame ? cl->frame : cl->win;
+    xcb_configure_window(wm->c, surface, XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y, pos);
+    composite_update_window(wm->c, surface, &frame, cl->mapped, cl->fullscreen);
     client_update_monitor(wm, cl);      /* 可能被拖到另一块屏 */
 }
 
@@ -2000,7 +2495,7 @@ static void drag_motion(ming_wm_t *wm, ming_client_t *cl, int32_t pointer_root_x
 static bool handle_pointer_press(ming_wm_t *wm, ming_client_t *cl, bool from_client,
                                  int32_t px, int32_t py, int32_t root_x, int32_t root_y)
 {
-    ming_rect_t close_r;
+    jade_button button = JADE_NONE;
     ming_rect_t frame;
     ming_hit_t hit;
     ming_press_plan_t plan;
@@ -2010,21 +2505,19 @@ static bool handle_pointer_press(ming_wm_t *wm, ming_client_t *cl, bool from_cli
         return false;
     }
     frame = geometry_frame_rect(&cl->client_geom, MING_FRAME_LEFT, MING_FRAME_RIGHT,
-                                MING_FRAME_TOP, MING_FRAME_BOTTOM);
-    titlebar_close_rect(cl, &close_r);
+                                ming_frame_height, MING_FRAME_BOTTOM);
+    if (!from_client) { button = titlebar_at(cl, px, py); }
     if (from_client) {
-        hit = ming_hit_test_client_event(cl->frame != XCB_WINDOW_NONE, &close_r,
+        hit = ming_hit_test_client_event(cl->frame != XCB_WINDOW_NONE, NULL,
                                          frame.w, frame.h, px, py);
     } else {
-        hit = ming_hit_test(frame.w, frame.h, &close_r, px, py);
+        hit = button == JADE_CLOSE ? MING_HIT_CLOSE : ming_hit_test(frame.w, frame.h, NULL, px, py);
     }
-    /* 吸附的窗口**必须允许拖动**：drag_begin 会先 apply_snap(NONE) 还原，
-     * 再按恢复后的尺寸跟随指针（见 drag_begin 的说明）。
-     * 不加这一个条件，半屏窗口会永久拖不动 —— 而半屏没有"还原"按钮，
-     * 用户就再也拿不回来了。（真 X 实测发现的：第一版这里只调
-     * ming_drag_allowed，于是吸附后第二次拖动完全没触发。） */
-    can_drag = ming_drag_allowed(cl->maximized_v, cl->maximized_h, cl->fullscreen)
-               || (cl->snap_zone != MING_SNAP_NONE);
+    /* A click must not restore. Only crossing the drag threshold may
+     * leave a tiled or maximized state with a valid restore snapshot. */
+    can_drag = !cl->fullscreen && (ming_drag_allowed(cl->maximized_v, cl->maximized_h, false)
+               || cl->snap_zone != MING_SNAP_NONE || (cl->maximized_saved_geom.w > 0 &&
+                                                      cl->maximized_saved_geom.h > 0));
     ming_press_plan(hit, can_drag, &plan);
 
     /* ① raise（任何命中都要）—— 含客户区，这是"点哪都能把窗口提到前面"。 */
@@ -2035,17 +2528,14 @@ static bool handle_pointer_press(ming_wm_t *wm, ming_client_t *cl, bool from_cli
     if (plan.focus) {
         focus_window(wm, cl);
     }
-    /* ③ 关闭控件。 */
-    if (plan.close_click) {
-        bool graceful = send_wm_delete(wm, cl, XCB_CURRENT_TIME);
-        printf("[ming-wm] titlebar close clicked 0x%08x path=%s\n", cl->win,
-               graceful ? "wm-delete-window" : "kill-client");
-        fflush(stdout);
+    /* X11 holds an implicit grab through release. Leave the window alive
+     * until the primary button comes up over the original symbol. */
+    if (button != JADE_NONE) {
+        titlebar_pointer(wm, cl, button, button);
         return false;
     }
-    /* ④ 标题栏拖动（关闭控件不拖动：按住关闭按钮拖不是用户预期，且松手就关窗）。 */
     if (plan.begin_drag) {
-        (void)drag_begin(wm, cl, root_x, root_y);
+        (void)drag_begin(wm, cl, root_x, root_y, MING_POINTER_MOVE);
     }
     return plan.forward;
 }
@@ -2298,10 +2788,13 @@ static void workarea_recompute(ming_wm_t *wm)
     }
 
     for (it = wm->clients; it != NULL; it = it->next) {
-        if (!it->maximized_v && !it->maximized_h) {
-            continue;
+        if (it->snap_zone != MING_SNAP_NONE) {
+            /* Half-screen tiles expose a single maximize axis to apps.
+             * A menu or strut change must not stretch them to full width. */
+            apply_snap(wm, it, it->snap_zone);
+        } else if (it->maximized_v || it->maximized_h) {
+            apply_maximized(wm, it);
         }
-        apply_maximized(wm, it);
     }
     xcb_flush(wm->c);
 }
@@ -2366,6 +2859,7 @@ static bool monitors_refresh(ming_wm_t *wm)
             }
         }
     }
+    if (changed) { composite_invalidate_layout(); }
     memcpy(wm->monitors, fresh, n * sizeof(fresh[0]));
     wm->monitor_count = n;
     wm->monitor = wm->monitors[0];   /* EWMH 属性仍只看主显示器（ADR-04） */
@@ -2381,6 +2875,32 @@ static bool monitors_refresh(ming_wm_t *wm)
     return changed;
 }
 
+/* Root coordinates belong to the top-level window. A reparented client
+ * uses offsets within its frame, including (0,0) on a secondary monitor
+ * while fullscreen. Change position and size in the same request. */
+static void configure_client_rect(ming_wm_t *wm, ming_client_t *cl, ming_rect_t rect)
+{
+    const uint16_t mask = XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y
+                          | XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT;
+    uint32_t client[4] = { (uint32_t)rect.x, (uint32_t)rect.y,
+                           (uint32_t)rect.w, (uint32_t)rect.h };
+    ming_rect_t top;
+
+    cl->client_geom = rect;
+    cl->geometry_settled = true;
+    client_top_rect(cl, &top);
+    if (cl->frame != XCB_WINDOW_NONE) {
+        uint32_t frame[4] = { (uint32_t)top.x, (uint32_t)top.y,
+                              (uint32_t)top.w, (uint32_t)top.h };
+        xcb_configure_window(wm->c, cl->frame, mask, frame);
+        client[0] = (uint32_t)(rect.x - top.x);
+        client[1] = (uint32_t)(rect.y - top.y);
+    }
+    xcb_configure_window(wm->c, cl->win, mask, client);
+    composite_update_window(wm->c, cl->frame ? cl->frame : cl->win,
+                            &top, cl->mapped, cl->fullscreen);
+}
+
 /* 显示器布局变化后的几何重算（契约 §9 热插拔）。
  *
  * 关键：**已经全屏的窗口按新布局重新铺**，而不是让它保持旧矩形。
@@ -2388,6 +2908,7 @@ static bool monitors_refresh(ming_wm_t *wm)
  * 这正是任务书里"不要让已有的全屏窗口突然跨屏"要防的。 */
 static void monitors_apply_layout_change(ming_wm_t *wm)
 {
+    composite_end_motion();
     ming_client_t *it;
 
     for (it = wm->clients; it != NULL; it = it->next) {
@@ -2401,27 +2922,13 @@ static void monitors_apply_layout_change(ming_wm_t *wm)
             /* 全屏窗口：直接按新屏铺满。不重进 fullscreen_enter ——
              * 那会覆盖 saved_geom 快照（窗口退出全屏后就回不到原位置了）。 */
             ming_rect_t target = geometry_fullscreen_rect(mon);
-            uint32_t vals[4];
 
-            vals[0] = (uint32_t)target.x;
-            vals[1] = (uint32_t)target.y;
-            vals[2] = (uint32_t)target.w;
-            vals[3] = (uint32_t)target.h;
-            if (it->frame != XCB_WINDOW_NONE) {
-                xcb_configure_window(wm->c, it->frame,
-                                     XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y
-                                     | XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT,
-                                     vals);
-            }
-            xcb_configure_window(wm->c, it->win,
-                                 XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y
-                                 | XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, vals);
-            it->client_geom = target;
-            if (it->frame != XCB_WINDOW_NONE) {
-                composite_update_window(wm->c, it->frame, &target, it->mapped, true);
-            }
+            configure_client_rect(wm, it, target);
             printf("[ming-wm] monitors: refit fullscreen 0x%08x -> %dx%d+%d+%d\n",
                    it->win, target.w, target.h, target.x, target.y);
+        } else if (it->snap_zone != MING_SNAP_NONE) {
+            /* workarea_recollect below refits tiles using the new struts. */
+            continue;
         } else if (it->maximized_v || it->maximized_h) {
             /* 最大化窗口：按新屏重算（apply_maximized 内部取 client_monitor）。 */
             apply_maximized(wm, it);
@@ -2434,26 +2941,7 @@ static void monitors_apply_layout_change(ming_wm_t *wm)
             ming_rect_t clamped = geometry_clamp_to_screen(&it->client_geom, mon);
             if (clamped.x != it->client_geom.x || clamped.y != it->client_geom.y
                 || clamped.w != it->client_geom.w || clamped.h != it->client_geom.h) {
-                ming_rect_t fg;
-                uint32_t ff[4];
-                uint32_t cw[2];
-
-                it->client_geom = clamped;
-                fg = geometry_frame_rect(&it->client_geom, MING_FRAME_LEFT,
-                                         MING_FRAME_RIGHT, MING_FRAME_TOP,
-                                         MING_FRAME_BOTTOM);
-                ff[0] = (uint32_t)fg.x; ff[1] = (uint32_t)fg.y;
-                ff[2] = (uint32_t)fg.w; ff[3] = (uint32_t)fg.h;
-                if (it->frame != XCB_WINDOW_NONE) {
-                    xcb_configure_window(wm->c, it->frame,
-                                         XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y
-                                         | XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT,
-                                         ff);
-                }
-                cw[0] = (uint32_t)it->client_geom.w;
-                cw[1] = (uint32_t)it->client_geom.h;
-                xcb_configure_window(wm->c, it->win,
-                                     XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, cw);
+                configure_client_rect(wm, it, clamped);
                 printf("[ming-wm] monitors: clamp 0x%08x -> %dx%d+%d+%d\n",
                        it->win, it->client_geom.w, it->client_geom.h,
                        it->client_geom.x, it->client_geom.y);
@@ -2476,8 +2964,6 @@ static void fullscreen_enter(ming_wm_t *wm, ming_client_t *cl)
 {
     uint32_t extents_zero[4] = { 0u, 0u, 0u, 0u };
     ming_rect_t target;
-    uint32_t vals[4];
-    xcb_atom_t state;
 
     if (cl->fullscreen) {
         return;   /* §8.5：重复进入幂等，不覆盖快照 */
@@ -2485,7 +2971,6 @@ static void fullscreen_enter(ming_wm_t *wm, ming_client_t *cl)
     /* 1) 记录快照 */
     cl->saved_geom = cl->client_geom;
     cl->fullscreen = true;
-    cl->hidden = false;
 
     /* 2) 目标矩形 = **窗口所在显示器**的完整矩形（不扣 strut/dock）。
      * 契约 §8.3：只覆盖窗口所在的那一块屏，其它屏的窗口和 dock 不受影响。
@@ -2501,42 +2986,10 @@ static void fullscreen_enter(ming_wm_t *wm, ming_client_t *cl)
                            extents_zero, 4u);
 
     /* 5) 再改几何 */
-    vals[0] = (uint32_t)target.x;
-    vals[1] = (uint32_t)target.y;
-    vals[2] = (uint32_t)target.w;
-    vals[3] = (uint32_t)target.h;
-    if (cl->frame != XCB_WINDOW_NONE) {
-        xcb_configure_window(wm->c, cl->frame,
-                             XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y
-                             | XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, vals);
-        /* client 在 frame 内的位置也要归零：extents 已写 0，client 若还停在
-         * 旧的 (left, top) 偏移上，屏幕绝对坐标就会差 (1, 28)（实测 bug01），
-         * xwininfo 读出 1280x800+1+28 而不是 +0+0。
-         *
-         * P1-7 修正：client 此刻 reparent 在 frame 里，它的 x/y 是**相对 frame**
-         * 的。以前直接写屏幕绝对坐标是对的，只因为目标恒为 +0+0 —— 单屏下
-         * 两者恰好相等。多屏后右屏目标是 +1280+0，再写绝对坐标就会让 client
-         * 在 frame 内偏移 1280px（窗口内容跑到屏外）。正确值是 frame 内的 (0,0)：
-         * frame 已经在 target 位置，client 填满它。 */
-        {
-            uint32_t inner[2] = { 0u, 0u };
-            uint32_t size[2] = { (uint32_t)target.w, (uint32_t)target.h };
-            xcb_configure_window(wm->c, cl->win,
-                                 XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y, inner);
-            xcb_configure_window(wm->c, cl->win,
-                                 XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, size);
-        }
-    } else {
-        /* CSD：没有 frame，client 直接挂在 root 上 → 用屏幕绝对坐标。 */
-        xcb_configure_window(wm->c, cl->win,
-                             XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y
-                             | XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, vals);
-    }
-    cl->client_geom = target;
+    configure_client_rect(wm, cl, target);
 
-    /* 6) 最后写状态原子（整体替换） */
-    state = wm->atoms.v[MING_ATOM_NET_WM_STATE_FULLSCREEN];
-    ewmh_set_atom_list(wm->c, cl->win, wm->atoms.v[MING_ATOM_NET_WM_STATE], &state, 1u);
+    /* 6) 保留已有最大化和其他状态，不发布中间的单原子列表。 */
+    publish_wm_state(wm, cl);
 
     /* 7) _NET_WORKAREA 不变（契约明确要求） */
     /* 8) dock/顶栏引用计数 +1（M1：计数维护，SHELL 通知在 M2 接 D-Bus） */
@@ -2555,10 +3008,10 @@ static void fullscreen_enter(ming_wm_t *wm, ming_client_t *cl)
     /* 12) 焦点 + FULLSCREEN_GRACE（grace 由 mapped_at_ms 之后的 ping 判定跳过） */
     wm->active = cl->win;
     publish_active(wm);
+    composite_focus_frame(XCB_NONE, NULL);
     titlebar_redraw_all(wm);   /* 焦点颜色跟着变（全屏窗口无标题栏，其余要重画） */
     /* 契约 §8.2 步骤 9：全屏窗口跳过装饰 → 合成器切直接 blit 路径。
      * 全屏时 frame 与 client 同矩形（extents=0）。 */
-    composite_update_window(wm->c, cl->frame, &target, cl->mapped, true);
     composite_notify_fullscreen(true);
     printf("[ming-wm] fullscreen enter 0x%08x -> %dx%d+%d+%d refcount=%u\n",
            cl->win, target.w, target.h, target.x, target.y, wm->fullscreen_refcount);
@@ -2568,46 +3021,19 @@ static void fullscreen_enter(ming_wm_t *wm, ming_client_t *cl)
 /* 契约 §8.4：9 步退出序列，顺序不可交换。 */
 static void fullscreen_leave(ming_wm_t *wm, ming_client_t *cl)
 {
-    uint32_t vals[4];
-
     if (!cl->fullscreen) {
         return;
     }
     /* 1) 先从状态里移除 FULLSCREEN */
-    ewmh_set_atom_list(wm->c, cl->win, wm->atoms.v[MING_ATOM_NET_WM_STATE], NULL, 0u);
     cl->fullscreen = false;
+    publish_wm_state(wm, cl);
 
     /* 2) 恢复 frame extents（必须在 resize 之前） */
     ewmh_set_cardinal_list(wm->c, cl->win, wm->atoms.v[MING_ATOM_NET_FRAME_EXTENTS],
                            cl->saved_extents, 4u);
 
     /* 3) 恢复几何 */
-    vals[0] = (uint32_t)cl->saved_geom.x;
-    vals[1] = (uint32_t)cl->saved_geom.y;
-    vals[2] = (uint32_t)cl->saved_geom.w;
-    vals[3] = (uint32_t)cl->saved_geom.h;
-    if (cl->frame != XCB_WINDOW_NONE) {
-        xcb_configure_window(wm->c, cl->frame,
-                             XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y
-                             | XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, vals);
-        /* client 仍在 frame 里 → 位置是**相对 frame**的。frame 已按 saved_geom
-         * 摆好，client 回到 frame 内的装饰偏移 (left, top)，尺寸取 saved_geom。
-         * （以前这里写屏幕绝对坐标，单屏 +0+0 时恰好蒙对，多屏就错位。） */
-        {
-            uint32_t inner[2] = { (uint32_t)MING_FRAME_LEFT, (uint32_t)MING_FRAME_TOP };
-            uint32_t size[2] = { (uint32_t)cl->saved_geom.w, (uint32_t)cl->saved_geom.h };
-            xcb_configure_window(wm->c, cl->win,
-                                 XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y, inner);
-            xcb_configure_window(wm->c, cl->win,
-                                 XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, size);
-        }
-    } else {
-        /* CSD：client 挂在 root 上 → 屏幕绝对坐标。 */
-        xcb_configure_window(wm->c, cl->win,
-                             XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y
-                             | XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, vals);
-    }
-    cl->client_geom = cl->saved_geom;
+    configure_client_rect(wm, cl, cl->saved_geom);
     /* 退出全屏后归属可能变了（窗口回到别的屏上）→ 重算。 */
     client_update_monitor(wm, cl);
 
@@ -2627,12 +3053,8 @@ static void fullscreen_leave(ming_wm_t *wm, ming_client_t *cl)
         wm->fullscreen_refcount--;
     }
     /* 契约 §8.4 步骤 8：恢复合成器装饰（回到 alpha 合成路径）。 */
-    if (cl->frame != XCB_WINDOW_NONE) {
-        ming_rect_t tr;
-        client_top_rect(cl, &tr);
-        composite_update_window(wm->c, cl->frame, &tr, cl->mapped, false);
-    }
-    composite_notify_fullscreen(false);
+    composite_notify_fullscreen(wm->fullscreen_refcount != 0u);
+    if (wm->active == cl->win) { composite_focus_frame(cl->frame, wm->settings_path); }
     printf("[ming-wm] fullscreen leave 0x%08x -> %dx%d+%d+%d refcount=%u\n",
            cl->win, cl->saved_geom.w, cl->saved_geom.h,
            cl->saved_geom.x, cl->saved_geom.y, wm->fullscreen_refcount);
@@ -2661,11 +3083,8 @@ static void apply_maximized(ming_wm_t *wm, ming_client_t *cl)
     ming_rect_t screen;
     ming_rect_t area;
     ming_rect_t want;
-    ming_rect_t fg;
-    uint32_t ff[4];
-    uint32_t cw[2];
 
-    if (!cl->maximized_v && !cl->maximized_h) {
+    if (cl->fullscreen || (!cl->maximized_v && !cl->maximized_h)) {
         return;
     }
     /* 该显示器扣除相交 strut 后的可用矩形（主屏 == wm->workarea）。 */
@@ -2693,8 +3112,8 @@ static void apply_maximized(ming_wm_t *wm, ming_client_t *cl)
             want.w -= (int32_t)(MING_FRAME_LEFT + MING_FRAME_RIGHT);
         }
         if (cl->maximized_v) {
-            want.y = mon->y + (int32_t)MING_FRAME_TOP;
-            want.h -= (int32_t)(MING_FRAME_TOP + MING_FRAME_BOTTOM);
+            want.y = mon->y + (int32_t)ming_frame_height;
+            want.h -= (int32_t)(ming_frame_height + MING_FRAME_BOTTOM);
         }
     } else {
         /* CSD：没有 frame，client 自己就是顶层 → 直接用显示器矩形。 */
@@ -2704,26 +3123,8 @@ static void apply_maximized(ming_wm_t *wm, ming_client_t *cl)
     if (want.w < 1) { want.w = 1; }
     if (want.h < 1) { want.h = 1; }
 
-    cl->client_geom = want;
-    fg = geometry_frame_rect(&cl->client_geom, MING_FRAME_LEFT, MING_FRAME_RIGHT,
-                             MING_FRAME_TOP, MING_FRAME_BOTTOM);
-    ff[0] = (uint32_t)fg.x; ff[1] = (uint32_t)fg.y;
-    ff[2] = (uint32_t)fg.w; ff[3] = (uint32_t)fg.h;
-    if (cl->frame != XCB_WINDOW_NONE) {
-        xcb_configure_window(wm->c, cl->frame,
-                             XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y
-                             | XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, ff);
-    }
-    cw[0] = (uint32_t)cl->client_geom.w;
-    cw[1] = (uint32_t)cl->client_geom.h;
-    xcb_configure_window(wm->c, cl->win,
-                         XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, cw);
-    if (cl->frame != XCB_WINDOW_NONE) {
-        ming_rect_t tr;
-        client_top_rect(cl, &tr);
-        composite_update_window(wm->c, cl->frame, &tr, cl->mapped, cl->fullscreen);
-        titlebar_redraw(wm, cl);
-    }
+    configure_client_rect(wm, cl, want);
+    titlebar_redraw(wm, cl);
     printf("[ming-wm] maximize 0x%08x mon=%d -> %dx%d+%d+%d (h=%d v=%d)\n",
            cl->win, cl->monitor_index, cl->client_geom.w, cl->client_geom.h,
            cl->client_geom.x, cl->client_geom.y,
@@ -2734,30 +3135,8 @@ static void apply_maximized(ming_wm_t *wm, ming_client_t *cl)
 /* 退出最大化：恢复快照（契约 §3：状态与几何必须一起回滚）。 */
 static void unmaximize(ming_wm_t *wm, ming_client_t *cl)
 {
-    ming_rect_t fg;
-    uint32_t ff[4];
-    uint32_t cw[2];
-
-    cl->client_geom = cl->maximized_saved_geom;
-    fg = geometry_frame_rect(&cl->client_geom, MING_FRAME_LEFT, MING_FRAME_RIGHT,
-                             MING_FRAME_TOP, MING_FRAME_BOTTOM);
-    ff[0] = (uint32_t)fg.x; ff[1] = (uint32_t)fg.y;
-    ff[2] = (uint32_t)fg.w; ff[3] = (uint32_t)fg.h;
-    if (cl->frame != XCB_WINDOW_NONE) {
-        xcb_configure_window(wm->c, cl->frame,
-                             XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y
-                             | XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, ff);
-    }
-    cw[0] = (uint32_t)cl->client_geom.w;
-    cw[1] = (uint32_t)cl->client_geom.h;
-    xcb_configure_window(wm->c, cl->win,
-                         XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, cw);
-    if (cl->frame != XCB_WINDOW_NONE) {
-        ming_rect_t tr;
-        client_top_rect(cl, &tr);
-        composite_update_window(wm->c, cl->frame, &tr, cl->mapped, cl->fullscreen);
-        titlebar_redraw(wm, cl);
-    }
+    configure_client_rect(wm, cl, cl->maximized_saved_geom);
+    titlebar_redraw(wm, cl);
     client_update_monitor(wm, cl);
     printf("[ming-wm] unmaximize 0x%08x -> %dx%d+%d+%d\n", cl->win,
            cl->client_geom.w, cl->client_geom.h, cl->client_geom.x, cl->client_geom.y);
@@ -2801,8 +3180,6 @@ static void apply_snap(ming_wm_t *wm, ming_client_t *cl, ming_snap_zone_t zone)
     ming_rect_t area;
     ming_rect_t cur_frame;
     ming_rect_t want;
-    uint32_t ff[4];
-    uint32_t cw[2];
     bool st_v = false;
     bool st_h = false;
     bool was_snapped;
@@ -2834,9 +3211,9 @@ static void apply_snap(ming_wm_t *wm, ming_client_t *cl, ming_snap_zone_t zone)
     mon = client_monitor(wm, cl);
     area = ming_strut_workarea(&wm->struts, &screen, mon);
 
-    cur_frame = geometry_frame_rect(&cl->client_geom, MING_FRAME_LEFT,
-                                    MING_FRAME_RIGHT, MING_FRAME_TOP,
-                                    MING_FRAME_BOTTOM);
+    /* CSD has no extents. Adding them to its restore snapshot makes it
+     * drift up and grow on every tile/restore cycle. */
+    client_top_rect(cl, &cur_frame);
 
     if (zone == MING_SNAP_NONE) {
         if (!was_snapped) {
@@ -2875,9 +3252,9 @@ static void apply_snap(ming_wm_t *wm, ming_client_t *cl, ming_snap_zone_t zone)
      * CSD 窗口没有 frame，client 就是顶层，直接用 want。 */
     if (cl->frame != XCB_WINDOW_NONE) {
         cl->client_geom.x = want.x + (int32_t)MING_FRAME_LEFT;
-        cl->client_geom.y = want.y + (int32_t)MING_FRAME_TOP;
+        cl->client_geom.y = want.y + (int32_t)ming_frame_height;
         cl->client_geom.w = want.w - (int32_t)(MING_FRAME_LEFT + MING_FRAME_RIGHT);
-        cl->client_geom.h = want.h - (int32_t)(MING_FRAME_TOP + MING_FRAME_BOTTOM);
+        cl->client_geom.h = want.h - (int32_t)(ming_frame_height + MING_FRAME_BOTTOM);
     } else {
         cl->client_geom = want;
     }
@@ -2890,29 +3267,10 @@ static void apply_snap(ming_wm_t *wm, ming_client_t *cl, ming_snap_zone_t zone)
     cl->maximized_h = st_h;
     cl->snap_zone = zone;
 
-    cl->geometry_settled = true;
-    cur_frame = geometry_frame_rect(&cl->client_geom, MING_FRAME_LEFT,
-                                    MING_FRAME_RIGHT, MING_FRAME_TOP,
-                                    MING_FRAME_BOTTOM);
-    ff[0] = (uint32_t)cur_frame.x; ff[1] = (uint32_t)cur_frame.y;
-    ff[2] = (uint32_t)cur_frame.w; ff[3] = (uint32_t)cur_frame.h;
-    if (cl->frame != XCB_WINDOW_NONE) {
-        xcb_configure_window(wm->c, cl->frame,
-                             XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y
-                             | XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, ff);
-    }
-    cw[0] = (uint32_t)cl->client_geom.w;
-    cw[1] = (uint32_t)cl->client_geom.h;
-    xcb_configure_window(wm->c, cl->win,
-                         XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, cw);
-
-    if (cl->frame != XCB_WINDOW_NONE) {
-        ming_rect_t tr;
-
-        client_top_rect(cl, &tr);
-        composite_update_window(wm->c, cl->frame, &tr, cl->mapped, cl->fullscreen);
-        titlebar_redraw(wm, cl);        /* 最大化样式不同，要重画 */
-    }
+    /* Move as well as resize CSD windows; synchronize the compositor too. */
+    configure_client_rect(wm, cl, cl->client_geom);
+    client_top_rect(cl, &cur_frame);
+    titlebar_redraw(wm, cl);
     client_update_monitor(wm, cl);
     /* 状态位变了要重发 _NET_WM_STATE（契约 §3.0：内部状态是唯一真相，
      * 属性单向派生 —— 不重发的话应用看不到 MAXIMIZED_HORZ，排版不重排）。 */
@@ -2935,6 +3293,11 @@ static void wm_ping_sweep(ming_wm_t *wm)
     ming_client_t *it;
     uint64_t now = now_ms();
     uint32_t inflight = 0u;
+    /* 每一轮检查都要读 WM_CLASS。短于心跳周期的事件流不必反复同步查询。 */
+    if (now < wm->next_ping_sweep_ms) {
+        return;
+    }
+    wm->next_ping_sweep_ms = now + 250u;
     bool grab = input_grab_active();
 
     for (it = wm->clients; it != NULL; it = it->next) {
@@ -2967,6 +3330,7 @@ static void wm_ping_sweep(ming_wm_t *wm)
                 fflush(stdout);
             } else if (p.state == MING_PING_HUNG) {
                 /* 契约 §7.5 规则 4：永不自动 kill */
+                ewmh_set_cardinal(wm->c, it->win, wm->atoms.v[MING_ATOM_MING_WM_HUNG], 1u);
                 printf("[ming-wm] ping hung 0x%08x (user decides; never auto-kill)\n", it->win);
                 fflush(stdout);
             }
@@ -2978,8 +3342,8 @@ static void wm_ping_sweep(ming_wm_t *wm)
             ev.format = 32u;
             ev.window = it->win;
             ev.type = wm->atoms.v[MING_ATOM_WM_PROTOCOLS];
-            ev.data.data32[0] = (uint32_t)now;
-            ev.data.data32[1] = wm->atoms.v[MING_ATOM_NET_WM_PING];
+            ev.data.data32[0] = wm->atoms.v[MING_ATOM_NET_WM_PING];
+            ev.data.data32[1] = (uint32_t)now;
             ev.data.data32[2] = it->win;
             xcb_send_event(wm->c, 0, it->win, 0u, (const char *)&ev);
             it->ping_inflight = true;
@@ -2991,6 +3355,57 @@ static void wm_ping_sweep(ming_wm_t *wm)
 }
 
 /* ------------------------------------------------------------ 事件处理 */
+
+/* Changing workspace or iconifying must also stop painting the frame.
+ * A remap creates a new composite pixmap even when its size is unchanged. */
+static void set_client_visible(ming_wm_t *wm, ming_client_t *cl, bool visible)
+{
+    xcb_window_t top = cl->frame ? cl->frame : cl->win;
+    ming_rect_t rect;
+
+    if (visible) {
+        if (cl->frame) {
+            xcb_map_window(wm->c, cl->win);
+        }
+        xcb_map_window(wm->c, top);
+    } else {
+        finish_client_input(wm, cl);
+        cl->pressed = cl->hover = JADE_NONE;
+        cl->ignore_unmap_self = true;
+        xcb_unmap_window(wm->c, top);
+        if (cl->frame && cl->hidden) {
+            /* An iconic client can request restoration with MapWindow. */
+            xcb_unmap_window(wm->c, cl->win);
+        }
+    }
+    cl->mapped = visible;
+    client_top_rect(cl, &rect);
+    composite_update_window(wm->c, top, &rect, visible, cl->fullscreen);
+}
+
+static void minimize_client(ming_wm_t *wm, ming_client_t *cl)
+{
+    if (!cl || cl->hidden || !cl->mapped || cl->showing_desktop_exempt) {
+        return;
+    }
+    present_motion(wm, cl, MING_MOTION_MINIMIZE);
+    cl->hidden = true;
+    set_client_visible(wm, cl, false);
+    publish_icon_state(wm, cl);
+    publish_wm_state(wm, cl);
+    if (wm->active == cl->win) {
+        focus_fallback(wm);
+    }
+}
+
+static void restore_client(ming_wm_t *wm, ming_client_t *cl)
+{
+    cl->hidden = false;
+    set_client_visible(wm, cl, true);
+    present_motion(wm, cl, MING_MOTION_RESTORE);
+    publish_icon_state(wm, cl);
+    publish_wm_state(wm, cl);
+}
 
 static void handle_map_request(ming_wm_t *wm, xcb_map_request_event_t *ev)
 {
@@ -3032,16 +3447,21 @@ static void handle_map_request(ming_wm_t *wm, xcb_map_request_event_t *ev)
      * 静默丢弃，窗口就永久不可见（旧行为的实际后果）。
      * 正确做法：已管理 → 只重新 map 它自己的窗口树，不重建 frame。 */
     if (cl != NULL) {
-        if (cl->frame != XCB_WINDOW_NONE) {
-            xcb_map_window(wm->c, cl->frame);
+        if (!ming_workspace_should_show(cl->desktop, wm->current_desktop, cl->sticky)) {
+            return;
         }
-        xcb_map_window(wm->c, cl->win);
-        xcb_flush(wm->c);
-        if (!cl->mapped) {
-            cl->mapped = true;
-            composite_update_window(wm->c,
-                                    cl->frame != XCB_WINDOW_NONE ? cl->frame : cl->win,
-                                    &cl->client_geom, true, cl->fullscreen);
+        if (!cl->mapped && cl->win == ev->window && !(ev->response_type & 0x80u)) {
+            agent_prepare_map(wm, cl);
+            agent_stack_before_map(wm, cl);
+        }
+        if (cl->hidden) {
+            restore_client(wm, cl);
+            if (!cl->agent_map_pending) {
+                raise_window(wm, cl);
+                focus_window(wm, cl);
+            }
+        } else {
+            set_client_visible(wm, cl, true);
         }
         /* 抖动计数只在 unmap 侧做（一次 unmap 就是一轮抖动），这里不计数：
          * 否则"unmap + remap"会被算成 2，一轮就触发，正常程序的一次隐藏
@@ -3051,11 +3471,35 @@ static void handle_map_request(ming_wm_t *wm, xcb_map_request_event_t *ev)
         workarea_recollect(wm);
         return;
     }
-    manage_window(wm, ev->window, true);
+    manage_window(wm, ev->window, true, false, !(ev->response_type & 0x80u));
     /* DE-MING-2650 P0：manage 之后重算 workarea。新窗口自己可能是 dock
      * （DOCK 类型不走 manage，但 NORMAL 窗口也可能设 strut），更重要的是
      * "root 子树变了"这件事必须有统一的收口点，而不是散落在各事件分支。 */
     workarea_recollect(wm);
+}
+
+/* ICCCM 4.1.5: when the WM refuses a ConfigureRequest there is no real
+ * ConfigureNotify. A client waiting for it may stop resizing or repainting. */
+static void confirm_client_geometry(ming_wm_t *wm, const ming_client_t *cl,
+                                    const xcb_configure_request_event_t *request)
+{
+    /* SendEvent always consumes 32 bytes, even for a shorter XCB struct. */
+    union {
+        char wire[32];
+        xcb_configure_notify_event_t notify;
+    } event = {0};
+    uint16_t border = (request->value_mask & XCB_CONFIG_WINDOW_BORDER_WIDTH)
+                      ? request->border_width : 0u;
+
+    event.notify.response_type = XCB_CONFIGURE_NOTIFY;
+    event.notify.event = event.notify.window = cl->win;
+    event.notify.x = (int16_t)(cl->client_geom.x - border);
+    event.notify.y = (int16_t)(cl->client_geom.y - border);
+    event.notify.width = (uint16_t)cl->client_geom.w;
+    event.notify.height = (uint16_t)cl->client_geom.h;
+    event.notify.border_width = border;
+    xcb_send_event(wm->c, 0, cl->win, XCB_EVENT_MASK_STRUCTURE_NOTIFY,
+                   event.wire);
 }
 
 static void handle_configure_request(ming_wm_t *wm, xcb_configure_request_event_t *ev)
@@ -3064,6 +3508,10 @@ static void handle_configure_request(ming_wm_t *wm, xcb_configure_request_event_
     uint32_t vals[7];
     uint16_t mask = 0u;
     unsigned n = 0u;
+    if (wm->frame_stats && (!cl || !cl->frame)) {
+        ming_rect_t raw = {ev->x, ev->y, ev->width, ev->height};
+        placement_trace(wm, ev->window, "request", raw, ev->value_mask);
+    }
 
     /* 契约 §4.1 D1（--minimal）：几何照做、叠放一律拒绝。
      * 分诊逻辑在 minimal.c（纯逻辑，可单测）：哪个字段满足、哪个字段拒绝、
@@ -3103,36 +3551,16 @@ static void handle_configure_request(ming_wm_t *wm, xcb_configure_request_event_
         xcb_configure_window(wm->c, ev->window, mask, vals);
         return;
     }
-    /* 契约 §8.3：全屏期间忽略 restack/几何请求（全屏独占显示器） */
-    if (cl->fullscreen) {
+    if (cl->fullscreen || (cl->maximized_h && cl->maximized_v)) {
+        confirm_client_geometry(wm, cl, ev);
         return;
     }
-    /* 契约：reparent 后客户端会发一次 ConfigureRequest 报告它的真实尺寸。
-     * 这一次我们接受并标记 settled，但**不**主动反向 configure 它，
-     * 否则形成 655x606 ↔ 975x846 的几何震荡（实测 xfce4-terminal）。 */
-    if (!cl->geometry_settled) {
-        if (ev->value_mask & XCB_CONFIG_WINDOW_WIDTH) {
-            cl->client_geom.w = (int32_t)ev->width;
-        }
-        if (ev->value_mask & XCB_CONFIG_WINDOW_HEIGHT) {
-            cl->client_geom.h = (int32_t)ev->height;
-        }
+    /* A reparented client may report its preferred size as it settles.
+     * If we keep its real size, the restore snapshot must keep that size too.
+     * CSD windows are never reparented: process their first resize normally. */
+    if (!cl->geometry_settled && cl->frame != XCB_WINDOW_NONE) {
         cl->geometry_settled = true;
-        /* 只同步 frame 尺寸，不动客户端 */
-        if (cl->frame != XCB_WINDOW_NONE) {
-            ming_rect_t fg = geometry_frame_rect(&cl->client_geom, MING_FRAME_LEFT,
-                                                 MING_FRAME_RIGHT, MING_FRAME_TOP,
-                                                 MING_FRAME_BOTTOM);
-            uint32_t ff[2] = { (uint32_t)fg.w, (uint32_t)fg.h };
-            xcb_configure_window(wm->c, cl->frame,
-                                 XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, ff);
-            titlebar_redraw(wm, cl);
-        }
-        if (cl->frame != XCB_WINDOW_NONE) {
-            ming_rect_t tr;
-            client_top_rect(cl, &tr);
-            composite_update_window(wm->c, cl->frame, &tr, cl->mapped, cl->fullscreen);
-        }
+        confirm_client_geometry(wm, cl, ev);
         return;
     }
     /* 受管窗口：只改尺寸（位置由 WM 决定），并重算外框 */
@@ -3176,29 +3604,11 @@ static void handle_configure_request(ming_wm_t *wm, xcb_configure_request_event_
                                                       wm->monitor_count);
         }
         want = geometry_clamp_to_screen(&want, client_monitor(wm, cl));
-        cl->client_geom = want;
-        {
-            uint32_t fv[4] = { (uint32_t)cl->client_geom.x, (uint32_t)cl->client_geom.y,
-                               (uint32_t)cl->client_geom.w, (uint32_t)cl->client_geom.h };
-            ming_rect_t fg = geometry_frame_rect(&cl->client_geom,
-                                                 MING_FRAME_LEFT, MING_FRAME_RIGHT,
-                                                 MING_FRAME_TOP, MING_FRAME_BOTTOM);
-            uint32_t ff[4] = { (uint32_t)fg.x, (uint32_t)fg.y,
-                               (uint32_t)fg.w, (uint32_t)fg.h };
-            if (cl->frame != XCB_WINDOW_NONE) {
-                xcb_configure_window(wm->c, cl->frame,
-                                     XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y
-                                     | XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, ff);
-            }
-            xcb_configure_window(wm->c, cl->win,
-                                 XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, fv + 2);
-            if (cl->frame != XCB_WINDOW_NONE) {
-                ming_rect_t tr;
-                client_top_rect(cl, &tr);
-                composite_update_window(wm->c, cl->frame, &tr,
-                                        cl->mapped, cl->fullscreen);
-            }
+        if (want.w == cl->client_geom.w && want.h == cl->client_geom.h) {
+            confirm_client_geometry(wm, cl, ev);
+            return;
         }
+        configure_client_rect(wm, cl, want);
     }
 }
 
@@ -3213,6 +3623,7 @@ static void handle_wm_state_request(ming_wm_t *wm, xcb_client_message_event_t *e
     int i;
 
     if (cl == NULL) { return; }
+    const bool was_max = cl->maximized_v || cl->maximized_h;
     req[0] = ev->data.data32[1];
     req[1] = ev->data.data32[2];
 
@@ -3225,7 +3636,7 @@ static void handle_wm_state_request(ming_wm_t *wm, xcb_client_message_event_t *e
         else if (req[i] == wm->atoms.v[MING_ATOM_NET_WM_STATE_SHADED]) { tgt[i] = &cl->shaded; }
         else if (req[i] == wm->atoms.v[MING_ATOM_NET_WM_STATE_SKIP_TASKBAR]) { tgt[i] = &cl->skip_taskbar; }
         else if (req[i] == wm->atoms.v[MING_ATOM_NET_WM_STATE_SKIP_PAGER]) { tgt[i] = &cl->skip_pager; }
-        else if (req[i] == wm->atoms.v[MING_ATOM_NET_WM_STATE_HIDDEN]) { tgt[i] = &cl->hidden; }
+        /* HIDDEN is WM-owned. Iconification uses WM_CHANGE_STATE. */
         else if (req[i] == wm->atoms.v[MING_ATOM_NET_WM_STATE_ABOVE]) { tgt[i] = &cl->above; }
         else if (req[i] == wm->atoms.v[MING_ATOM_NET_WM_STATE_BELOW]) { tgt[i] = &cl->below; }
         else if (req[i] == wm->atoms.v[MING_ATOM_NET_WM_STATE_DEMANDS_ATTENTION]) { tgt[i] = &cl->demands_attention; }
@@ -3239,13 +3650,13 @@ static void handle_wm_state_request(ming_wm_t *wm, xcb_client_message_event_t *e
         want[i] = (action == 1u) ? true : (action == 0u ? false : !*tgt[i]);
     }
     for (i = 0; i < 2; i++) {
+        if (cl->fullscreen && (tgt[i] == &cl->maximized_v || tgt[i] == &cl->maximized_h)) { continue; }
         if (tgt[i] != NULL) { *tgt[i] = want[i]; }
     }
     /* P1-7：最大化必须真的改几何（以前只翻状态位，窗口尺寸不变 —— 双屏下
      * 这条路径等于什么都没做）。先拍快照再应用；退出时回滚。
      * 全屏优先：全屏期间忽略最大化请求（契约 §8.5 状态互斥）。 */
     {
-        bool was_max = (cl->maximized_v || cl->maximized_h);
         bool now_max = (cl->maximized_v || cl->maximized_h);
 
         if (!cl->fullscreen) {
@@ -3280,12 +3691,18 @@ static void handle_ping_reply(ming_wm_t *wm, xcb_client_message_event_t *ev)
 {
     ming_client_t *cl;
 
-    if (ev->data.data32[1] != wm->atoms.v[MING_ATOM_NET_WM_PING]) {
+    /* EWMH 6.1: WM_PROTOCOLS is returned to the root window. Match
+     * both the original client and the outstanding request timestamp. */
+    if (ev->format != 32 || ev->data.data32[0] != wm->atoms.v[MING_ATOM_NET_WM_PING]) {
         return;
     }
-    cl = find_client(wm, ev->window);
-    if (cl == NULL) {
+    cl = find_client(wm, ev->data.data32[2]);
+    if (cl == NULL || !cl->ping_supported || !cl->ping_inflight ||
+        ev->data.data32[1] != (uint32_t)cl->ping_sent_ms) {
         return;
+    }
+    if (cl->ping_missed) {
+        xcb_delete_property(wm->c, cl->win, wm->atoms.v[MING_ATOM_MING_WM_HUNG]);
     }
     cl->ping_inflight = false;
     cl->ping_ever_replied = true;
@@ -3347,20 +3764,53 @@ static void handle_client_message(ming_wm_t *wm, xcb_client_message_event_t *ev)
         return;
     }
 
-    if (ev->type == wm->atoms.v[MING_ATOM_NET_WM_STATE]) {
+    if (ev->type == wm->atoms.v[MING_ATOM_WM_CHANGE_STATE]) {
+        if (ev->format == 32 && ev->data.data32[0] == 3u) {
+            minimize_client(wm, find_client(wm, ev->window));
+        }
+    } else if (ev->type == wm->atoms.v[MING_ATOM_NET_WM_STATE]) {
         handle_wm_state_request(wm, ev);
-    } else if (ev->type == wm->atoms.v[MING_ATOM_NET_WM_PING]) {
+    } else if (ev->type == wm->atoms.v[MING_ATOM_WM_PROTOCOLS] &&
+               ev->data.data32[0] == wm->atoms.v[MING_ATOM_NET_WM_PING]) {
         handle_ping_reply(wm, ev);
     } else if (ev->type == wm->atoms.v[MING_ATOM_NET_ACTIVE_WINDOW]) {
         ming_client_t *cl = find_client(wm, ev->window);
         if (cl != NULL) {
+            if (!ming_workspace_should_show(cl->desktop, wm->current_desktop, cl->sticky)) {
+                /* Only a pager action may take the user to another workspace. */
+                if (ev->data.data32[0] != 2u || cl->desktop >= wm->ndesktops) {
+                    return;
+                }
+                switch_workspace(wm, cl->desktop);
+            }
+            if (cl->hidden) {
+                restore_client(wm, cl);
+            }
+            if (!cl->mapped || cl->showing_desktop_hidden) {
+                return;
+            }
             /* P0：外部请求激活（面板点任务栏、wmctrl -a）走**同一条**焦点路径 ——
-             * 含 WM_TAKE_FOCUS 分派与 _NET_WM_STATE_FOCUSED 派生。以前这里
-             * 无条件强设 input focus，对声明 WM_TAKE_FOCUS 的客户端是错的。
+             * 含 WM_TAKE_FOCUS 分派与 _NET_WM_STATE_FOCUSED 派生。不将外部请求当作真实点击。
              * 按 EWMH 惯例同时 raise（用户点任务栏的语义就是"把它拿到前面"）。 */
             raise_window(wm, cl);
             focus_window(wm, cl);
         }
+    } else if (ev->type == wm->atoms.v[MING_ATOM_NET_WM_MOVERESIZE]) {
+        /* A toolkit chooses its draggable header/resize grips. Never infer
+         * a titlebar from client pixels or take a grab from a message alone. */
+        ming_client_t *cl = find_client(wm, ev->window);
+        if (!cl || cl->frame || ev->format != 32 || cl->win != ev->window) { return; }
+        unsigned direction = ev->data.data32[2];
+        if (direction == MING_POINTER_CANCEL) {
+            if (cl->dragging) { finish_client_input(wm, cl); }
+            return;
+        }
+        if (wm->press_client != cl->win || wm->active != cl->win || cl->agent_map_pending ||
+            ev->data.data32[3] != 1 || ev->data.data32[4] > 2 || direction > MING_POINTER_MOVE) {
+            return;
+        }
+        wm->press_client = XCB_WINDOW_NONE;
+        (void)drag_begin(wm, cl, wm->press_x, wm->press_y, direction);
     } else if (ev->type == wm->atoms.v[MING_ATOM_NET_MOVERESIZE_WINDOW]) {
         ming_client_t *cl = find_client(wm, ev->window);
         if (cl != NULL && !cl->fullscreen && !cl->maximized_v && !cl->maximized_h) {
@@ -3370,21 +3820,17 @@ static void handle_client_message(ming_wm_t *wm, xcb_client_message_event_t *ev)
             if (fl & (1u << 9))  { want.y = (int32_t)ev->data.data32[2]; }
             if (fl & (1u << 10)) { want.w = (int32_t)ev->data.data32[3]; }
             if (fl & (1u << 11)) { want.h = (int32_t)ev->data.data32[4]; }
-            cl->client_geom = want;
-            if (cl->frame != XCB_WINDOW_NONE) {
-                ming_rect_t fg = geometry_frame_rect(&want, MING_FRAME_LEFT, MING_FRAME_RIGHT,
-                                                     MING_FRAME_TOP, MING_FRAME_BOTTOM);
-                uint32_t ff[4] = { (uint32_t)fg.x, (uint32_t)fg.y,
-                                   (uint32_t)fg.w, (uint32_t)fg.h };
-                xcb_configure_window(wm->c, cl->frame,
-                                     XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y
-                                     | XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, ff);
-                xcb_configure_window(wm->c, cl->win,
-                                     XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, ff + 2);
-                titlebar_redraw(wm, cl);
-                composite_update_window(wm->c, cl->frame, &fg,
-                                        cl->mapped, cl->fullscreen);
+            placement_trace(wm, cl->win, "move", want, fl);
+            /* A later fullscreen restore uses this geometry, so the
+             * server and the cached client rect must move together. */
+            if (want.w < 1 || want.h < 1 || want.w > UINT16_MAX || want.h > UINT16_MAX
+                || want.x < INT16_MIN || want.x > INT16_MAX
+                || want.y < INT16_MIN || want.y > INT16_MAX) {
+                return;
             }
+            configure_client_rect(wm, cl, want);
+            client_update_monitor(wm, cl);
+            titlebar_redraw(wm, cl);
         }
     } else if (ev->type == wm->atoms.v[MING_ATOM_NET_CLOSE_WINDOW]) {
         ming_client_t *cl = find_client(wm, ev->window);
@@ -3399,7 +3845,11 @@ static void handle_client_message(ming_wm_t *wm, xcb_client_message_event_t *ev)
     } else if (ev->type == wm->atoms.v[MING_ATOM_NET_REQUEST_FRAME_EXTENTS]) {
         /* 契约 §5.12：必须响应未映射窗口，同步写 */
         uint32_t extents[4] = { MING_FRAME_LEFT, MING_FRAME_RIGHT,
-                                MING_FRAME_TOP, MING_FRAME_BOTTOM };
+                                ming_frame_height, MING_FRAME_BOTTOM };
+        ming_client_t *target = find_client(wm, ev->window);
+        if (target ? (target->fullscreen || !target->frame) : client_is_csd(wm, ev->window)) {
+            memset(extents, 0, sizeof(extents));
+        }
         ewmh_set_cardinal_list(wm->c, ev->window,
                                wm->atoms.v[MING_ATOM_NET_FRAME_EXTENTS], extents, 4u);
         xcb_flush(wm->c);
@@ -3470,6 +3920,7 @@ static void handle_client_message(ming_wm_t *wm, xcb_client_message_event_t *ev)
 /* M7 补齐契约键位表时新增的键符（X11 keysymdef.h 的固定值）。
  * 都是 ASCII / 标准功能键，不随键盘布局变。 */
 #define MING_KEYSYM_F4        0xffc1u
+#define MING_KEYSYM_F10       0xffc7u
 #define MING_KEYSYM_F11       0xffc8u
 #define MING_KEYSYM_F7        0xffc4u
 #define MING_KEYSYM_F8        0xffc5u
@@ -3482,6 +3933,7 @@ static void handle_client_message(ming_wm_t *wm, xcb_client_message_event_t *ev)
 #define MING_KEYSYM_A         0x0061u
 #define MING_KEYSYM_D         0x0064u
 #define MING_KEYSYM_H         0x0068u
+#define MING_KEYSYM_V         0x0076u
 #define MING_KEYSYM_L         0x006cu
 /* M7：契约 `:467` launcher.toggle 的**裸 <Super>**。
  * X11 只有左右两个 Super 键符（没有"任意 Super"）—— 两个都要抓，
@@ -3501,6 +3953,7 @@ typedef enum {
     MING_WMKEY_SNAP_LEFT = 0,
     MING_WMKEY_SNAP_RIGHT,
     MING_WMKEY_MAXIMIZE,      /* 契约 window.maximize：最大化/还原 */
+    MING_WMKEY_MAXIMIZE_ALT,
     MING_WMKEY_RESTORE,       /* 未在契约表内，作为还原的对称键 */
     MING_WMKEY_CYCLE,         /* 契约 `:490` window.cycle：Alt+Tab */
     MING_WMKEY_CYCLE_REVERSE, /* 契约 `:491` window.cycle_reverse：Shift+Alt+Tab */
@@ -3543,6 +3996,7 @@ typedef enum {
     MING_WMKEY_LAUNCHER_TOGGLE,   /* :467 launcher.toggle     <Super>       */
     MING_WMKEY_LAUNCHER_SEARCH,   /* :468 launcher.search     <Super>space  */
     MING_WMKEY_SHOW_DESKTOP,      /* :469 shell.show_desktop  <Super>d      */
+    MING_WMKEY_CLIPBOARD_HISTORY,
     MING_WMKEY_TOGGLE_DOCK,       /* :470 shell.toggle_dock   <Super>h      */
 
     /* ---- 会话动作：同样只转达（锁屏/关机/注销/挂起 属 ming-session）---- */
@@ -3598,6 +4052,7 @@ static const ming_wmkey_t k_wmkeys[MING_WMKEY_COUNT] = {
     [MING_WMKEY_SNAP_LEFT]     = { MING_KEYSYM_LEFT,  "window.snap_left",     "<Super>Left",      MING_KEY_SUPER },
     [MING_WMKEY_SNAP_RIGHT]    = { MING_KEYSYM_RIGHT, "window.snap_right",    "<Super>Right",     MING_KEY_SUPER },
     [MING_WMKEY_MAXIMIZE]      = { MING_KEYSYM_UP,    "window.maximize",     "<Super>Up",        MING_KEY_SUPER },
+    [MING_WMKEY_MAXIMIZE_ALT]  = { MING_KEYSYM_F10,   "window.maximize",     "<Alt>F10",         MING_KEY_ALT },
     [MING_WMKEY_RESTORE]       = { MING_KEYSYM_DOWN,  "window.snap_restore", "<Super>Down",      MING_KEY_SUPER },
     [MING_WMKEY_CYCLE]         = { MING_KEYSYM_TAB,   "window.cycle",        "<Alt>Tab",         MING_KEY_ALT   },
     [MING_WMKEY_CYCLE_REVERSE] = { MING_KEYSYM_TAB,   "window.cycle_reverse", "<Shift><Alt>Tab", MING_KEY_ALT | XCB_MOD_MASK_SHIFT },
@@ -3651,6 +4106,7 @@ static const ming_wmkey_t k_wmkeys[MING_WMKEY_COUNT] = {
     /* ---- 外壳动作：WM 只把动作名递给 shell，不自己执行 ---- */
     [MING_WMKEY_LAUNCHER_SEARCH] = { MING_KEYSYM_SPACE, "launcher.search",    "<Super>space", MING_KEY_SUPER },
     [MING_WMKEY_SHOW_DESKTOP]    = { MING_KEYSYM_D,     "shell.show_desktop", "<Super>d",     MING_KEY_SUPER },
+    [MING_WMKEY_CLIPBOARD_HISTORY] = { MING_KEYSYM_V, "shell.clipboard_history", "<Super>v", MING_KEY_SUPER },
     [MING_WMKEY_TOGGLE_DOCK]     = { MING_KEYSYM_H,     "shell.toggle_dock",  "<Super>h",     MING_KEY_SUPER },
 
     /* ---- 会话动作 ---- */
@@ -4048,12 +4504,8 @@ static void grab_wm_keys(ming_wm_t *wm)
            grabbed, failed, (int)MING_WMKEY_COUNT);
     fflush(stdout);
 
-    /* ---- XF86 媒体键（M7）----
-     *
-     * **不带任何修饰键、也不带 NumLock 变体** —— XF86 键在 keysym 层面
-     * 就已经是最终形态，没有大小写/NumLock 二义性（那四个变体是给
-     * "Super + 字母/箭头"这种会受布局与锁键影响的组合准备的）。
-     * 只 grab 0 修饰；用户按住 Super 再按音量键不是本功能要覆盖的场景。 */
+    /* X11 的被动 grab 精确匹配修饰位。NumLock / CapsLock 打开时
+     * 媒体键的 keysym 不变，但仍需抓取对应的锁键组合。 */
     osd_request_init();
     {
         int osd_grabbed = 0;
@@ -4074,20 +4526,22 @@ static void grab_wm_keys(ming_wm_t *wm)
                 continue;
             }
             g_osdkey_keycode[j] = kc;
-            err = xcb_request_check(
-                wm->c,
-                xcb_grab_key_checked(wm->c, 0, wm->root, 0u, kc,
-                                     XCB_GRAB_MODE_ASYNC,
-                                     XCB_GRAB_MODE_ASYNC));
-            if (err != NULL) {
-                printf("[ming-wm] keybind %s: grab 失败 error_code=%u%s\n",
-                       k_osdkeys[j].accel, (unsigned)err->error_code,
-                       (err->error_code == 10u) ? " (BadAccess: 被其它客户端占用)"
-                                                : "");
-                free(err);
-                osd_failed++;
-            } else {
-                osd_grabbed++;
+            for (v = 0u; v < nvar; v++) {
+                err = xcb_request_check(wm->c,
+                        xcb_grab_key_checked(wm->c, 0, wm->root,
+                                             (uint16_t)variant[v], kc,
+                                             XCB_GRAB_MODE_ASYNC,
+                                             XCB_GRAB_MODE_ASYNC));
+                if (err != NULL) {
+                    printf("[ming-wm] keybind %s: grab 失败 mods=0x%02x error_code=%u%s\n",
+                           k_osdkeys[j].accel, (unsigned)variant[v],
+                           (unsigned)err->error_code,
+                           err->error_code == 10u ? " (BadAccess: 被其它客户端占用)" : "");
+                    free(err);
+                    osd_failed++;
+                } else {
+                    osd_grabbed++;
+                }
             }
         }
         printf("[ming-wm] osd-keys: %d 个 grab 成功，%d 个失败（%d 个动作）；"
@@ -4167,6 +4621,19 @@ static bool cycle_eligible(const ming_wm_t *wm, const ming_client_t *cl)
                                       cl->sticky) != 0;
 }
 
+/* 关闭窗口、移到其他工作区、切换到空工作区都需要真正移交键盘焦点。 */
+static void focus_fallback(ming_wm_t *wm)
+{
+    ming_client_t *it;
+
+    for (it = wm->clients; it != NULL; it = it->next) {
+        if (cycle_eligible(wm, it) && !it->showing_desktop_exempt) {
+            break;
+        }
+    }
+    focus_window(wm, it);
+}
+
 /* Alt+Tab / Shift+Alt+Tab：把焦点移到"下一个"可切窗口并 raise。
  *
  * 遍历顺序用 `wm->clients`（= manage 序 = `_NET_CLIENT_LIST` 序），
@@ -4174,7 +4641,7 @@ static bool cycle_eligible(const ming_wm_t *wm, const ming_client_t *cl)
  * 在两个窗口之间来回跳"（当前窗口被 raise 到顶，下一个永远是同一个）。 */
 static void cycle_windows(ming_wm_t *wm, bool reverse)
 {
-    bool eligible[MING_WM_MAX_CLIENTS];
+    bool eligible[MING_WM_MAX_CLIENTS] = { false };
     ming_client_t *ordered[MING_WM_MAX_CLIENTS];
     ming_client_t *it;
     size_t n = 0u;
@@ -4235,15 +4702,12 @@ static void switch_workspace(ming_wm_t *wm, uint32_t target)
         return;
     }
 
+    composite_end_motion();
     /* 1) 藏掉旧区里不属于新区的窗口。sticky 的留着。 */
     for (it = wm->clients; it != NULL; it = it->next) {
         if (!ming_workspace_should_show(it->desktop, target, it->sticky)) {
             if (it->mapped) {
-                /* 标记"这条 unmap 是我发的"，避免被 csd_note_flicker 误判。 */
-                it->ignore_unmap_self = true;
-                xcb_unmap_window(wm->c, it->frame != XCB_WINDOW_NONE
-                                            ? it->frame : it->win);
-                it->mapped = false;
+                set_client_visible(wm, it, false);
                 hid++;
             }
         }
@@ -4256,10 +4720,8 @@ static void switch_workspace(ming_wm_t *wm, uint32_t target)
     /* 3) 显示新区里的窗口（原来的 unmap 导致 mapped == false）。 */
     for (it = wm->clients; it != NULL; it = it->next) {
         if (ming_workspace_should_show(it->desktop, target, it->sticky)
-            && !it->mapped) {
-            xcb_map_window(wm->c, it->frame != XCB_WINDOW_NONE
-                                        ? it->frame : it->win);
-            it->mapped = true;
+            && !it->hidden && !it->mapped) {
+            set_client_visible(wm, it, true);
             shown++;
         }
     }
@@ -4269,14 +4731,7 @@ static void switch_workspace(ming_wm_t *wm, uint32_t target)
     {
         ming_client_t *cur = find_client(wm, wm->active);
         if (cur == NULL || !cycle_eligible(wm, cur)) {
-            ming_client_t *first = NULL;
-            for (it = wm->clients; it != NULL; it = it->next) {
-                if (cycle_eligible(wm, it)) {
-                    first = it;
-                    break;
-                }
-            }
-            focus_window(wm, first);   /* NULL 也接受：表示"无焦点" */
+            focus_fallback(wm);
         }
     }
 
@@ -4303,7 +4758,6 @@ static void move_client_to_workspace(ming_wm_t *wm, ming_client_t *cl,
 {
     xcb_atom_t prop;
     uint32_t val;
-    xcb_window_t w;
 
     if (cl == NULL) {
         return;
@@ -4328,22 +4782,16 @@ static void move_client_to_workspace(ming_wm_t *wm, ming_client_t *cl,
     }
 
     /* 立刻同步显隐（对偶于 switch_workspace 的第 1/3 步）。 */
-    w = (cl->frame != XCB_WINDOW_NONE) ? cl->frame : cl->win;
     if (ming_workspace_should_show(target, wm->current_desktop, cl->sticky)) {
-        if (!cl->mapped) {
-            xcb_map_window(wm->c, w);
-            cl->mapped = true;
+        if (!cl->mapped && !cl->hidden) {
+            set_client_visible(wm, cl, true);
         }
     } else if (cl->mapped) {
-        /* 标记"这条 unmap 是我发的" —— 与 switch_workspace 同款，
-         * 否则 csd_note_flicker 会把它当成客户端闪断。 */
-        cl->ignore_unmap_self = true;
-        xcb_unmap_window(wm->c, w);
-        cl->mapped = false;
+        set_client_visible(wm, cl, false);
         /* 被移走的窗口如果正有焦点，焦点必须交出去 —— 否则键盘输入会
          * 打进一个已 unmap 的窗口（用户看起来像"键盘坏了"）。 */
         if (wm->active == cl->win) {
-            focus_window(wm, NULL);
+            focus_fallback(wm);
         }
     }
 
@@ -4390,31 +4838,6 @@ static void toggle_fullscreen(ming_wm_t *wm, ming_client_t *cl)
     post_wm_state(wm, cl, 2u, fs, XCB_ATOM_NONE);
     printf("[ming-wm] fullscreen: win=0x%08x -> %s\n", cl->win,
            cl->fullscreen ? "fullscreen" : "normal");
-    fflush(stdout);
-}
-
-/* `window.minimize`：最小化（ICCCM 的 WM_CHANGE_STATE → IconicState）。
- *
- * 为什么走 WM_CHANGE_STATE 而不是自己 unmap：ICCCM 4.1.4 规定最小化必须让
- * **客户端知道**（它要保存"我曾被最小化"的状态，有些程序把它当暂停信号）。
- * 直接 unmap 客户端会以为是"被切走"，恢复时行为不一样。 */
-static void minimize_client(ming_wm_t *wm, ming_client_t *cl)
-{
-    xcb_client_message_event_t ev;
-
-    if (cl == NULL) {
-        return;
-    }
-    memset(&ev, 0, sizeof(ev));
-    ev.response_type = XCB_CLIENT_MESSAGE;
-    ev.format = 32u;
-    ev.window = cl->win;
-    ev.type = wm->atoms.v[MING_ATOM_WM_CHANGE_STATE];
-    ev.data.data32[0] = 3u;                 /* IconicState */
-    xcb_send_event(wm->c, 0, cl->win, 0u, (const char *)&ev);
-    xcb_flush(wm->c);
-    printf("[ming-wm] minimize: win=0x%08x -> WM_CHANGE_STATE(IconicState)\n",
-           cl->win);
     fflush(stdout);
 }
 
@@ -4529,7 +4952,7 @@ static void keyboard_interaction_configure(ming_wm_t *wm, ming_client_t *cl)
     uint32_t cv[4];
 
     frame = geometry_frame_rect(&cl->client_geom, MING_FRAME_LEFT, MING_FRAME_RIGHT,
-                                MING_FRAME_TOP, MING_FRAME_BOTTOM);
+                                ming_frame_height, MING_FRAME_BOTTOM);
     if (cl->frame != XCB_WINDOW_NONE) {
         fv[0] = (uint32_t)frame.x;
         fv[1] = (uint32_t)frame.y;
@@ -4689,6 +5112,7 @@ static void wmkey_dispatch(ming_wm_t *wm, ming_client_t *cl,
     case MING_WMKEY_SNAP_RIGHT:
         apply_snap(wm, cl, MING_SNAP_RIGHT);
         break;
+    case MING_WMKEY_MAXIMIZE_ALT:
     case MING_WMKEY_MAXIMIZE:
         /* 契约 :486 `window.maximize` = 最大化/还原。
          *
@@ -4697,9 +5121,11 @@ static void wmkey_dispatch(ming_wm_t *wm, ming_client_t *cl,
          * 半屏但状态位说"没吸附"，两边打架。先 apply_snap(NONE) 把
          * 快照与状态位一起归零，最大化/还原就是干净的完整窗口语义。 */
         if (cl->snap_zone != MING_SNAP_NONE) {
+            bool restore = cl->snap_zone == MING_SNAP_TOP;
             apply_snap(wm, cl, MING_SNAP_NONE);
+            if (restore) { break; }
         }
-        post_wm_state(wm, cl, 2u, maxv, maxh);   /* TOGGLE */
+        post_wm_state(wm, cl, cl->maximized_h && cl->maximized_v ? 0u : 1u, maxv, maxh);
         break;
     case MING_WMKEY_RESTORE:
         /* 吸附 → 还原吸附；否则最大化中 → 取消最大化；都不是 → 无操作。 */
@@ -4753,6 +5179,9 @@ static void wmkey_dispatch(ming_wm_t *wm, ming_client_t *cl,
         break;
     case MING_WMKEY_SHOW_DESKTOP:
         shell_write_request("show-desktop");
+        break;
+    case MING_WMKEY_CLIPBOARD_HISTORY:
+        shell_write_request("clipboard-history");
         break;
     case MING_WMKEY_TOGGLE_DOCK:
         shell_write_request("toggle-dock");
@@ -4909,6 +5338,9 @@ static void handle_key_press(ming_wm_t *wm, xcb_key_press_event_t *ev)
             continue;
         }
         cl = find_client(wm, wm->active);
+        if (!client_visible_here(wm, cl)) {
+            cl = NULL;
+        }
         /* 窗口类动作（吸附/最大化/还原）需要聚焦窗口；循环与工作区不需要
          * —— 桌面上没窗口时按 Alt+Tab 也应该能切到第一个窗口，
          * Super+2 也应该能切工作区。 */
@@ -4916,6 +5348,7 @@ static void handle_key_press(ming_wm_t *wm, xcb_key_press_event_t *ev)
             bool needs_window = (i == (int)MING_WMKEY_SNAP_LEFT
                                  || i == (int)MING_WMKEY_SNAP_RIGHT
                                  || i == (int)MING_WMKEY_MAXIMIZE
+                                 || i == (int)MING_WMKEY_MAXIMIZE_ALT
                                  || i == (int)MING_WMKEY_RESTORE
                                  /* M7 补齐的五个窗口动作同样需要聚焦窗口。
                                   *
@@ -5022,6 +5455,9 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
     wm.atoms = *atoms;
     wm.replace = replace;
     wm.minimal = minimal;
+    const char *stats = getenv("MING_WM_FRAME_STATS");
+    wm.frame_stats = stats && strcmp(stats, "1") == 0;
+    titlebar_preferences(NULL);
     wm_settings_load(&wm);
     wm.active = XCB_WINDOW_NONE;
     wm.fullscreen_refcount = 0u;
@@ -5258,8 +5694,9 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
                     map_state = arep->map_state;
                     free(arep);
                 }
-                if (!should_manage(&wm, children[i], map_state)) { continue; }
-                manage_window(&wm, children[i], map_state == XCB_MAP_STATE_VIEWABLE);
+                bool iconic;
+                if (!should_manage(&wm, children[i], map_state, &iconic)) { continue; }
+                manage_window(&wm, children[i], map_state == XCB_MAP_STATE_VIEWABLE, iconic, false);
                 adopted++;
             }
             free(trep);
@@ -5303,7 +5740,7 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
      * （它要建 glyphset、上传字形、分配 XRender 资源，正是降级机器上
      * 最容易失败的一环，而且没有任何东西需要它）。 */
     if (!wm.minimal) {
-        g_title_text = ming_text_init(c, wm.screen->root_depth);
+        g_title_text = ming_text_init(c, wm.screen->root_depth, title_px);
         if (g_title_text != NULL) {
             titlebar_redraw_all(&wm);   /* 接管已有窗口后补画标题 */
         }
@@ -5321,10 +5758,8 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
         fflush(stdout);
     }
 
-    /* 主事件循环。
-     * 空闲等待策略（CPU 预算）：无合成任务时 20ms 轮询（ping 精度足够）；
-     * 有待合成 damage 时 2ms 轮询 + composite_poll 的 60fps 节流保证
-     * 帧率上限，damage 清零后回到 20ms。 */
+    /* X 事件直接唤醒。帧预算和维护周期只决定无输入时的最长等待。 */
+    struct pollfd xfd = { .fd = xcb_get_file_descriptor(c), .events = POLLIN };
     for (;;) {
         xcb_generic_event_t *ev = xcb_poll_for_event(c);
         if (ev == NULL) {
@@ -5361,11 +5796,24 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
             if (!wm.minimal) {
                 composite_poll();
             }
-            {
-                struct timespec ts = { 0, 20 * 1000 * 1000 };  /* 20 ms */
-                nanosleep(&ts, NULL);
+            /* 上面的同步 X 查询可能已把事件读入 XCB 内部队列，此时 fd 不可读。 */
+            ev = xcb_poll_for_queued_event(c);
+            if (ev == NULL) {
+                int timeout = -1;
+                if (!wm.minimal) {
+                    uint64_t now = now_ms();
+                    uint64_t due = wm.next_ping_sweep_ms;
+                    if (wm.randr_available && wm.last_monitor_poll_ms + MING_MONITOR_POLL_MS < due) {
+                        due = wm.last_monitor_poll_ms + MING_MONITOR_POLL_MS;
+                    }
+                    timeout = composite_wait_ms(now < due ? (int)(due - now) : 0);
+                }
+                if (xcb_connection_has_error(c)
+                    || (poll(&xfd, 1, timeout) < 0 && errno != EINTR)) {
+                    break;
+                }
+                continue;
             }
-            continue;
         }
         switch (ev->response_type & ~0x80u) {
         case XCB_KEY_PRESS:
@@ -5441,20 +5889,28 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
              * 也是"点击切换焦点"的全部实现。 */
             xcb_button_press_event_t *bp = (xcb_button_press_event_t *)ev;
             ming_client_t *cl = find_client(&wm, bp->event);
-            if (cl != NULL && bp->event == cl->frame) {
+            if (bp->response_type & 0x80u) { break; }
+            wm.press_client = XCB_WINDOW_NONE;
+            wm.click_time = bp->time;
+            if (cl != NULL && bp->event == cl->frame && bp->detail == 1) {
                 (void)handle_pointer_press(&wm, cl, false, bp->event_x, bp->event_y,
                                            bp->root_x, bp->root_y);
             } else if (cl != NULL && bp->event == cl->win) {
-                if (handle_pointer_press(&wm, cl, true, bp->event_x, bp->event_y,
-                                         bp->root_x, bp->root_y)) {
-                    xcb_allow_events(wm.c, XCB_ALLOW_REPLAY_POINTER, bp->time);
+                bool forward = handle_pointer_press(&wm, cl, true, bp->event_x, bp->event_y,
+                                                    bp->root_x, bp->root_y);
+                if (forward && !cl->frame && bp->detail == 1 && client_visible_here(&wm, cl)) {
+                    wm.press_client = cl->win;
+                    wm.press_x = bp->root_x;
+                    wm.press_y = bp->root_y;
                 }
+                xcb_allow_events(wm.c, XCB_ALLOW_REPLAY_POINTER, bp->time);
             } else {
                 /* 不属于任何客户端的按下（root / 桌面 / OR 窗口）：被动 grab 已经
                  * 冻结了指针，这里必须放行，否则整块桌面会"点不动"（连桌面菜单
                  * 都打不开）。没有这一条，grab 就是全局的指针黑洞。 */
                 xcb_allow_events(wm.c, XCB_ALLOW_REPLAY_POINTER, bp->time);
             }
+            wm.click_time = XCB_CURRENT_TIME;
             break;
         }
         case XCB_BUTTON_RELEASE: {
@@ -5463,13 +5919,27 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
              * 这里不校验 detail：拖动是左键开始的，但用户可能在按住左键时
              * 同时按右键再松开；任何松开都应当结束拖动（宁可早停，不可粘住）。 */
             xcb_button_release_event_t *br = (xcb_button_release_event_t *)ev;
+            if (br->response_type & 0x80u) { break; }
             ming_client_t *cl = find_client(&wm, br->event);
+            if (cl && br->detail == 1 && br->event == cl->frame && cl->pressed != JADE_NONE) {
+                jade_button start = cl->pressed;
+                jade_button end = titlebar_at(cl, br->event_x, br->event_y);
+                titlebar_pointer(&wm, cl, end, JADE_NONE);
+                if (start == end && client_visible_here(&wm, cl)) {
+                    if (end == JADE_CLOSE) { (void)send_wm_delete(&wm, cl, br->time); }
+                    else if (end == JADE_MIN) { minimize_client(&wm, cl); }
+                    else { wmkey_dispatch(&wm, cl, MING_WMKEY_MAXIMIZE); }
+                }
+                break;
+            }
             if (cl != NULL && cl->dragging) {
+                if (br->detail == 1) { drag_motion(&wm, cl, br->root_x, br->root_y); }
                 cl->dragging = false;
                 /* 与 drag_begin 的 grab_pointer 成对：不 ungrab 会把整个桌面的
                  * 指针永久锁在这个 frame 上（连点别的窗口都没反应）。
                  * 无论这次 release 是哪个键，都无条件释放（宁可早放，不可锁死）。 */
                 xcb_ungrab_pointer(wm.c, XCB_CURRENT_TIME);
+                if (!cl->drag_moved || cl->drag_direction != MING_POINTER_MOVE) { break; }
                 printf("[ming-wm] drag end 0x%08x -> %dx%d+%d+%d (pointer %d,%d)\n",
                        cl->win, cl->client_geom.w, cl->client_geom.h,
                        cl->client_geom.x, cl->client_geom.y,
@@ -5508,6 +5978,9 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
                             apply_snap(&wm, cl, zone);
                         }
                     }
+                    /* A free drag ends the transaction. A later keyboard
+                     * snap must save the new position, not the old one. */
+                    if (cl->snap_zone == MING_SNAP_NONE) { cl->snap_saved_valid = false; }
                 }
             }
             break;
@@ -5517,9 +5990,12 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
              * 减固定偏移求新位置，不做增量累加 —— X 会合并 MotionNotify，
              * 累加会把丢掉的位移永久丢失（见 interact.c 的说明）。 */
             xcb_motion_notify_event_t *mo = (xcb_motion_notify_event_t *)ev;
+            if (mo->response_type & 0x80u) { break; }
             ming_client_t *cl = find_client(&wm, mo->event);
             if (cl != NULL && cl->dragging) {
                 drag_motion(&wm, cl, mo->root_x, mo->root_y);
+            } else if (cl && mo->event == cl->frame) {
+                titlebar_pointer(&wm, cl, titlebar_at(cl, mo->event_x, mo->event_y), cl->pressed);
             }
             break;
         }
@@ -5533,22 +6009,15 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
             xcb_enter_notify_event_t *en = (xcb_enter_notify_event_t *)ev;
             ming_client_t *cl = find_client(&wm, en->event);
             if (cl != NULL && en->event == cl->frame) {
-                ming_rect_t r;
-                titlebar_close_rect(cl, &r);
-                if (en->event_x >= r.x && en->event_x < r.x + r.w
-                    && en->event_y >= r.y && en->event_y < r.y + r.h) {
-                    cl->close_hover = true;
-                    titlebar_redraw(&wm, cl);
-                }
+                titlebar_pointer(&wm, cl, titlebar_at(cl, en->event_x, en->event_y), cl->pressed);
             }
             break;
         }
         case XCB_LEAVE_NOTIFY: {
             xcb_leave_notify_event_t *lv = (xcb_leave_notify_event_t *)ev;
             ming_client_t *cl = find_client(&wm, lv->event);
-            if (cl != NULL && lv->event == cl->frame && cl->close_hover) {
-                cl->close_hover = false;
-                titlebar_redraw(&wm, cl);
+            if (cl && lv->event == cl->frame) {
+                titlebar_pointer(&wm, cl, JADE_NONE, cl->pressed);
             }
             break;
         }
@@ -5562,7 +6031,7 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
             if (dn_ev->event == wm.root) {
                 /* 合成器：root 直接子窗口（含 override-redirect）从栈序
                  * 消失（DE-MING-2650；对 managed 窗口是幂等置位）。 */
-                composite_note_root_change();
+                composite_note_popup_change(dw);
                 /* DE-MING-2650 P0：root 子窗口没了 → 可能少了一条 strut
                  * （dock 退出）。注意 managed 客户端的窗口此刻在 frame 里，
                  * 它们的销毁走下面的 unmanage 分支（那里也会重算）。 */
@@ -5589,7 +6058,7 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
             }
             if (un->event == wm.root) {
                 /* 合成器：OR 窗口（锁屏/菜单/tooltip/IME 候选）隐藏。 */
-                composite_note_root_change();
+                composite_note_popup_change(un->window);
                 /* DE-MING-2650 P0：契约 §2.8/T-SUP-27 —— dock 自动隐藏
                  * （unmap）后 workarea 必须回到整屏。struts_recollect 只认
                  * mapped 的窗口，所以重扫一次就能正确地把这条 strut 去掉。 */
@@ -5605,10 +6074,19 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
                      * 这才是抖动信号。全局 g_ignore_unmap 会被无关窗口吃掉，不能用。 */
                     bool self_inflicted = cl->ignore_unmap_self;
                     cl->ignore_unmap_self = false;
+                    /* The close request can be refused (e.g. unsaved work).
+                     * Only the real withdrawal may start the visual tail. */
+                    if (!self_inflicted && cl->mapped && !(un->response_type & 0x80u)) {
+                        present_motion(&wm, cl, MING_MOTION_CLOSE);
+                    }
+                    finish_client_input(&wm, cl);
                     cl->mapped = false;
                     /* 合成器：unmap 的窗口释放离屏捕获（不占内存）。 */
                     composite_update_window(wm.c, cl->frame != XCB_WINDOW_NONE ? cl->frame : cl->win,
                                             &cl->client_geom, false, cl->fullscreen);
+                    if (wm.active == cl->win && !self_inflicted) {
+                        focus_fallback(&wm);
+                    }
                     if (!self_inflicted) {
                         csd_note_flicker(&wm, cl);
                     }
@@ -5632,7 +6110,7 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
             if (mn->event == wm.root) {
                 /* 合成器：OR 窗口（锁屏/菜单/tooltip/IME 候选）出现。
                  * OR 窗口不走 MapRequest/manage，只有这里能看见。 */
-                composite_note_root_change();
+                composite_note_popup_change(mn->window);
                 /* DE-MING-2650 P0：OR 窗口 map 是它"开始占位"的时刻 ——
                  * dock/顶栏**不会**触发 MapRequest（override-redirect），
                  * 所以这里是没有 MapRequest 的那条路径上唯一的触发点。 */
@@ -5646,11 +6124,16 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
              * 在这里计数会让每个 SSD 窗口刚加框就白拿 1 分（误判 CSD）。 */
             {
                 ming_client_t *cl = find_client(&wm, mn->window);
-                if (cl != NULL && mn->window == cl->win && !cl->mapped) {
+                if (cl != NULL && mn->window == cl->win && !cl->mapped && !cl->hidden
+                    && ming_workspace_should_show(cl->desktop, wm.current_desktop, cl->sticky)) {
                     cl->mapped = true;
                     composite_update_window(wm.c,
                                             cl->frame != XCB_WINDOW_NONE ? cl->frame : cl->win,
                                             &cl->client_geom, true, cl->fullscreen);
+                }
+                if (cl && cl->win == mn->window && !(mn->response_type & 0x80u) &&
+                    mn->event == (cl->frame ? cl->frame : wm.root)) {
+                    agent_mapped(&wm, cl);
                 }
             }
             break;
@@ -5658,8 +6141,17 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
         case XCB_CONFIGURE_NOTIFY: {
             xcb_configure_notify_event_t *cn = (xcb_configure_notify_event_t *)ev;
             if (cn->event == wm.root) {
-                /* 合成器：root 子窗口移动/缩放/转置（OR 定位）或栈序变化。 */
-                composite_note_root_change();
+                /* GTK client-decorated windows have no frame. XComposite
+                 * replaces the backing pixmap on every resize. Refresh from
+                 * the actual ConfigureNotify geometry, including fullscreen. */
+                ming_client_t *client = find_client(&wm, cn->window);
+                if (client && !client->frame && client->win == cn->window && client->mapped) {
+                    ming_rect_t actual = {cn->x, cn->y, cn->width, cn->height};
+                    placement_trace(&wm, client->win, "actual", actual, client->fullscreen);
+                    composite_update_window(wm.c, client->win, &actual, true, client->fullscreen);
+                }
+                composite_note_configure(cn->window, cn->above_sibling,
+                                         cn->border_width || (cn->response_type & 0x80u));
             }
             break;
         }

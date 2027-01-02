@@ -97,6 +97,69 @@ static int pam_is_infra_error(int rc)
     }
 }
 
+static int no_prompt(int n, const struct pam_message **msg,
+                     struct pam_response **resp, void *data)
+{
+    (void)data;
+    if (n <= 0 || !msg || !resp)
+        return PAM_CONV_ERR;
+    *resp = NULL;
+    for (int i = 0; i < n; i++) {
+        if (!msg[i] || (msg[i]->msg_style != PAM_TEXT_INFO &&
+                        msg[i]->msg_style != PAM_ERROR_MSG))
+            return PAM_CONV_ERR;
+    }
+    *resp = calloc((size_t)n, sizeof(**resp));
+    return *resp ? PAM_SUCCESS : PAM_BUF_ERR;
+}
+
+int lock_pam_allows_shade(const char *user)
+{
+    if (!user || !*user || !pam_config_valid())
+        return 0;
+    struct pam_conv conv = { no_prompt, NULL };
+    pam_handle_t *ph = NULL;
+    if (pam_start(LOCK_PAM_SERVICE, user, &conv, &ph) != PAM_SUCCESS)
+        return 0;
+    /* Never send an empty password. A module that asks for a credential
+     * does not support a shade, even if shadow reports a missing password. */
+    int rc = pam_authenticate(ph, PAM_SILENT);
+    if (rc == PAM_SUCCESS)
+        rc = pam_acct_mgmt(ph, PAM_SILENT);
+    const void *actual = NULL;
+    int ok = (rc == PAM_SUCCESS && pam_get_item(ph, PAM_USER, &actual) == PAM_SUCCESS
+              && actual && strcmp(user, actual) == 0);
+    pam_end(ph, rc);
+    return ok;
+}
+
+int lock_deferred_account_valid(const char *user)
+{
+    if (!user || !*user || !pam_config_valid())
+        return 0;
+    /* A PAM config missing its account stack must not authorize dismissal. */
+    FILE *config = fopen(LOCK_PAM_CONF_DIR LOCK_PAM_SERVICE, "r");
+    if (!config)
+        return 0;
+    char line[256];
+    bool found = false;
+    while (fgets(line, sizeof(line), config))
+        if (strcmp(line, "account    include     common-account\n") == 0)
+            found = true;
+    fclose(config);
+    if (!found)
+        return 0;
+    struct pam_conv conv = { no_prompt, NULL };
+    pam_handle_t *ph = NULL;
+    if (pam_start(LOCK_PAM_SERVICE, user, &conv, &ph) != PAM_SUCCESS)
+        return 0;
+    int rc = pam_acct_mgmt(ph, PAM_SILENT);
+    const void *actual = NULL;
+    bool ok = rc == PAM_SUCCESS && pam_get_item(ph, PAM_USER, &actual) == PAM_SUCCESS &&
+              actual && strcmp(user, actual) == 0;
+    return pam_end(ph, rc) == PAM_SUCCESS && ok;
+}
+
 int password_ok(const char *user, const char *pw)
 {
     /* 空用户 / 空口令一律拒绝：空口令绝不能被 PAM 的 nullok 之类放行。 */
@@ -113,9 +176,13 @@ int password_ok(const char *user, const char *pw)
     pam_handle_t *ph = NULL;
     if (pam_start(LOCK_PAM_SERVICE, user, &conv, &ph) != PAM_SUCCESS)
         return -1;
-    int rc = pam_authenticate(ph, PAM_SILENT);
+    int rc = pam_authenticate(ph, PAM_SILENT | PAM_DISALLOW_NULL_AUTHTOK);
     if (rc == PAM_SUCCESS)
         rc = pam_acct_mgmt(ph, PAM_SILENT);
+    const void *actual = NULL;
+    if (rc == PAM_SUCCESS && (pam_get_item(ph, PAM_USER, &actual) != PAM_SUCCESS
+                             || !actual || strcmp(user, actual) != 0))
+        rc = PAM_AUTH_ERR;
     pam_end(ph, rc);
     if (rc == PAM_SUCCESS)
         return 1;

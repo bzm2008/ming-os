@@ -1,0 +1,46 @@
+name: Ming 27 fixed publisher history and permission metadata
+on:
+  push:
+    branches: [codex/ming-os-27-release]
+    paths: ['tools/qa/publisher27/history-request']
+permissions:
+  contents: read
+jobs:
+  history:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release' && !github.event.deleted
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check fixed publisher and permissions schemas
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          grep -Exq 'metadata [0-9]{2}' tools/qa/publisher27/history-request
+          python3 -IB -m unittest discover -s tests -p test_publisher_history27.py
+      - name: Read repository metadata in a fresh unprivileged container
+        run: |
+          set -euo pipefail
+          docker build -t ming-publisher-history - <<'DOCKER'
+          FROM debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f
+          RUN apt-get -qq -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update && \
+              DEBIAN_FRONTEND=noninteractive apt-get -yqq install --no-install-recommends python3 flatpak ca-certificates gpg && \
+              useradd -u 10001 -d /tmp/disposable-publisher -M readonlylab
+          DOCKER
+          timeout -k 10s 630s docker run --rm --read-only --user 10001:10001 --cap-drop ALL --security-opt no-new-privileges \
+            --tmpfs /tmp:rw,nosuid,nodev,noexec,size=512m,mode=1777 --memory 1200m --cpus 2 --pids-limit 96 \
+            -e HOME=/tmp/disposable-publisher -e LANG=C.UTF-8 \
+            -v "$PWD/tools/qa/publisher27/history_review.py:/inspection.py:ro" \
+            ming-publisher-history python3 -IB /inspection.py > "$RUNNER_TEMP/publisher-history.json"
+          jq -e '.empty_deployment and .source_gpg_checks and .metadata_only and .installed==false
+            and .executed==false and .upgrade_verified==false and .new_application_count==0
+            and .release_approved==false and (.applications|length)==4' "$RUNNER_TEMP/publisher-history.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming27-publisher-history
+          path: ${{ runner.temp }}/publisher-history.json
+          retention-days: 14
+          if-no-files-found: error

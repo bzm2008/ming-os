@@ -1,0 +1,95 @@
+name: Ming 27.0.2 integrated DEB and user-state lifecycle
+on:
+  push:
+    branches: [codex/ming-os-27-0-2]
+    paths: ['tools/qa/private2702/verify-desktop']
+permissions:
+  contents: read
+jobs:
+  shortcuts:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-0-2'
+    runs-on: ubuntu-24.04
+    container: debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f
+    timeout-minutes: 9
+    steps:
+      - name: Install virtual display and system GTK only in disposable runner
+        run: |
+          set -eu
+          test -f /.dockerenv
+          apt-get -qq update
+          DEBIAN_FRONTEND=noninteractive apt-get -yqq install --no-install-recommends ca-certificates git python3-pytest python3-pil python3-yaml jq python3 python3-gi python3-gi-cairo gir1.2-gtk-4.0 gir1.2-adw-1 xvfb xauth dbus-x11 x11-utils imagemagick fonts-noto-cjk adwaita-icon-theme procps librsvg2-common
+          useradd -m -s /bin/bash mingci
+          install -d -m700 -o mingci -g mingci /home/mingci/runtime /home/mingci/qa-shortcuts
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        id: checkout
+        with:
+          persist-credentials: false
+      - name: Unit and existing lifecycle contracts as ordinary user
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test "$(git -c safe.directory="$PWD" rev-parse HEAD)" = "$GITHUB_SHA"
+          printf '%s\n' "$GITHUB_SHA" > /home/mingci/qa-shortcuts/source.txt
+          runuser -u mingci -- env HOME=/home/mingci XDG_RUNTIME_DIR=/home/mingci/runtime PYTHONDONTWRITEBYTECODE=1 \
+            env GTK_A11Y=none GDK_BACKEND=x11 GSK_RENDERER=cairo dbus-run-session -- \
+            xvfb-run -a -s "-screen 0 1366x768x24 -nolisten tcp" python3 -B -m pytest -q -rs --tb=short -p no:cacheprovider \
+              tests/test_ming2702_transition.py tests/test_feedback_integrated2702.py \
+              tests/test_ota_hybrid_{state,import,torrent}.py tests/test_signedab2702.py \
+              tests/test_{settings_radio_audio,printer_status27,update27_ui,device_control,ethernet2702}.py \
+              desktop/shell/tests/test_{install_shortcuts,desktop_grid,dock_hover2702,notifications27}.py \
+              tests/test_ostree2702_*.py tests/test_ostree_upgrade2701.py \
+            2>&1 | tee /home/mingci/qa-shortcuts/contracts.txt
+      - name: Actual dpkg lifecycle and native GTK grid as distinct user
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test -f /.dockerenv
+          ipc=/tmp/ming-shortcuts-ci
+          case=/home/mingci/qa-shortcuts
+          install -d -m755 "$ipc"
+          ! dpkg-query -W ming-qa-shortcut >/dev/null 2>&1
+          for version in 1 2 3; do
+            root="$ipc/package-$version"
+            install -d -m755 "$root/DEBIAN" "$root/usr/share/applications" "$root/usr/bin"
+            printf 'Package: ming-qa-shortcut\nVersion: %s\nArchitecture: all\nMaintainer: Ming CI <qa@example.invalid>\nDescription: harmless isolated desktop fixture\n' "$version" > "$root/DEBIAN/control"
+            printf '#!/bin/sh\ntouch "$HOME/unexpected-execution"\nexit 0\n' > "$root/usr/bin/ming-shortcut-ci-app"
+            chmod 0755 "$root/usr/bin/ming-shortcut-ci-app"
+            stem=ming-qa-shortcut
+            if [[ $version != 1 ]];then stem=ming-qa-renamed;fi
+            printf '[Desktop Entry]\nType=Application\nName=CI Shortcut v%s\nExec=/usr/bin/ming-shortcut-ci-app\nIcon=application-x-executable\nTerminal=false\n' "$version" > "$root/usr/share/applications/$stem.desktop"
+            dpkg-deb --root-owner-group --build "$root" "$ipc/$version.deb"
+          done
+          runuser -u mingci -- env HOME=/home/mingci             XDG_CONFIG_HOME="$case/config" XDG_DATA_HOME="$case/data" XDG_RUNTIME_DIR=/home/mingci/runtime             MING_DISPOSABLE_X11=1 GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none LANG=C.UTF-8             PYTHONDONTWRITEBYTECODE=1 xvfb-run -a -s '-screen 0 1024x768x24' dbus-run-session --             python3 -B desktop/shell/tests/auto_shortcuts27.py >"$ipc/gui.log" 2>&1 & gui=$!
+          trap 'kill "$gui" 2>/dev/null || true; cat "$ipc/gui.log" || true' EXIT
+          for phase in install rename update remove local remove-local optout remove-manual; do
+            found=0
+            for n in $(seq 1 160);do
+              if [[ -f "$case/request-$phase" ]];then found=1;break;fi
+              kill -0 "$gui" 2>/dev/null || break
+              sleep .15
+            done
+            [[ "$found" == 1 ]] || { echo "missing phase $phase";exit 8; }
+            case "$phase" in
+              install|local|optout) dpkg -i "$ipc/1.deb";;
+              rename) dpkg -i "$ipc/2.deb";;
+              update) dpkg -i "$ipc/3.deb";;
+              remove|remove-local|remove-manual) dpkg --remove ming-qa-shortcut;;
+            esac
+            touch "$ipc/done-$phase"
+          done
+          wait "$gui"
+          grep -F '"passed": true' "$ipc/gui.log"
+          test ! -e /home/mingci/unexpected-execution
+          trap - EXIT
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming2702-user-lifecycle
+          path: |
+            /tmp/ming-shortcuts-ci/gui.log
+            /home/mingci/qa-shortcuts/*.txt
+            /home/mingci/qa-shortcuts/*.png
+            /home/mingci/qa-shortcuts/config/ming/desktop-grid.json
+          if-no-files-found: warn
+          retention-days: 5

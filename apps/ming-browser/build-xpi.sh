@@ -29,6 +29,8 @@ members = (
     "background.js",
     "first-launch.js",
     "content_scripts/page.js",
+    "content_scripts/playback.js",
+    "sidebar/playback.js",
     "icons/ming-browser.svg",
     "icons/ruoheng-assistant.png",
     "manifest.json",

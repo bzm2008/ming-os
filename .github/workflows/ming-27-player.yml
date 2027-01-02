@@ -1,0 +1,67 @@
+name: Ming 27 installed TV playback
+on:
+  push:
+    branches: [codex/ming-os-27-rc3]
+    paths: ['tools/vm27/player-candidate']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  select:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    outputs:
+      channels: ${{ steps.scope.outputs.channels }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - id: scope
+        run: |
+          set -eu
+          case "$(sed -n '2p' tools/vm27/player-candidate)" in
+            '# cctv1-only '*) echo 'channels=["cctv1"]' >> "$GITHUB_OUTPUT" ;;
+            '# cctv13-only '*) echo 'channels=["cctv13"]' >> "$GITHUB_OUTPUT" ;;
+            ''|'# '*) echo 'channels=["cctv1","cctv13"]' >> "$GITHUB_OUTPUT" ;;
+            *) exit 1 ;;
+          esac
+  player:
+    needs: select
+    runs-on: ubuntu-24.04
+    timeout-minutes: 59
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: ${{ fromJSON(needs.select.outputs.channels) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Fetch and authenticate the exact ISO
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          read -r run sha digest < tools/vm27/player-candidate
+          [[ "$run" =~ ^[0-9]+$ && "$sha" =~ ^[a-f0-9]{40}$ && "$digest" =~ ^[a-f0-9]{64}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" \
+            '.head_repository.full_name=="bzm2008/ming-os" and .head_sha==$sha and .head_branch=="codex/ming-os-27-rc3" and .path==".github/workflows/ming-27-iso.yml"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e \
+            'any(.jobs[]; .name=="image" and .conclusion=="success")'
+          gh run download "$run" -n "ming27-beta-$sha" --dir "$RUNNER_TEMP/media"
+          jq -e --arg hash "$digest" --arg sha "$sha" '.iso_sha256==$hash and .source_commit==$sha and .version=="27.0.0-rc.3" and .profile=="beta-candidate" and .architecture=="amd64" and .release_eligible==true' "$RUNNER_TEMP/media/build.json"
+          echo "CANDIDATE_SHA=$sha" >> "$GITHUB_ENV"
+      - name: Run the installed graphical browser, audio and desktop on the official channel page
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -yqq install --no-install-recommends qemu-system-x86 qemu-utils fdisk e2fsprogs \
+            python3-pil tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng python3-guestfs
+          sudo env CI=true GITHUB_ACTIONS=true CANDIDATE_SHA="$CANDIDATE_SHA" /usr/bin/python3 \
+            tools/vm27/run.py "$RUNNER_TEMP/media" "$RUNNER_TEMP/frames" bios --player-check "${{ matrix.channel }}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: ming27-player-${{ matrix.channel }}
+          path: |
+            ${{ runner.temp }}/frames/*.json
+            ${{ runner.temp }}/frames/passed.txt
+          retention-days: 7

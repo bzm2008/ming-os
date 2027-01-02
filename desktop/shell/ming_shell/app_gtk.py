@@ -39,14 +39,17 @@ from gi.repository import Gdk, Gio, GLib, Gtk   # noqa: E402
 
 from . import components_model as components_mod  # noqa: E402
 from . import crash as crash_mod
-from . import osd_model as osd_model_mod       # noqa: E402
+from . import dock_settings27, notification_settings27
+from . import sounds27, sound_events27
+from .shutdown_delay import ShutdownDelay
+from .hotkeys27 import MediaKeys
+from .levels27 import AudioRoutes
 from . import shell_model as shell_model_mod   # noqa: E402
 from . import shell_service as shell_service_mod  # noqa: E402
-from . import status_collect as collect_mod    # noqa: E402
 from . import tokens as tokens_mod             # noqa: E402
 from . import x11 as x11_mod                   # noqa: E402
 from . import oobe_launch as oobe_launch_mod  # noqa: E402
-from .app import APP_ID, APP_NAME, _log        # noqa: E402
+from .app import APP_ID, APP_NAME, _log, run_until_terminated  # noqa: E402
 from .panel import TopBar                      # noqa: E402
 
 
@@ -93,7 +96,8 @@ SHELL_REQUEST_NAME = "shell-request"
 #: 每个名字 —— 少一条就是"用户按键后什么都没发生，而两边日志都说成功"。
 SHELL_REQUEST_ACTIONS = {
     "launcher-toggle": "apply_toggle_launcher",
-    "launcher-search": "apply_show_launcher",
+    "launcher-search": "open_search",
+    "clipboard-history": "toggle_clipboard_history",
     "show-desktop": "apply_show_desktop",
     "toggle-dock": "_toggle_dock_from_key",
     "session-lock": "_session_action_from_key",
@@ -209,6 +213,8 @@ class ShellApplication(Gtk.Application):
         self._ipc_sources = []
         self._notifications = None
         self._dock = None
+        self.lightweight = False
+        self._motion_override = False
         # -- Shell1（M3 第 6 步）--------------------------------------
         # 两个可观察事实，供 shell_model.compute_ready() 判 Ready（§0.4）。
         self.startup_done = False
@@ -236,6 +242,13 @@ class ShellApplication(Gtk.Application):
         self._osd = None
         self._osd_monitor = None
         self._osd_request_path = None
+        self._media_keys = MediaKeys(lambda *args: GLib.idle_add(*args), self._show_control)
+        self._storage_cues = sound_events27.StorageCueController(
+            lambda: sound_events27.ExternalStorageCues(
+                Gio.VolumeMonitor.get(), GLib.timeout_add, GLib.source_remove))
+        self._routes = AudioRoutes(
+            report=lambda state: GLib.idle_add(self._show_control, "volume", state),
+            route_changed=lambda state: GLib.idle_add(self._refresh_control, "volume", state))
 
     # -- 生命周期 -----------------------------------------------------
     def do_startup(self):
@@ -266,13 +279,72 @@ class ShellApplication(Gtk.Application):
         # OSD（M7）：放在 shell1 之前 —— osd_available 是 ShowOSD 的硬闸门，
         # 若 D-Bus 先起来了而能力位还是 False，第一个 ShowOSD 会误报 NotSupported。
         self._attach_osd()
+        self._routes.start()
         self._attach_shell_keys()
         self._attach_shell1()
-        # 契约 §1.15：`oobe.completed` 不为 true → 必须自动拉起 OOBE。
+        # 仅全新安装的拥有者可自动进入尚未完成的引导。
         # 放在最后：OOBE 是独立进程，且它要覆盖屏幕，不该和顶栏抢首帧。
         self._attach_oobe()
+        if os.getuid() and os.path.isfile("/etc/ming-update/account-migration.json"):
+            GLib.idle_add(self._restore_upgraded_wallpaper)
         self.startup_done = True
         self._refresh_ready()
+        sounds27.play_async("login")
+        # Existing session, single owner of storage feedback. Do not even
+        # instantiate a volume monitor if this account has not opted in.
+        self._storage_cues.configure(sounds27.read_preferences())
+
+    def _restore_upgraded_wallpaper(self):
+        # Never decode, wait on a detached disk, or import GTK/Pillow workers
+        # on the hot login path. The settings directory monitor repaints.
+        from pathlib import Path
+        import subprocess
+        import threading
+
+        def restore():
+            try:
+                conf = Path(oobe_launch_mod.settings_path())
+                data = oobe_launch_mod.read_settings()
+                appearance = data.get("appearance", {})
+                if not isinstance(appearance, dict):
+                    return
+                selected = data.get("appearance.wallpaper", appearance.get("wallpaper"))
+                if not selected:
+                    if not conf.with_name("appearance.json").is_file():
+                        return
+                elif (not isinstance(selected, str) or Path(selected).parent in (
+                        Path("/usr/share/backgrounds/ming"), Path.home() / ".local/share/ming/wallpapers")):
+                    return
+                subprocess.run(["/usr/bin/python3", "-IB", "/usr/local/bin/ming-settings",
+                                "--restore-upgraded-wallpaper"], stdin=subprocess.DEVNULL,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=25)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                pass
+
+        threading.Thread(target=restore, name="wallpaper-upgrade", daemon=True).start()
+        return False
+
+    def _apply_desktop_effects(self, settings):
+        update_dock = getattr(getattr(self, "_dock", None), "apply_preferences", None)
+        if update_dock:
+            update_dock(settings)
+        lightweight, reduced = shell_model_mod.desktop_effects(settings)
+        if self.lightweight != lightweight:
+            self.lightweight = lightweight
+            overview = getattr(self._dock, "overview", None)
+            if overview is not None:
+                overview.refresh_previews()
+        if reduced != self._motion_override:
+            try:
+                # 只影响本进程。解除覆盖后由 GTK 重新读取系统的辅助功能偏好。
+                gtk_settings = Gtk.Settings.get_default()
+                if reduced:
+                    gtk_settings.set_property("gtk-enable-animations", False)
+                else:
+                    gtk_settings.reset_property("gtk-enable-animations")
+                self._motion_override = reduced
+            except Exception as exc:
+                _log("桌面动效设置未应用: %s" % exc)
 
     def _attach_theme_watch(self):
         """主题热切换（M7）：监视 settings.json，改了立即生效，不用重启 shell。
@@ -312,6 +384,9 @@ class ShellApplication(Gtk.Application):
                              Gio.FileMonitorEvent.MOVED_IN,
                              Gio.FileMonitorEvent.DELETED):
                 return
+            # 缩略图读取由低优先级 idle 回调执行，不等 CSS 防抖结束再取消。
+            self._apply_desktop_effects(oobe_launch_mod.read_settings())
+            self._storage_cues.configure(sounds27.read_preferences())
             now = int(time.monotonic() * 1000)
             if self._theme_gate.note_change(now):
                 GLib.timeout_add(tokens_mod.DEBOUNCE_MS, self._fire_theme_swap)
@@ -323,7 +398,9 @@ class ShellApplication(Gtk.Application):
         try:
             now = int(time.monotonic() * 1000)
             if not self._theme_gate.fire(now):
-                return False                     # 期间又变了，让新定时器处理
+                # 连续写入只顺延截止时间，没有第二个定时器。
+                return self._theme_gate.armed()
+            notification_settings27.apply_dnd(self._notifications, oobe_launch_mod.read_settings())
             new_tokens, detail = tokens_mod.refresh(Gtk, Gdk)
             if new_tokens is None:
                 # 换主题失败不该让整个界面失去样式 —— 旧 provider 还在。
@@ -380,21 +457,13 @@ class ShellApplication(Gtk.Application):
         return supported
 
     def _attach_oobe(self):
-        """契约 §1.15：`oobe.completed` 不为 true 时自动拉起 OOBE。
-
-        **判定用 `is True`（见 shell_model.should_launch_oobe）** —— 配置文件里
-        被写坏的 `"false"` / `1` 一律算"未完成"。从严的理由是代价不对等：
-        误判成"未完成"只是老用户多看一次引导（可跳过），
-        误判成"已完成"则新用户**永远见不到引导**。
-
-        **失败不致命**：`ming-oobe` 找不到或起不来，只记一行 stderr，
-        shell 照常运行。OOBE 缺失不该让整个桌面起不来 —— 那比没有引导更糟。
-        """
+        """Welcome only the new local owner, including an interrupted first run."""
         settings = oobe_launch_mod.read_settings()
-        if not shell_model_mod.should_launch_oobe(settings):
-            _log("oobe: completed=true, nothing to launch")
+        if not shell_model_mod.should_launch_oobe(
+                settings, fresh_pending=oobe_launch_mod.fresh_install_pending()):
+            _log("oobe: no pending enrollment")
             self.oobe_launched = False
-            return False
+            return
         ok, detail = oobe_launch_mod.launch_oobe()
         self.oobe_launched = ok
         if ok:
@@ -405,8 +474,10 @@ class ShellApplication(Gtk.Application):
 
     def do_activate(self):
         if self._topbar is None:
-            self._topbar = TopBar(self, tokens=self._tokens,
-                                  tokens_detail=self._tokens_detail)
+            self._topbar = getattr(self._dock, "status", None)
+            if self._topbar is None:
+                self._topbar = TopBar(self, tokens=self._tokens,
+                                      tokens_detail=self._tokens_detail)
             self._topbar.present()
             self._topbar.start_clock()
             # 状态区采集（M3 第 3 步）：网络/音量 2 s、电池 30 s、会话 10 s。
@@ -420,6 +491,14 @@ class ShellApplication(Gtk.Application):
         self._refresh_ready()
 
     def do_shutdown(self):
+        crash_mod.record_shutdown_event("started")
+        self._media_keys.stop()
+        self._routes.stop()
+        self._storage_cues.stop()
+        if self._osd_monitor is not None:
+            self._osd_monitor.cancel()
+        if self._osd is not None:
+            self._osd.stop()
         self._detach_ipc()
         if self._shell_service is not None:
             try:
@@ -452,7 +531,8 @@ class ShellApplication(Gtk.Application):
         # 放最后：前面任何一步抛异常都不该让 marker 被提前删掉（那会掩盖真崩溃）。
         try:
             if getattr(self, "_crash", None):
-                crash_mod.clear_marker(self._crash.get("marker"))
+                cleared = crash_mod.clear_marker(self._crash.get("marker"))
+                crash_mod.record_shutdown_event("cleared" if cleared else "clear-failed")
         except Exception as exc:                  # noqa: BLE001 - 退出路径不能抛
             _log("crash: clear marker failed: %s" % exc)
         Gtk.Application.do_shutdown(self)
@@ -471,9 +551,11 @@ class ShellApplication(Gtk.Application):
         if not components_mod.notifications_enabled(settings):
             _log("notifications: disabled by components.notifications=false")
             self._notifications = None
+            dock_settings27.sync_dnd(None)
             return False
         from .notifications import NotificationDaemon
         daemon = NotificationDaemon(application=self, tokens=self._tokens)
+        notification_settings27.apply_dnd(daemon, settings)
         ok, detail = daemon.export()
         _log("notifications: " + detail)
         if not ok:
@@ -528,16 +610,34 @@ class ShellApplication(Gtk.Application):
         契约 `:433` components.dock 开关：关闭后 dock 不创建。
         """
         settings = oobe_launch_mod.read_settings()
+        self._apply_desktop_effects(settings)
         if not components_mod.dock_enabled(settings):
             _log("dock: disabled by components.dock=false")
             self._dock = None
             self._state.dock_present = False
             return False
         from .dock import Dock
+        config = settings.get("dock", {})
+        config = config if isinstance(config, dict) else {}
+        dock = None
+        if (config.get("position", "bottom") == "bottom"
+                and os.environ.get("MING_SHELL_LAYOUT") != "classic"
+                and os.environ.get("DISPLAY")):
+            try:
+                from .taskbar27 import Taskbar
+                dock = Taskbar(self, self._tokens, settings)
+                dock.present()
+                _log("Ming 27 taskbar: three surfaces ready")
+            except Exception as exc:
+                _log("Ming 27 taskbar failed, using classic layout: %r" % exc)
+                if dock is not None:
+                    dock.stop()
+                dock = None
         try:
-            dock = Dock(self, tokens=self._tokens,
-                        tokens_detail=self._tokens_detail)
-            dock.present()
+            if dock is None:
+                dock = Dock(self, tokens=self._tokens, settings=config,
+                            tokens_detail=self._tokens_detail)
+                dock.present()
         except Exception as exc:                # noqa: BLE001 - 外壳不能因此崩
             _log("dock failed: %s" % exc)
             self._dock = None
@@ -545,6 +645,8 @@ class ShellApplication(Gtk.Application):
             return False
         self._dock = dock
         self._state.dock_present = True
+        if dock.settings.get("visible") is False and self.apply_set_dock_visible(False):
+            self._state.dock_intent = False
         _log("dock presented (%s)" % (
             "override-redirect" if dock.override_redirect else "managed"))
         return True
@@ -579,6 +681,8 @@ class ShellApplication(Gtk.Application):
             self._state.launcher_available = False
             return False
         from .launcher import Launcher
+        if getattr(self._dock, "status", None) is not None:
+            from .menus27 import StartMenu as Launcher
         try:
             launcher = Launcher(
                 application=self, tokens=self._tokens,
@@ -866,22 +970,14 @@ class ShellApplication(Gtk.Application):
         契约 `:430` components.osd 开关：关闭后 OSD 不显示。
         """
         settings = oobe_launch_mod.read_settings()
-        if not components_mod.osd_enabled(settings):
-            _log("osd: disabled by components.osd=false")
-            self._osd = None
-            self._state.osd_available = False
-            return False
-        try:
-            from .osd import Osd
-            self._osd = Osd(application=self, tokens=getattr(self, "_tokens", None))
-            self._state.osd_available = True
-            _log("osd: 已接线（osd_available=True）")
-        except Exception as exc:               # noqa: BLE001
-            self._osd = None
-            self._state.osd_available = False
-            _log("osd: 接线失败 %s: %s（ShowOSD 会报 NotSupported）"
-                 % (type(exc).__name__, exc))
-            return False
+        # Turning off the overlay must leave physical keys functional.
+        if components_mod.osd_enabled(settings):
+            try:
+                from .osd import Osd
+                self._osd = Osd(application=self, tokens=getattr(self, "_tokens", None))
+                self._state.osd_available = True
+            except Exception as exc:
+                _log("osd: 无法创建提示 %s" % exc)
 
         try:
             self._osd_request_path = osd_request_path()
@@ -946,7 +1042,14 @@ class ShellApplication(Gtk.Application):
         """读一行动作名 → 调对应的处理器。未知动作记日志，不崩。"""
         try:
             with open(self._shell_request_path, "r", encoding="utf-8") as fp:
+                # WM 原子替换一次可能产生 CREATED 和 CHANGES_DONE_HINT 两个通知。
+                # 每次替换只执行一次，避免一次 Super+H 刚显示又收起。
+                info = os.fstat(fp.fileno())
+                event = (info.st_dev, info.st_ino, info.st_mtime_ns)
+                if getattr(self, "_last_shell_request", None) == event:
+                    return
                 text = fp.read(64)
+                self._last_shell_request = event
         except OSError:
             return
         action = text.strip().splitlines()[0].strip() if text.strip() else ""
@@ -966,28 +1069,65 @@ class ShellApplication(Gtk.Application):
             self.apply_toggle_launcher()
             _log("shell-keys: launcher-toggle")
         elif action == "launcher-search":
-            # "打开并聚焦搜索"的后半句：apply_show_launcher 只负责打开。
-            # 聚焦搜索框由 launcher 自己在 present 时做（见 launcher.py）。
-            self.apply_show_launcher()
+            self.open_search()
             _log("shell-keys: launcher-search")
+        elif action == "clipboard-history":
+            self.toggle_clipboard_history()
         elif action == "toggle-dock":
             self._toggle_dock_from_key()
         elif action.startswith("session-"):
             self._session_action_from_key(action)
 
-    def _toggle_dock_from_key(self):
-        """`shell.toggle_dock`：翻转 dock 的可见性。
+    def toggle_clipboard_history(self):
+        status = getattr(self._dock, "status", None)
+        if status:
+            status.toggle_clipboard()
 
-        可见性取自 `self._state.dock_visible` —— **那是唯一真相源**：
-        `apply_set_dock_visible()` 成功后会更新它，而契约 §1.5 的全屏抑制
-        走的也是它。自己再维护一个布尔就会跟它脱节（dock 被全屏程序藏起来
-        之后，用户按 Super+H 会"第一次没反应、第二次才出来"）。
-        """
-        st = getattr(self, "_state", None)
-        currently = bool(getattr(st, "dock_visible", True))
-        ok = self.apply_set_dock_visible(not currently)
-        _log("shell-keys: toggle-dock %s -> %s（%s）"
-             % (currently, not currently, "成功" if ok else "失败"))
+    def open_search(self):
+        from .dock import launch_argv
+        path = "/usr/local/bin/ming-search"
+        if self._state.locked:
+            return False
+        if not os.access(path, os.X_OK):
+            return self.apply_show_launcher()
+
+        def launch():
+            if self._state.locked:
+                return False
+            return launch_argv([path]) or self.apply_show_launcher()
+
+        def activated(connection, result, _data):
+            try:
+                connection.call_finish(result)
+            except GLib.Error:
+                # No owner, older package or a race with idle shutdown.
+                launch()
+
+        bus = self.get_dbus_connection()
+        if bus is None:
+            return launch()
+        # No text, file paths or environment are forwarded. The bus must
+        # never start a service on our behalf. Cold starts use the fixed path.
+        bus.call("os.ming.Search", "/os/ming/Search", "org.freedesktop.Application",
+                 "Activate", GLib.Variant("(a{sv})", ({},)), GLib.VariantType.new("()"),
+                 Gio.DBusCallFlags.NO_AUTO_START, 1200, None, activated, None)
+        return True
+
+    def _toggle_dock_from_key(self):
+        """全屏时只切换临时浮层，普通桌面才改变显示偏好。"""
+        if self._state.locked:
+            return
+        toggle = getattr(self.dock, "toggle_fullscreen", None)
+        if toggle and toggle():
+            return
+        state = self._state
+        service = self.shell_service
+        desired = not state.dock_visible
+        if self.apply_set_dock_visible(desired):
+            state.dock_intent = desired
+            if service:
+                service.visibility.intent = service.visibility.visible = desired
+                service.emit_visibility_signal("DockVisibilityChanged", desired)
 
     def _session_action_from_key(self, action):
         """会话动作（锁屏/关机/注销/挂起）—— 转给 session 的 D-Bus 或本地钩子。
@@ -995,6 +1135,12 @@ class ShellApplication(Gtk.Application):
         **优先走已有钩子**：这几个动作在 `ming-session` 有对应接口，
         shell 侧不重复实现。拿不到就走本地降级（关机对话框在 shell 里）。
         """
+        status = getattr(self._dock, "status", None)
+        if status and action in ("session-shutdown-dialog", "session-logout",
+                                  "session-suspend", "session-lock"):
+            # 文件通道只打开电源面板或注销确认页，不直接执行会话终止。
+            status.open_power({"session-logout": "logout", "session-lock": "lock"}.get(action))
+            return
         hook = getattr(self, "_session_request", None)
         if callable(hook):
             try:
@@ -1023,61 +1169,25 @@ class ShellApplication(Gtk.Application):
             _log("osd: 处理请求异常 %s: %s" % (type(exc).__name__, exc))
 
     def _handle_osd_request(self):
-        """读请求 → 算数值 → 真的改系统状态 → 画 OSD。"""
-        try:
-            with open(self._osd_request_path, "r", encoding="utf-8") as fp:
-                text = fp.read(64)             # 只有一行短动作名
-        except OSError:
-            return
-        action, why = osd_model_mod.parse_request(text)
-        if action is None:
-            _log("osd: 忽略请求（%s）" % (why,))
-            return
-        kind = osd_model_mod.kind_for_action(action)
-        if kind is None:
-            return
+        self._media_keys.receive(self._osd_request_path)
 
-        # 音量类：读当前 → 步进 → 写回 → 显示新值。
-        # 亮度类：同理，但走 sysfs/brightnessctl。
-        value = 0
-        try:
-            if action in (osd_model_mod.OSD_ACTION_VOLUME_UP,
-                          osd_model_mod.OSD_ACTION_VOLUME_DOWN):
-                current = collect_mod.read_volume()
-                level = current.get("level") if current.get("available") else None
-                delta = (osd_model_mod.VOLUME_STEP
-                         if action == osd_model_mod.OSD_ACTION_VOLUME_UP
-                         else -osd_model_mod.VOLUME_STEP)
-                value = osd_model_mod.step_volume(level, delta)
-                ok, detail = collect_mod.set_volume(value, muted=False)
-                _log("osd: 音量 -> %d%%（%s：%s）"
-                     % (value, "成功" if ok else "失败", detail))
-            elif action == osd_model_mod.OSD_ACTION_VOLUME_MUTE:
-                current = collect_mod.read_volume()
-                muted = bool(current.get("muted")) if current.get("available") else False
-                new_muted = not muted
-                value = new_muted
-                ok, detail = collect_mod.set_muted(new_muted)
-                _log("osd: 静音 -> %r（%s：%s）"
-                     % (new_muted, "成功" if ok else "失败", detail))
-            elif action in (osd_model_mod.OSD_ACTION_BRIGHTNESS_UP,
-                            osd_model_mod.OSD_ACTION_BRIGHTNESS_DOWN):
-                current = collect_mod.read_brightness_percent()
-                delta = (osd_model_mod.BRIGHTNESS_STEP
-                         if action == osd_model_mod.OSD_ACTION_BRIGHTNESS_UP
-                         else -osd_model_mod.BRIGHTNESS_STEP)
-                value = osd_model_mod.step_brightness(current, delta)
-                ok, detail = collect_mod.set_brightness_percent(value)
-                _log("osd: 亮度 -> %d%%（%s：%s）"
-                     % (value, "成功" if ok else "失败", detail))
-        except Exception as exc:               # noqa: BLE001
-            _log("osd: 动作 %r 执行异常 %s: %s"
-                 % (action, type(exc).__name__, exc))
+    def _refresh_control(self, name, result):
+        status = getattr(self._dock, "status", None)
+        if status and status.center.get_visible():
+            status._apply_reading(name, result)
+        return False
 
-        # **无论改没改成，都要显示** —— 用户按了键就必须有反馈；
-        # 改失败时 OSD 显示的仍是"目标值"，但日志里有明确的失败记录。
-        # （不显示反而更糟：用户会以为键盘坏了。）
-        self.apply_show_osd(kind, value)
+    def _show_control(self, name, result):
+        # 热键已读回真实设备状态，面板打开时复用同一结果，不再发第二次探测。
+        self._refresh_control(name, result)
+        if not result["ok"]:
+            _log("osd: %s %s" % (name, result["reason"]))
+            if self._osd:
+                self._osd.show(name, result.get("level"), error=result["reason"])
+        elif result["muted"]:
+            self.apply_show_osd("volume-muted", True)
+        elif self._osd:
+            self._osd.show(name, result["level"], device=result["label"])
 
     def _attach_ipc(self):
         """把就绪 socket 的 fd 挂到 GLib 主循环。"""
@@ -1128,4 +1238,12 @@ def run_application(argv=None, server=None):
     # Gtk.Application.run 需要 argv[0]（程序名）。这里补一个稳定的名字，
     # 避免把 python3 的路径透出去（影响 WM_CLASS / 单实例诊断）。
     args = [APP_NAME] + list(argv or [])
-    return app.run(args)
+    delay = ShutdownDelay(app, Gio, GLib, _log, crash_mod.record_shutdown_event)
+    delay.start()
+    try:
+        return run_until_terminated(app, args, GLib)
+    finally:
+        # The normal shutdown handler (including crash-marker cleanup) has
+        # completed when app.run returns. Releasing the delay now lets logind
+        # continue without an artificial wait. Fatal exits release it by kernel.
+        delay.close()

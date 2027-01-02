@@ -109,7 +109,7 @@ char *ming_ipc_format_ok(const ming_session_status *status)
     if (status != NULL) {
         return xasprintf(
             "{\"result\":\"ok\",\"status\":{"
-            "\"phase\":\"%s\",\"components_up\":%u,\"components_total\":%u,"
+            "\"confirmed_power_v1\":true,\"phase\":\"%s\",\"components_up\":%u,\"components_total\":%u,"
             "\"locked\":%s,\"restart_count_total\":%u}}",
             status->phase, status->components_up, status->components_total,
             status->locked ? "true" : "false", status->restart_count_total);

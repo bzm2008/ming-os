@@ -1,0 +1,25 @@
+{
+  "upstream": "https://github.com/markcxx/CoCoMusic",
+  "commit": "18f06f6e08b9864671a5958eaf37c19629e45caa",
+  "version": "0.1.8",
+  "sha256": {
+    "electron/main/open-files-argv.ts": "fdc07d70a581b16ca6f90814607456bd2ce7cfd61243a2e6623731112a3451cb",
+    "src/lib/local-client.ts": "0639e4d6c618873a228652391b9f7177d6c70fcc665fab8558dd98d0b63c7bdf",
+    "src/types/music.ts": "d72547abd0e91b0effa3aa2b40d6fb22c059f01155839572c544ad9f40248f70",
+    "src/server/db/migrations.ts": "e2a59beee2d5984301288454def8cb30f4d57777740ea1f15d2ff96a0be31c0f",
+    "src/server/db/sql.ts": "a041f0bedbc5fd36dfea75d0e0b84551fb89d146fee7b422cd8aeaa4d129cfe8",
+    "src/server/local/rows.ts": "756fdf815aac8667e320d1ec9b411bd6912c35b38952c014a3037d2d425671b7",
+    "src/server/local/library.ts": "8890f29a2eb696d43b51bb22e211af29490d47609d306528d4da41219cc3f046",
+    "src/server/local/formats.ts": "16bc6d4295193b5fdc83c5d2b9ad0352b900b6326eb78ccf6d00ebc08fbd3aaa",
+    "src/server/music/errors.ts": "499e79d5041e8aa2d53a10c2fe04d05c1c447a4fa048328715a5d0bcb0790b9d",
+    "src/server/music/ids.ts": "2b3606ee9f57b78615058d134db9a93c4429e314392c4228f7bcdb779d85f0e8",
+    "src/server/user-data/legacy.ts": "54bee66f0432effe3bae7c788ec98fa30606959d61d1db1d99b00f61ea7ac093",
+    "src/server/user-data/listening.ts": "79090017c13339a3342aa64f83e6056bb14a207ee10c945870e607165028ad78",
+    "src/server/user-data/playlists.ts": "0d5ba29172b697d02f45461826c957cbaf71fbd4a5d797fb884c65fdffadf6fe",
+    "src/server/user-data/tracks.ts": "de6013a6bb14a1caf8aab418520e6f85ef6fe5f828f22fdda53faaa068791490",
+    "src/server/user-data/types.ts": "47a337343f1edc1225793da4f39405d638cbdc8ce0254169cfe10c996cf33a92",
+    "src/components/player/play-mode.ts": "d74a7bd56e2d358f67c117d5e18c0dcc6d551d3477beb6d4dc9168ab24649963",
+    "src/components/player/queue-ops.ts": "8ddd57a6acb26c0143e1dd53465707e217dce9d5863bc9bef0aa7f78440f0a1c",
+    "LICENSE": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+  }
+}

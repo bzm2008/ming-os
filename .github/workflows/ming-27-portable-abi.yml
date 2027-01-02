@@ -1,0 +1,92 @@
+name: Ming 27 fixed AppImage ABI evidence against release 08
+on:
+  push:
+    branches: [codex/ming-os-27-release]
+    paths: ['tools/qa/portable-abi27/request.json']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inspect:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check exact review scope
+        id: choice
+        run: |
+          set -euo pipefail
+          python3 -IB -m unittest discover -s tests -p test_portable_abi27.py
+          python3 -IB tools/qa/portable-abi27/abi.py select >> "$GITHUB_OUTPUT"
+      - name: Retrieve only the verified internal 08 release build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          run=52569625288
+          sha=092539f6a3904f67ba675ebd07f9fc729505e098
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" '
+            .head_repository.full_name=="bzm2008/ming-os" and .head_sha==$sha and
+            .head_branch=="codex/ming-os-27-release" and .event=="push" and .path==".github/workflows/ming-27-iso.yml"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e '
+            any(.jobs[]; .name=="image" and .conclusion=="success")'
+          gh run download "$run" -n "ming27-release-$sha" --dir "$RUNNER_TEMP/media"
+          jq -e --arg sha "$sha" '.source_commit==$sha and .iso_size==1873037312 and
+            .iso_sha256=="2249a3cb7b83e3553c7a62168330b3ee394f542722c0df8d0a7fcb85f747810b" and
+            .architecture=="amd64" and .version=="27.0.0" and .profile=="release-candidate" and
+            .release_eligible and .xiahai_included==false' "$RUNNER_TEMP/media/build.json"
+          test ! -L "$RUNNER_TEMP/media/ming-os-27.0.0-amd64.iso"
+      - name: Retrieve fixed public publisher objects without credentials
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -m700 "$RUNNER_TEMP/packets"
+          timeout -k 5s 8m env -i PATH=/usr/bin:/bin LANG=C.UTF-8 GITHUB_ACTIONS=true \
+            GITHUB_REF="$GITHUB_REF" GITHUB_REPOSITORY="$GITHUB_REPOSITORY" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
+            /usr/bin/python3 -IB tools/qa/portable-abi27/abi.py retrieve "$RUNNER_TEMP/packets"
+      - name: Read ELF headers, dependencies and symbol versions only
+        run: |
+          set -euo pipefail
+          timeout -k 5s 5m docker build --platform linux/amd64 -t ming-saber-abi - <<'DOCKER'
+          FROM debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f
+          RUN apt-get -o Acquire::Retries=2 -o APT::Update::Error-Mode=any update -qq && \
+              apt-get -yqq --no-install-recommends install python3 squashfs-tools binutils xorriso
+          DOCKER
+          timeout -k 5s 15m docker run --rm --init --platform linux/amd64 --network=none --read-only \
+            --user "$(id -u):$(id -g)" --cap-drop=ALL --security-opt=no-new-privileges \
+            --pids-limit=64 --cpus=2 --memory=4096m --memory-swap=4096m --ulimit core=0 \
+            --tmpfs /tmp:rw,nosuid,nodev,noexec,size=2400m -e LANG=C.UTF-8 -e HOME=/tmp \
+            -v "$RUNNER_TEMP/media:/media:ro" -v "$RUNNER_TEMP/packets:/packets:ro" \
+            -v "$PWD/tools/qa/portable-abi27:/audit/tools/qa/portable-abi27:ro" \
+            -v "$PWD/tools/qa/portable-vm27:/audit/tools/qa/portable-vm27:ro" \
+            -v "$PWD/tools/qa/portable27:/audit/tools/qa/portable27:ro" \
+            -v "$PWD/tools/qa/beta-audit27/audit.py:/audit/tools/qa/beta-audit27/audit.py:ro" \
+            -v "$PWD/assets/ming-appimage-installer.py:/audit/assets/ming-appimage-installer.py:ro" \
+            -v "$PWD/apps/ming-compat/packages.py:/audit/apps/ming-compat/packages.py:ro" \
+            -v "$PWD/apps/ming-compat/portable_store27.py:/audit/apps/ming-compat/portable_store27.py:ro" \
+            ming-saber-abi /usr/bin/python3 -IB /audit/tools/qa/portable-abi27/abi.py scan \
+            > "$RUNNER_TEMP/abi-inspection.json"
+          test "$(stat -c%s "$RUNNER_TEMP/abi-inspection.json")" -lt 8388608
+          jq -e '.schema=="ming.portable-abi27.v1" and .static_only==true and .approved==false
+            and .execution_verified==false and .iso_run==52569625288' "$RUNNER_TEMP/abi-inspection.json"
+          case "${{ steps.choice.outputs.app }}" in
+            saber) report=saber-abi.json ;;
+            localsend) report=localsend-abi.json ;;
+            ghost-downloader) report=ghost-downloader-abi.json ;;
+            *) exit 1 ;;
+          esac
+          cp "$RUNNER_TEMP/abi-inspection.json" "$RUNNER_TEMP/$report"
+          jq -e '.complete and (.stages|length)==2 and all(.stages[]; .elf_count>1 and (.gaps|type)=="array")' \
+            "$RUNNER_TEMP/$report"
+      - name: Archive ABI metadata only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ming27-${{ steps.choice.outputs.app }}-abi-08-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/${{ steps.choice.outputs.app }}-abi.json
+          if-no-files-found: warn
+          retention-days: 14

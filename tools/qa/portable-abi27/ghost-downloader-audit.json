@@ -1,0 +1,364 @@
+{
+  "binary_license_cleared": false,
+  "brand": "ghost-downloader",
+  "commit": "dd791d35a04ffac45464b17a29ac89d73565df67",
+  "installed": false,
+  "launched": false,
+  "manifest_sha256": "802d2e53ebd5364913369f4cdb7f98539a4f97b877b03af311eedb8874a7c545",
+  "new_application_count": 0,
+  "pair_anonymous_store_verified": true,
+  "pair_inspected": true,
+  "publisher_docs": [
+    "https://github.com/XiaoYouChR/Ghost-Downloader-3",
+    "https://github.com/XiaoYouChR/Ghost-Downloader-3/releases/tag/v4.7.1",
+    "https://github.com/XiaoYouChR/Ghost-Downloader-3/releases/tag/v4.7.3",
+    "https://raw.githubusercontent.com/XiaoYouChR/Ghost-Downloader-3/029a2b8ad00cf3974f436db051a0708f66b513f3/LICENSE",
+    "https://raw.githubusercontent.com/XiaoYouChR/Ghost-Downloader-3/ac5047e553b9839f15816072f0ba463286b96642/LICENSE",
+    "https://github.com/XiaoYouChR/Ghost-Downloader-3/releases/expanded_assets/v4.7.1",
+    "https://github.com/XiaoYouChR/Ghost-Downloader-3/releases/expanded_assets/v4.7.3"
+  ],
+  "publisher_signature_verified": false,
+  "release_approved": false,
+  "repository": "XiaoYouChR/Ghost-Downloader-3",
+  "schema": "ming.portable-pair.v1",
+  "scope": "\u7f51\u76d8\u4e0e\u4e0b\u8f7d \u00b7 Ghost Downloader\uff08\u5e7d\u7075\u4e0b\u8f7d\u7ba1\u7406\u5668\uff09\u5b98\u65b9 amd64 AppImage \u53cc\u7248\u672c\u3002\u9759\u6001\u5ba1\u67e5\u5019\u9009\uff1b\u4e0d\u9884\u88c5\u3001\u4e0d\u542f\u7528 Feature Pack\uff0c\u4e0d\u6d4b\u8bd5\u771f\u5b9e\u5a92\u4f53\u3001\u4ee3\u7406\u6216\u5916\u90e8\u4e0b\u8f7d\u6e90\u3002\u540e\u7eed VM \u4ec5\u4f7f\u7528\u672c\u5730\u56de\u73af\u5408\u6210\u6587\u672c\u548c\u56fe\u7247\u5bf9\u8c61\u3002",
+  "source_license": "GPL-3.0",
+  "source_review": {
+    "anonymous_release_api_recheck_status": 403,
+    "application_runtime_verified": false,
+    "architecture": "amd64 (publisher filename; binary architecture pending)",
+    "channel": "Official GitHub Releases",
+    "complete_binary_license_clearance": false,
+    "date_utc": "2026-12-30",
+    "debian_13_abi_verified": false,
+    "expanded_assets_digest_rechecked": true,
+    "feature_pack_default_behavior_verified": false,
+    "feature_pack_market_in_current_release": true,
+    "feature_pack_network_behavior_verified": false,
+    "feature_pack_plugin_authorization_verified": false,
+    "fixed_commit_license_rechecked": true,
+    "full_content_digest_source": "GitHub release asset metadata; package body verification pending",
+    "installation_verified": false,
+    "license_scope": "GPL-3.0 text at the pinned source commits",
+    "new_application_count": 0,
+    "release_and_asset_id_source": "domestic-source11/ghost-downloader-public-identities.json; fresh anonymous API recheck blocked with HTTP 403. CI source verification remains required.",
+    "release_approved": false,
+    "review_hold": "Feature Pack default state, network access and plugin code/authorization require separate assessment. Upstream release notes document third-party pack management and optional registry/mirror access; neither default activation nor actual behavior has been verified.",
+    "tag_refs_rechecked": true,
+    "upgrade_verified": false
+  },
+  "stage": "finish",
+  "static_only": true,
+  "upgrade_tested": false,
+  "versions": {
+    "current": {
+      "analysis": {
+        "app_run": "usr/lib/ghost-downloader/Ghost-Downloader-3.bin",
+        "architecture": "amd64",
+        "desktop": [
+          {
+            "argument_count": 1,
+            "brand_hint": true,
+            "command": "ghost-downloader",
+            "dbus": false,
+            "evidence": {
+              "format": "desktop",
+              "hits": [],
+              "runtime_verified": false,
+              "truncated": false
+            },
+            "exec_sha256": "82ab26928c76b342e6065d63a63c8efc31a78fa0268d88925cc39a150de642ec",
+            "path": "com.xychr.ghostdownloader.desktop",
+            "signals": [],
+            "terminal": false
+          },
+          {
+            "argument_count": 1,
+            "brand_hint": true,
+            "command": "ghost-downloader",
+            "dbus": false,
+            "evidence": {
+              "format": "desktop",
+              "hits": [],
+              "runtime_verified": false,
+              "truncated": false
+            },
+            "exec_sha256": "82ab26928c76b342e6065d63a63c8efc31a78fa0268d88925cc39a150de642ec",
+            "path": "usr/share/applications/com.xychr.ghostdownloader.desktop",
+            "signals": [],
+            "terminal": false
+          }
+        ],
+        "entries": 321,
+        "offset": 944632,
+        "programs": [
+          {
+            "evidence": {
+              "format": "elf",
+              "hits": [],
+              "runtime_verified": false,
+              "truncated": false
+            },
+            "image_audit": {
+              "runtime": {
+                "format": "elf",
+                "hits": [
+                  {
+                    "byte": 557667,
+                    "context": "elf-literal",
+                    "token": "setuid"
+                  },
+                  {
+                    "byte": 562242,
+                    "context": "elf-literal",
+                    "token": "setuid"
+                  },
+                  {
+                    "byte": 566407,
+                    "context": "elf-literal",
+                    "token": "setuid"
+                  },
+                  {
+                    "byte": 580845,
+                    "context": "elf-literal",
+                    "token": "sudo"
+                  }
+                ],
+                "runtime_verified": false,
+                "truncated": false
+              },
+              "runtime_bytes": 944632,
+              "runtime_complete": true,
+              "world_writable": {
+                "all_rows_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+                "category_counts": {},
+                "count": 0,
+                "effective_access_verified": false,
+                "extraction": "check-private-root-effective-modes-ancestors-and-cleanup",
+                "fuse": "read-only-if-mounted-ro",
+                "paths_by_mode_and_role": {},
+                "root_mode": "drwxr-xr-x",
+                "truncated": false
+              }
+            },
+            "kind": "amd64-elf",
+            "path": "usr/lib/ghost-downloader/Ghost-Downloader-3.bin",
+            "sha256": "b42490b7ded1db209bd845aebe9afc5513e9e5961c14e8f4dfc253b50a2e8e86",
+            "signals": [
+              "autostart",
+              "dynamic-command",
+              "integration",
+              "network-tool",
+              "self-update",
+              "service",
+              "web-engine"
+            ]
+          }
+        ],
+        "review_flags": [],
+        "runtime_sandbox_verified": false,
+        "runtime_signals": [
+          "privilege"
+        ],
+        "sandbox": "not-enforced-by-appimage-manager",
+        "service_activity_verified": false,
+        "service_or_sandbox_count": 0,
+        "service_or_sandbox_paths": [],
+        "startup_chain_verified": false,
+        "type": "AppImage-2"
+      },
+      "anonymous_http": [
+        {
+          "host": "api.github.com",
+          "quota_exhausted": false,
+          "status": 200
+        },
+        {
+          "host": "api.github.com",
+          "quota_exhausted": false,
+          "status": 302
+        },
+        {
+          "host": "release-assets.githubusercontent.com",
+          "quota_exhausted": false,
+          "status": 200
+        }
+      ],
+      "anonymous_store_verified": true,
+      "asset_url": "https://github.com/XiaoYouChR/Ghost-Downloader-3/releases/download/v4.7.3/Ghost-Downloader-v4.7.3-Linux-x86_64.AppImage",
+      "download_verified": true,
+      "inspected": true,
+      "license_url": "https://github.com/XiaoYouChR/Ghost-Downloader-3/blob/ac5047e553b9839f15816072f0ba463286b96642/LICENSE",
+      "method": "anonymous-store",
+      "pin": {
+        "asset_id": 952904567,
+        "commit": "ac5047e553b9839f15816072f0ba463286b96642",
+        "filename": "Ghost-Downloader-v4.7.3-Linux-x86_64.AppImage",
+        "license_file": "LICENSE",
+        "license_sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+        "license_size": 35149,
+        "release_id": 499677224,
+        "sha256": "09c0c610d8b5bd81d59b81710a9224cd628e9cc3237eadf89bd4a6e9c5d3ba2d",
+        "size": 81558008,
+        "tag": "v4.7.3",
+        "tag_object": "ac5047e553b9839f15816072f0ba463286b96642"
+      },
+      "source_url": "https://github.com/XiaoYouChR/Ghost-Downloader-3/tree/ac5047e553b9839f15816072f0ba463286b96642",
+      "source_verified": true
+    },
+    "previous": {
+      "analysis": {
+        "app_run": "usr/lib/ghost-downloader/Ghost-Downloader-3.bin",
+        "architecture": "amd64",
+        "desktop": [
+          {
+            "argument_count": 1,
+            "brand_hint": true,
+            "command": "ghost-downloader",
+            "dbus": false,
+            "evidence": {
+              "format": "desktop",
+              "hits": [],
+              "runtime_verified": false,
+              "truncated": false
+            },
+            "exec_sha256": "82ab26928c76b342e6065d63a63c8efc31a78fa0268d88925cc39a150de642ec",
+            "path": "com.xychr.ghostdownloader.desktop",
+            "signals": [],
+            "terminal": false
+          },
+          {
+            "argument_count": 1,
+            "brand_hint": true,
+            "command": "ghost-downloader",
+            "dbus": false,
+            "evidence": {
+              "format": "desktop",
+              "hits": [],
+              "runtime_verified": false,
+              "truncated": false
+            },
+            "exec_sha256": "82ab26928c76b342e6065d63a63c8efc31a78fa0268d88925cc39a150de642ec",
+            "path": "usr/share/applications/com.xychr.ghostdownloader.desktop",
+            "signals": [],
+            "terminal": false
+          }
+        ],
+        "entries": 321,
+        "offset": 944632,
+        "programs": [
+          {
+            "evidence": {
+              "format": "elf",
+              "hits": [],
+              "runtime_verified": false,
+              "truncated": false
+            },
+            "image_audit": {
+              "runtime": {
+                "format": "elf",
+                "hits": [
+                  {
+                    "byte": 557667,
+                    "context": "elf-literal",
+                    "token": "setuid"
+                  },
+                  {
+                    "byte": 562242,
+                    "context": "elf-literal",
+                    "token": "setuid"
+                  },
+                  {
+                    "byte": 566407,
+                    "context": "elf-literal",
+                    "token": "setuid"
+                  },
+                  {
+                    "byte": 580845,
+                    "context": "elf-literal",
+                    "token": "sudo"
+                  }
+                ],
+                "runtime_verified": false,
+                "truncated": false
+              },
+              "runtime_bytes": 944632,
+              "runtime_complete": true,
+              "world_writable": {
+                "all_rows_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+                "category_counts": {},
+                "count": 0,
+                "effective_access_verified": false,
+                "extraction": "check-private-root-effective-modes-ancestors-and-cleanup",
+                "fuse": "read-only-if-mounted-ro",
+                "paths_by_mode_and_role": {},
+                "root_mode": "drwxr-xr-x",
+                "truncated": false
+              }
+            },
+            "kind": "amd64-elf",
+            "path": "usr/lib/ghost-downloader/Ghost-Downloader-3.bin",
+            "sha256": "2b796fb75f8f30baad011a10c72c28db2fef5ca03278d3ed30bdc5294aba3844",
+            "signals": [
+              "autostart",
+              "dynamic-command",
+              "integration",
+              "network-tool",
+              "service",
+              "web-engine"
+            ]
+          }
+        ],
+        "review_flags": [],
+        "runtime_sandbox_verified": false,
+        "runtime_signals": [
+          "privilege"
+        ],
+        "sandbox": "not-enforced-by-appimage-manager",
+        "service_activity_verified": false,
+        "service_or_sandbox_count": 0,
+        "service_or_sandbox_paths": [],
+        "startup_chain_verified": false,
+        "type": "AppImage-2"
+      },
+      "anonymous_http": [
+        {
+          "host": "api.github.com",
+          "quota_exhausted": false,
+          "status": 200
+        },
+        {
+          "host": "api.github.com",
+          "quota_exhausted": false,
+          "status": 302
+        },
+        {
+          "host": "release-assets.githubusercontent.com",
+          "quota_exhausted": false,
+          "status": 200
+        }
+      ],
+      "anonymous_store_verified": true,
+      "asset_url": "https://github.com/XiaoYouChR/Ghost-Downloader-3/releases/download/v4.7.1/Ghost-Downloader-v4.7.1-Linux-x86_64.AppImage",
+      "download_verified": true,
+      "inspected": true,
+      "license_url": "https://github.com/XiaoYouChR/Ghost-Downloader-3/blob/029a2b8ad00cf3974f436db051a0708f66b513f3/LICENSE",
+      "method": "anonymous-store",
+      "pin": {
+        "asset_id": 939445476,
+        "commit": "029a2b8ad00cf3974f436db051a0708f66b513f3",
+        "filename": "Ghost-Downloader-v4.7.1-Linux-x86_64.AppImage",
+        "license_file": "LICENSE",
+        "license_sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+        "license_size": 35149,
+        "release_id": 497077851,
+        "sha256": "57f061df3252c125446d98cd5d139312221dd47ebea163b8f082b34b043f3d59",
+        "size": 79948280,
+        "tag": "v4.7.1",
+        "tag_object": "029a2b8ad00cf3974f436db051a0708f66b513f3"
+      },
+      "source_url": "https://github.com/XiaoYouChR/Ghost-Downloader-3/tree/029a2b8ad00cf3974f436db051a0708f66b513f3",
+      "source_verified": true
+    }
+  }
+}

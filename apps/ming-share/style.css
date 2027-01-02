@@ -1,0 +1,31 @@
+window.share { background:@window_bg_color; color:@window_fg_color; font:14px "Noto Sans CJK SC",sans-serif; }
+.share headerbar { background:transparent; border:none; box-shadow:none; padding:6px 12px; }
+.share .brand { font-weight:800; font-size:18px; }
+.share .title { font-weight:800; font-size:24px; }
+.share .heading { font-weight:700; font-size:16px; }
+.share .sub { color:alpha(@window_fg_color,.73); font-size:13px; }
+.share .hero { background:linear-gradient(110deg,#dbf6ee,#b5e8da); color:#123f36; border-radius:21px; padding:9px 16px 9px 24px; }
+.share .hero .sub { color:#30665a; }
+.share .sheet { background:@card_bg_color; border-radius:17px; padding:17px 21px; box-shadow:0 1px 4px alpha(black,.08); }
+.share .info { color:#106551; font-weight:600; }
+.share .step { background:#dff5ed; color:#07664e; font-weight:700; border-radius:20px; min-width:30px; min-height:30px; }
+.share .code { font:bold 42px monospace; color:#08715d; letter-spacing:5px; }
+.share .finger { font:13px monospace; }
+.share .timer { font-weight:600; font-feature-settings:"tnum"; }
+.share .qr { background:white; padding:3px; border-radius:14px; }
+.share .hint { background:#fff0d9; color:#7a4809; border-radius:13px; padding:12px 16px; font-size:13px; }
+.share button.action, .share button.primary, .share button.stop { border:none; box-shadow:none; border-radius:11px; min-height:22px; padding:8px 17px; font-weight:600; }
+.share button.primary { background:#08765e; color:white; padding:10px 23px; }
+.share button.primary:hover { background:#065743; }
+.share button.stop { color:#9a3925; background:#fae8e2; }
+.share button.stop:hover { background:#f8dcd3; }
+.share button:disabled { opacity:.48; }
+.share progressbar progress { background:#07846a; }
+.share progressbar trough,.share progressbar progress { min-height:7px; border-radius:5px; }
+.share.dark .hero { background:linear-gradient(110deg,#133e36,#24594e); color:#ecfff8; }
+.share.dark .hero .sub { color:#c2e6dc; }
+.share.dark .info, .share.dark .code { color:#85e7cb; }
+.share.dark .hint { background:#49361e; color:#ffe4b4; }
+.share.dark .step { background:#204941; color:#a2efdb; }
+.share.dark button.stop { color:#ffcfbc; background:#582f29; }
+.share.dark button.stop:hover { background:#764037; }

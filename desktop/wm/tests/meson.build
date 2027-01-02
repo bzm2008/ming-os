@@ -260,3 +260,36 @@ ming_wm_last_active_test = executable(
 )
 
 test('last-active', ming_wm_last_active_test, suite: 'wm', timeout: 60)
+
+# Only the non-installed Xvfb fixture links this test identity predicate.
+if xcb_res_dep.found() and host_machine.system() == 'linux'
+  executable(
+    'agent-focus-fixture', ming_wm_sources + files('agent-peer-fixture.c'),
+    include_directories: ming_wm_inc,
+    dependencies: ming_wm_deps,
+    c_args: wm_flags,
+    link_args: ['-Wl,--wrap=ming_verified_agent_pid'],
+    install: false,
+  )
+endif
+
+window_motion_test = executable(
+  'test-window-motion', 'test-window-motion.c',
+  include_directories: include_directories('../include'),
+  install: false,
+)
+test('window-motion', window_motion_test, suite: 'wm', timeout: 15)
+
+window_damage_test = executable(
+  'test-window-damage', 'test-window-damage.c',
+  include_directories: include_directories('../include'),
+  install: false,
+)
+test('window-damage', window_damage_test, suite: 'wm', timeout: 15)
+
+pointer_drag_test = executable(
+  'test-pointer-drag', 'test-pointer-drag.c',
+  include_directories: include_directories('../include'),
+  install: false,
+)
+test('pointer-drag', pointer_drag_test, suite: 'wm', timeout: 15)

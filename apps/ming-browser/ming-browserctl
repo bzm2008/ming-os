@@ -1,12 +1,8 @@
 #!/usr/bin/python3
 """Versioned local capabilities for Ming OS apps; no daemon or browser profile access."""
 import json
-import os
 import re
-import subprocess
 import sys
-import unicodedata
-from urllib.parse import urlsplit, urlunsplit
 
 API = "os.ming.browser.v1"
 CITATION = "os.ming.browser.citation.v1"
@@ -55,6 +51,8 @@ def clean_url(value, *, launch=False):
     # Prevent a URL from looking like Firefox's multi-tab argument delimiter.
     if launch and "|" in value:
         raise RequestError("invalid_url")
+    from urllib.parse import urlsplit, urlunsplit
+
     try:
         parsed = urlsplit(value)
     except ValueError:
@@ -100,8 +98,12 @@ def read_request():
 
 
 def approve_open(message, label, *, width=520):
+    import os
+
     if not (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY")):
         raise RequestError("no_desktop_session")
+    import subprocess
+
     try:
         # No shell, non-interactive override, browser remote port, or arbitrary actions.
         decision = subprocess.run(
@@ -118,8 +120,11 @@ def approve_open(message, label, *, width=520):
 
 
 def launch_firefox(args):
+    import subprocess
+
     try:
-        subprocess.Popen(["/usr/bin/firefox-esr", *args], stdin=subprocess.DEVNULL,
+        subprocess.Popen(["/usr/bin/firefox-esr", "--class", "ming-browser", *args],
+                         stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     except OSError:
         raise RequestError("browser_unavailable") from None
@@ -158,6 +163,8 @@ def open_briefing(obj):
 def search_web(obj):
     if not exact(obj, ("schema", "query")) or obj["schema"] != API:
         raise RequestError("invalid_request")
+    import unicodedata
+
     query = obj["query"]
     if (type(query) is not str or not 1 <= len(query) <= 256 or not query.strip() or
             query.strip().startswith("-") or

@@ -1,0 +1,82 @@
+#!/bin/bash
+# Installed image checks. No graphical session, network calls, personal data or keys.
+set -Eeuo pipefail
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C.UTF-8
+[[ $# == 0 && $EUID == 0 && -f /tmp/ming-build/iso27/.building ]]
+cd /
+readonly tea=/usr/lib/ming-tea
+readonly runtime="$tea/app-editor/node_modules/electron/dist"
+for package in ming-tea ming-papyrus-workbench ming-music; do
+    [[ $(dpkg-query -W -f='${Status}' "$package") == 'install ok installed' ]]
+    dpkg-query -W "$package"
+done
+for entry in ming-tea papyrus-workbench papyrus-sca-account ming-music; do
+    test -x "/usr/bin/$entry"
+    desktop-file-validate "/usr/share/applications/$entry.desktop"
+done
+[[ $(readlink -f /usr/local/bin/ming-assistant) == /usr/bin/ming-tea ]]
+[[ $(readlink -f /usr/local/bin/ming-agent) == "$tea/bin/pi" ]]
+test -x "$runtime/electron"
+test -s "$runtime/LICENSE"
+test -s "$runtime/LICENSES.chromium.html"
+for notice in copyright LICENSE.node LICENSE.monaco ThirdPartyNotices.monaco.txt LICENSE.esbuild; do
+    test -s "/usr/share/doc/ming-tea/$notice"
+done
+test -s /usr/share/doc/ming-papyrus-workbench/copyright
+# Check every installed production dependency, including nested copies.
+python3 -IB - <<'NOTICES'
+import json
+from pathlib import Path
+import re
+tea = Path('/usr/lib/ming-tea')
+packages = json.loads((tea/'package-lock.json').read_bytes())['packages']
+seen = 0
+for rel, meta in packages.items():
+    directory = tea / rel
+    if not rel or not (directory/'package.json').is_file():
+        continue
+    assert rel.startswith('node_modules/') and directory.resolve() == directory
+    info = json.loads((directory/'package.json').read_bytes())
+    assert info['version'] == meta['version']
+    assert any(re.fullmatch(r'(?i)(?:licen[cs]e|notice|copying|unlicense)(?:[._-].*)?', p.name)
+               and p.is_file() and not p.is_symlink() and p.stat().st_size > 0
+               for p in directory.iterdir()), 'Missing license file for dependency ' + info['name']
+    seen += 1
+assert seen >= 180
+print('Verified dependency notices:', seen)
+NOTICES
+test -s /usr/share/ming-music/core/src/server/local/library.mjs
+test ! -e /usr/share/ming-music/test
+cmp /tmp/ming-build/apps/ming-music/ming/assistant.cjs /usr/share/ming-music/assistant.cjs
+tar -xJOf /usr/share/doc/ming-music/source.tar.xz source/ming/assistant.cjs | cmp - /usr/share/ming-music/assistant.cjs
+cmp /tmp/ming-build/apps/ming-music/LICENSE /usr/share/doc/ming-music/copyright
+tar -xJOf /usr/share/doc/ming-music/source.tar.xz source/build-music | cmp - /tmp/ming-build/tools/iso27-apps/build-music
+tar -xJOf /usr/share/doc/ming-music/source.tar.xz source/ming/main.cjs | cmp - /usr/share/ming-music/main.cjs
+! dpkg-query -W cocomusic 2>/dev/null || exit 1
+test -s "$tea/app-chat/main.mjs"
+test ! -e "$tea/app-chat/assets/connector-mapbox.png"
+test -s "$tea/app-chat/release-public.pem"
+test -s "$tea/app-editor/dist/editor-ui.js"
+test -s "$tea/app-editor/dist/editor.worker.js"
+test -s "$tea/office/vendor/pptx/__init__.py"
+test -s /usr/share/ming-papyrus/workbench/ui.py
+test -s /usr/share/ming-papyrus/vendor/pptx/__init__.py
+[[ $(stat -c %u:%a "$runtime/chrome-sandbox") == 0:4755 ]]
+scratch=$(mktemp -d /var/tmp/ming-apps-check.XXXXXXXX)
+readonly scratch
+trap 'rm -rf -- "${scratch:?}"' EXIT
+chown nobody:nogroup "$scratch"
+runuser -u nobody -- env -i PATH="$PATH" HOME="$scratch" LC_ALL=C.UTF-8 \
+    XDG_DATA_HOME="$scratch/data" XDG_STATE_HOME="$scratch/state" \
+    PYTHONDONTWRITEBYTECODE=1 NODE_OPTIONS=--max-old-space-size=768 \
+    bash -euo pipefail -c '
+        [[ $("$1/bin/node" --version) == v22.19.0 ]]
+        "$1/bin/node" --check "$1/app-chat/main.mjs"
+        ldd "$2/electron" > "$HOME/electron-libraries"
+        if grep -F "not found" "$HOME/electron-libraries"; then exit 1; fi
+        ming-agent --version
+        timeout 90 ming-agent --check
+        papyrus-workbench list </dev/null | jq -e ".ok == true and .version == 1" >/dev/null
+        python3 -I -B -c "import gi, docx, openpyxl, reportlab, lxml, PIL, xlsxwriter"
+    ' bash "$tea" "$runtime"
+du -sh /usr/lib/ming-tea /usr/share/ming-papyrus

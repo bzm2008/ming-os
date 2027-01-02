@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<style>
+body { font: 22px sans-serif; color: #173c32; background: #f5f9f7; padding: 24px }
+textarea { font: 20px sans-serif; width: 95%; height: 85px }
+</style>
+<p>MING TYPING FIREFOX</p>
+<textarea autofocus aria-label="Synthetic document"></textarea>
+<script>
+const editor = document.querySelector('textarea');
+let composing = false;
+function observe() {
+  const status = document.activeElement !== editor ? 'idle' : composing ? 'composing' : 'active';
+  document.title = 'MingTyping-Firefox-' + status + '-' + encodeURIComponent(editor.value) + '-end';
+}
+editor.addEventListener('compositionstart', () => { composing = true; observe(); });
+editor.addEventListener('compositionend', () => { composing = false; observe(); });
+for (const event of ['focus', 'blur', 'input']) editor.addEventListener(event, observe);
+observe();
+</script>

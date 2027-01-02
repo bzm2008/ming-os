@@ -12,6 +12,18 @@
 
 #include "ming-wm.h"
 
+/* 只对能完整放入可用区、尚未定位的普通窗口使用。保留客户端尺寸。 */
+bool geometry_center_initial(ming_rect_t *client, const ming_rect_t *area)
+{
+    if (client->x || client->y || client->w < 160 || client->h < 100
+        || client->w > area->w || client->h > area->h) {
+        return false;
+    }
+    client->x = area->x + (area->w - client->w) / 2;
+    client->y = area->y + (area->h - client->h) / 2;
+    return true;
+}
+
 /* 契约 §5.1 边界：超过屏幕尺寸的值被裁剪到屏幕尺寸（防止 workarea 被打成 0）。 */
 uint32_t geometry_clamp_strut(uint32_t value, uint32_t screen_extent)
 {

@@ -1,0 +1,171 @@
+window.ming27 { background: transparent; box-shadow: none; border: none; }
+window.ming27-desktop { background: #173132; }
+.ming27-desktop button, .ming27 button {
+    padding: 0; margin: 0; border: none; background: none; box-shadow: none;
+    min-width: 0; min-height: 0; border-radius: 15px; color: #1c3533;
+    transition: background-color 90ms ease-out, box-shadow 90ms ease-out;
+}
+.ming27-desktop button { font-size: 15px; font-weight: 600; text-shadow: 0 1px 4px white, 0 0 8px white; }
+.ming27-desktop button:hover { background: rgba(255,255,255,.35); }
+.ming27-desktop .hour, .ming27-desktop .day {
+    color: white; text-shadow: 0 2px 9px rgba(11,57,46,.45);
+}
+.ming27-desktop .hour { font-size: 76px; font-weight: 300; letter-spacing: -3px; }
+.ming27-desktop .day { font-size: 16px; }
+.ming27-desktop.bright-clock .hour, .ming27-desktop.bright-clock .day {
+    color: #123936; text-shadow: 0 1px 7px rgba(255,255,255,.82);
+}
+.ming27-desktop.dark-canvas .desk-icon {
+    color: white; text-shadow: 0 1px 4px #09191c, 0 0 8px rgba(0,0,0,.55);
+}
+.ming27-desktop.dark-canvas .desk-icon.picked, .ming27-desktop.dark-canvas .desk-icon:focus-visible {
+    color: #102d28; text-shadow: none;
+}
+.ming27-desktop.dark-canvas .folder-card .desk-icon { color: inherit; text-shadow: none; }
+.ming27 .glass, .ming27 popover > contents {
+    background: rgba(239,250,245,.94); color: #1c3533;
+    border: 1px solid rgba(255,255,255,.8); border-radius: 27px;
+}
+.ming27 .glass { padding: 0; }
+.ming27 .glass button image { transition: opacity 85ms ease-out; }
+.ming27 .glass button:active image { opacity: .68; }
+.ming27 .glass button:hover { box-shadow: inset 0 0 0 1px rgba(18,107,87,.09); }
+.ming27 button:focus-visible { outline: 2px solid #158568; outline-offset: -2px; }
+.ming27 button:hover, .ming27 button:focus-visible { background: rgba(0,125,101,.11); }
+.ming27 button:active, .ming27 button.starting { background: rgba(0,125,101,.25); }
+.ming27 .ming-dock-item { padding: 0; margin: 0; min-width: 0; min-height: 0; }
+.ming27 .ming-dock-indicator { min-width: 12px; min-height: 4px; background: #007d65; border-radius: 4px; }
+.ming27 .ming-dock-item-active .ming-dock-indicator { min-width: 16px; }
+.ming27 .ming-dock-badge { font-size: 11px; color: white; background: #007d65; border-radius: 10px; padding: 1px 4px; }
+.ming27 .clock { font-size: 15px; font-weight: 600; }
+.ming27 .date { font-size: 12px; }
+.ming27 separator { min-width: 1px; min-height: 26px; background: rgba(18,60,56,.18); }
+.ming27 popover > contents { background: #e6f3ec; padding: 16px; }
+.ming27 popover button { padding: 8px; }
+.ming27 .heading { font-size: 18px; font-weight: 600; }
+.ming27 .tile { background: #fbfefd; border-radius: 18px; min-height: 46px; font-size: 14px; }
+.ming27 .tile:hover { background: #cdeae1; }
+.ming27 .tile.on { background: #0c7962; color: white; }
+
+/* 开始菜单 */
+.ming27 .start27 {
+    color: #1c3533; background: rgba(246,253,249,.97);
+    border: 1px solid rgba(255,255,255,.85); border-radius: 27px;
+    box-shadow: 0 7px 23px rgba(0,44,43,.20);
+}
+.ming27 .start27 .start-search {
+    background: white; color: #1c3533; border: 1px solid #d6e6df;
+    margin: 0; padding: 0 14px; min-height: 44px;
+    border-radius: 15px; font-size: 15px; box-shadow: none; outline: none;
+}
+.ming27 .start27 .start-search:focus-within {
+    border-color: #218769; outline: none; box-shadow: 0 0 0 3px rgba(23,139,107,.14);
+}
+.ming27 .start27 .start-search text { outline: none; background: none; color: inherit; }
+.ming27 .start27 .start-key {
+    font-size: 13px; font-weight: 500; color: #49665d;
+    padding: 2px 7px; border: 1px solid #bfd7ce; border-radius: 6px;
+}
+.ming27 .start-body { padding: 0 22px 12px; }
+.ming27 .start-footer {
+    background: rgba(201,229,218,.45); padding: 13px 22px;
+    border-radius: 0 0 26px 26px; border-top: 1px solid white;
+    font-size: 14px; font-weight: 600;
+}
+.ming27 .action27 { padding: 6px 9px; min-height: 22px; }
+.ming27 .avatar27 { border: 1px solid white; border-radius: 50%; }
+.ming27 .section-row { margin: 16px 2px 10px; }
+.ming27 .start-body > .section-row { margin-top: 8px; }
+.ming27 .section { font-size: 16px; font-weight: 600; }
+.ming27 .section-row button { color: #087358; font-size: 14px; padding: 4px; }
+.ming27 .muted { font-size: 13px; color: #627672; }
+.ming27 .app-category > button { padding: 5px 10px; border-radius: 10px; background: rgba(8,136,106,.09); }
+.ming27 .app-category > button:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+.ming27 .app-category popover > contents { padding: 5px; border-radius: 14px; }
+.ming27 .app-category row { padding: 6px 12px; border-radius: 8px; color: inherit; }
+.ming27 .app-category row:selected { background: #087358; color: white; }
+.ming27 .start27 flowboxchild { margin: 0; padding: 0; }
+.ming27 .app27 {
+    padding: 4px 1px;
+    font-family: "Noto Sans CJK SC", sans-serif;
+    font-size: 15px;
+}
+.ming27 .app27 .app-label { margin: 0 2px 2px; }
+.ming27 .app27.ming-launcher-item-selected { background: rgba(0,125,101,.09); }
+.ming27 .recent27 { margin-top: 14px; border-top: 1px solid rgba(23,46,49,.11); }
+.ming27 .recent27 grid button { padding: 2px 4px; font-size: 14px; }
+/* 电源面板 */
+window.ming27.power-veil { background: rgba(9,47,53,.28); }
+.ming27 .power-panel {
+    padding: 34px 43px 30px; background: rgba(247,255,251,.97);
+    border: 1px solid white; border-radius: 34px; color: #1c3533;
+    box-shadow: 0 12px 34px rgba(0,44,43,.19);
+}
+.ming27 .power-title { font-size: 29px; font-weight: 600; }
+.ming27 .power-hint { color: #5c726c; font-size: 15px; }
+.ming27 .power-actions {
+    padding: 24px 0 30px; margin-bottom: 11px; border-bottom: 1px solid #e1ece6;
+}
+.ming27 .power-actions button { font-size: 17px; font-weight: 600; padding: 3px; }
+.ming27 .power-actions button:disabled { opacity: .55; }
+.ming27 .orb { border-radius: 28px; background: white; padding: 23px;
+    box-shadow: 0 6px 17px rgba(0,60,51,.09); }
+.ming27 .orb.shutdown { background: linear-gradient(150deg,#1c9b78,#026049); }
+.ming27 .cancel27, .ming27 .power-actions .confirm27 {
+    border: 1px solid #d7e9e1; min-width: 144px; min-height: 44px;
+    background: white; font-size: 16px; font-weight: 600;
+}
+.ming27 .cancel27:hover { background: #e5f4ee; }
+.ming27 .power-actions .confirm27 { background: #087358; color: white; }
+.ming27.compact .power-panel { padding: 20px 12px; }
+.ming27.compact .power-actions { padding: 10px 0 16px; }
+.ming27.compact .orb { padding: 11px; border-radius: 20px; }
+
+/* 控制中心 */
+.ming27 popover.control27 > contents {
+    padding: 20px; background: #e5f2ec; border-radius: 27px;
+    box-shadow: 0 6px 18px rgba(0,44,43,.15);
+}
+.ming27 .control27 .bubble { background: #fbfefd; border-radius: 20px; padding: 9px; }
+.ming27 .control27 .tile { min-height: 46px; padding: 10px 12px; font-weight: 600; }
+.ming27 .control27 .tile:disabled { opacity: .6; }
+.ming27 .control27 .detail { color: #546d68; font-size: 12px; font-weight: 400; }
+.ming27 .control27 .tile.on .detail { color: #cff7e9; }
+.ming27 .control27 .meter {
+    background: #f9fcfb; min-height: 46px; padding: 0 6px; border-radius: 16px;
+}
+.ming27 .control27 .meter button { min-height: 28px; padding: 5px 8px; }
+.ming27 .control27 .tile-options button { padding: 4px 9px; }
+.ming27 .control27 .tile-options check:checked { background: #08795e; border-color: #08795e; }
+.ming27 .control27 scale { padding: 8px; }
+.ming27 .control27 .value { font-size: 14px; min-width: 44px; }
+.ming27 .control27 scale trough { background: #dceae4; min-height: 14px; border-radius: 8px; border-color: #c5dcd3; }
+.ming27 .control27 scale highlight { background: #53b99f; border-color: #53b99f; border-radius: 8px; }
+.ming27 .control27 scale slider { background: white; border: 1px solid #56a28c; }
+.ming27 .control27 scale:disabled slider { border-color: #c5dcd3; }
+.ming27 .control27 scale:focus-visible { outline-color: #158568; }
+
+/* 多任务概览。真实窗口与回退图标共用同一选择轮廓。 */
+window.ming27.tasks27 { background: rgba(4,42,48,.77); color: #fff; }
+.tasks27 .tasks-heading { margin: 19px 40px 3px; min-height: 35px; }
+.tasks27 .keycap, .tasks27 .tasks-heading button {
+    border: 1px solid rgba(255,255,255,.4); background: rgba(255,255,255,.10);
+    border-radius: 8px; padding: 2px 8px; color: white; font-size: 14px;
+}
+.tasks27 .task-caption { color: white; font-weight: 600; font-size: 16px; }
+.tasks27 .task-close {
+    background: rgba(255,255,255,.20); min-width: 23px; min-height: 23px;
+    border-radius: 12px;
+}
+.tasks27 .task-close:disabled { opacity: .4; }
+.tasks27 .task-close:hover { background: #b8423d; }
+.tasks27 .tasks-heading button:hover { background: rgba(255,255,255,.24); }
+.tasks27 .thumbnail {
+    border-radius: 13px; background: #eff7f3; color: #1c3533;
+    box-shadow: 0 12px 27px rgba(0,47,57,.22);
+}
+.tasks27 .thumbnail.selected, .tasks27 .thumbnail:focus-visible {
+    outline: 3px solid #86ffdc; outline-offset: 4px;
+}
+.tasks27 .thumbnail:hover { outline: 2px solid white; outline-offset: 4px; }
+.tasks27 .task-error { color: white; font-weight: 600; }

@@ -4,6 +4,7 @@ import json
 import pathlib
 import tempfile
 import unittest
+from unittest import mock
 
 
 try:
@@ -171,6 +172,38 @@ class MingStoreAppStreamTests(unittest.TestCase):
         self.assertEqual({"dep-example-0", "dep-example-1"}, {
             item["package_name"] for item in inventory["items"]
         })
+
+    @unittest.skipUnless(HAVE_PYYAML, DEP11_NEEDS_PYYAML)
+    def test_safe_dep11_stream_matches_fallback_and_discards_malformed_tail(self):
+        valid = ("---\nType: desktop-application\nPackage: office-sample\n"
+                 "ID: org.example.Office.desktop\nName: {C: Sample, zh_CN: 中文办公}\n"
+                 "Summary: {C: Tools, zh_CN: 文档处理}\n"
+                 "Launchable: [{type: desktop-id, value: sample.desktop}]\n")
+        sample = valid + valid + valid.replace("office-sample", "other-sample")
+        original = self.core.parse_dep11_yaml(sample)
+        self.assertEqual([item["name"] for item in original], ["中文办公","中文办公"])
+        self.assertTrue(all(item["identity"]["required"] for item in original))
+        with CanonicalTempDirectory() as directory:
+            for suffix in ("yaml", "yml.gz"):
+                path = pathlib.Path(directory) / ("catalog."+suffix)
+                opener = gzip.open if suffix.endswith("gz") else open
+                with opener(path, "wt", encoding="utf-8") as stream:
+                    stream.write(sample)
+                provider = self.core.DebianAptProvider(catalog_root=ROOT/"assets/ming-store-catalog",
+                                                       appstream_paths=(path,))
+                with mock.patch.object(provider,"_read_appstream",side_effect=AssertionError("full copy")):
+                    first = provider.refresh_catalog()
+                    self.assertEqual(original,provider._dep11_rows(path))
+                    with mock.patch.object(self.core.yaml,"CSafeLoader",None,create=True):
+                        self.assertEqual(first,provider.refresh_catalog())
+                        self.assertEqual(original,provider._dep11_rows(path))
+                with opener(path, "wt", encoding="utf-8") as stream:
+                    stream.write(sample+"---\n!unsupported [value]\n")
+                self.assertEqual(provider._dep11_rows(path),[])
+                self.assertNotIn("office-sample", {i["package_name"] for i in provider.refresh_catalog()})
+        self.assertEqual(self.core.parse_dep11_yaml(sample+"---\nName: [unterminated"),[])
+        with mock.patch.object(self.core.yaml,"CSafeLoader",None,create=True):
+            self.assertEqual(self.core.parse_dep11_yaml(sample+"---\n!unsupported [value]"),[])
 
     def test_rootfs_appstream_gate_requires_real_metadata_and_1000_apps(self):
         with CanonicalTempDirectory() as directory:

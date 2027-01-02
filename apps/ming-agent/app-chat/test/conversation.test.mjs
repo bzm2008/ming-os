@@ -109,3 +109,46 @@ test('a child task updates in place as its tool runs and finishes', () => {
     [1, 'task', 'completed'], [2, 'tool', 'completed'],
   ]);
 });
+
+test('only a saved proposal keeps the organizing action until the reply starts', () => {
+  const chat = new Conversation('one');
+  chat.apply(event(1, 'user'));
+  const tool = {toolName: 'propose_goal', toolCallId: 'proposal'};
+  chat.apply(event(2, 'tool', {...tool, status: 'running'}));
+  chat.apply(event(3, 'tool', {...tool, status: 'completed', goalId: 'goal-1'}));
+  assert.equal(chat.inspector().pet.toolName, 'propose_goal');
+  assert.equal(chat.inspector().pet.title, '目标提案已保存，正在整理说明');
+  chat.apply(event(4, 'text', {text: '提案已保存'}));
+  assert.equal(chat.inspector().pet.title, '正在回复');
+  assert.equal(chat.inspector().pet.toolName, undefined);
+  chat.apply(event(5, 'tool', {...tool, toolCallId: 'needs-input', status: 'completed'}));
+  assert.equal(chat.inspector().pet.title, '正在整理结果');
+});
+
+test('only a live turn gets a receipt and only end finishes it', () => {
+  const chat = new Conversation('one');
+  chat.apply(event(1, 'user', {attachments: [{id: 'sheet'}]}));
+  assert.equal(chat.inspector('run').pet.phase, 'acknowledged');
+  assert.match(chat.inspector('run').pet.title, /附件/);
+  assert.equal(chat.inspector().pet.phase, 'thinking');
+  chat.apply(event(2, 'tool', {toolName: 'search_web', status: 'running', toolCallId: 'search'}));
+  chat.apply(event(3, 'user', {runId: 'next', status: 'queued'}));
+  assert.equal(chat.inspector().pet.toolName, 'search_web');
+  chat.apply(event(4, 'approval', {status: 'waiting', toolCallId: 'confirm'}));
+  assert.equal(chat.inspector().pet.phase, 'waiting');
+  chat.apply(event(5, 'approval', {status: 'allowed', toolCallId: 'confirm'}));
+  assert.equal(chat.inspector().pet.phase, 'working');
+  chat.apply(event(6, 'tool', {status: 'completed', toolCallId: 'search'}));
+  assert.equal(chat.inspector().pet.phase, 'thinking');
+  chat.apply(event(7, 'text', {text: '收到'}));
+  assert.equal(chat.inspector().pet.title, '正在回复');
+  chat.apply(event(8, 'tool', {toolCallId: 'next', status: 'running', toolName: 'create_pdf'}));
+  chat.apply(event(9, 'text', {text: '生成中'}));
+  chat.apply(event(10, 'tool', {toolCallId: 'next', status: 'completed'}));
+  assert.equal(chat.inspector().pet.title, '正在整理结果');
+  chat.apply(event(11, 'end', {status: 'completed'}));
+  assert.equal(chat.inspector().pet.phase, 'completed');
+  chat.apply(event(12, 'user', {runId: 'third'}));
+  assert.deepEqual(chat.inspector().activity, []);
+  assert.equal(chat.inspector('run').pet.phase, 'thinking');
+});

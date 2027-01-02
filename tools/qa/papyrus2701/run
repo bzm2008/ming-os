@@ -1,0 +1,34 @@
+#!/bin/bash
+# Both source revisions share one isolated 2 GiB container. Every trial gets a new X server,
+# process and synthetic HOME; the production application is never installed or launched here.
+set -euo pipefail
+[[ "$EUID" -ge 1000 && "${MING_LIST_LAB:-}" == disposable && -f /.dockerenv ]]
+umask 077
+trial() (
+    local side="$1" case="$2" view="$3" resolution="$4" dpi="$5"
+    export HOME="$(mktemp -d)" XDG_RUNTIME_DIR="$(mktemp -d)"
+    export XDG_CONFIG_HOME="$HOME/config" XDG_DATA_HOME="$HOME/data" XDG_CACHE_HOME="$HOME/cache"
+    mkdir -m700 "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME"
+    export GDK_SCALE=1 GDK_DPI_SCALE="$dpi" PAPYRUS_LOCAL_MODEL_PORT=1
+    timeout --kill-after=5s 70s xvfb-run -a -s "-screen 0 ${resolution}x24 -nolisten tcp" dbus-run-session --       /usr/bin/python3 -IB /qa/probe.py "$side" "$case" "$view"
+)
+trial baseline search normal 1280x800 1
+trial candidate search normal 1280x800 1
+trial candidate new normal 1280x800 1
+trial baseline new normal 1280x800 1
+trial baseline ai normal 1280x800 1
+trial candidate ai normal 1280x800 1
+trial candidate search compact 1024x768 1
+trial baseline search compact 1024x768 1
+trial baseline search large-text 1920x1080 2
+trial candidate search large-text 1920x1080 2
+for i in 1 2 3 4 5 6; do
+    export PAPYRUS_QA_PAIR=$i
+    sides=(candidate baseline)
+    if (( i % 2 == 0 )); then sides=(baseline candidate); fi
+    for side in "${sides[@]}"; do
+        trial "$side" search normal 1280x800 1
+        trial "$side" search large-text 1920x1080 2
+    done
+done
+/usr/bin/python3 -IB /qa/compare.py /out

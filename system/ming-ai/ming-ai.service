@@ -1,5 +1,5 @@
 [Unit]
-Description=Ming AI SiliconCloud D-Bus service
+Description=Ming AI desktop account and D-Bus service
 
 [Service]
 Type=dbus

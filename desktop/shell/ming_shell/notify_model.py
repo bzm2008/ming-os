@@ -360,13 +360,13 @@ class Notification:
     __slots__ = (
         "id", "app_name", "summary", "body", "app_icon", "urgency", "category",
         "actions", "timeout_ms", "created_at", "updated_at", "count", "state",
-        "transient", "resident", "closed_reason",
+        "transient", "resident", "closed_reason", "unread", "sender",
     )
 
     def __init__(self, id=0, app_name="", summary="", body="", app_icon="",
                  urgency=URGENCY_NORMAL, category="", actions=(), timeout_ms=0,
                  created_at=0.0, updated_at=0.0, count=1, state=STATE_CLOSED,
-                 transient=False, resident=False, closed_reason=None):
+                 transient=False, resident=False, closed_reason=None, unread=True):
         self.id = int(id)
         self.app_name = app_name
         self.summary = summary
@@ -383,6 +383,8 @@ class Notification:
         self.transient = bool(transient)
         self.resident = bool(resident)
         self.closed_reason = closed_reason
+        self.unread = unread
+        self.sender = None  # live D-Bus peer only, never restored
 
     # -- 排序/去重用的身份键 -------------------------------------------
     def dedup_key(self):
@@ -408,7 +410,9 @@ class Notification:
             "app_icon": self.app_icon,
             "urgency": self.urgency,
             "category": self.category,
-            "actions": list(self.actions),
+            "unread": self.unread,
+            # Action IDs can carry private state and belong to a live sender.
+            "actions": [],
             "timeout_ms": self.timeout_ms,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
@@ -476,6 +480,7 @@ class Notification:
             transient=bool(data.get("transient", False)),
             resident=bool(data.get("resident", False)),
             closed_reason=data.get("closed_reason"),
+            unread=data.get("unread", state != STATE_CLOSED) is True,
         )
 
     def __repr__(self):
@@ -658,7 +663,16 @@ class NotificationModel:
                            reverse=True))
 
     def unread_count(self):
-        return sum(1 for item in self.history if item.state != STATE_CLOSED)
+        return sum(item.unread for item in self.history)
+
+    def remove_history(self, ident):
+        """Only remove a dismissed/expired record. The daemon owns Close signals."""
+        item = self.get(ident)
+        if item is None or item.state != STATE_CLOSED or item not in self.history:
+            return False
+        self.history.remove(item)
+        self._by_id.pop(ident, None)
+        return True
 
     # -- 策略：一次通知进来 --------------------------------------------
     def notify(self, app_name, replaces_id, app_icon, summary, body, actions,
@@ -773,7 +787,11 @@ class NotificationModel:
             self.queue.remove(item.id)
         item.state = STATE_CLOSED
         item.closed_reason = reason
-        item.updated_at = moment
+        # Expiry closes the protocol ID, not the user's unread record.
+        if reason in (_CLOSE_DISMISSED, _CLOSE_BY_CALL):
+            item.unread = False
+        if item.transient:
+            self._by_id.pop(ident, None)
 
         promoted = self._promote(now=moment)
         return CloseResult(closed=True, reason=reason, promoted=promoted)
@@ -833,6 +851,7 @@ class NotificationModel:
 
     def configure(self, **kwargs):
         """从 settings 热更新（只认已知键，未知忽略）。"""
+        evicted = ()
         for key, value in kwargs.items():
             if key == "history_size":
                 try:
@@ -841,7 +860,7 @@ class NotificationModel:
                         min(DEFAULT_HISTORY_SIZE, int(value)))
                 except (TypeError, ValueError):
                     continue
-                self._trim_history()
+                evicted = self._trim_history()
             elif key == "default_timeout_ms":
                 try:
                     self.default_timeout_ms = max(1000, min(MAX_TIMEOUT_MS,
@@ -859,6 +878,8 @@ class NotificationModel:
                     self.max_visible = max(1, int(value))
                 except (TypeError, ValueError):
                     continue
+
+        return evicted
 
     # -- 内部 ----------------------------------------------------------
     def _display_block_reason(self, urgency):
@@ -881,7 +902,12 @@ class NotificationModel:
         item.app_icon = _clean_text(app_icon) or item.app_icon
         item.urgency = urgency
         item.category = normalized["category"] or item.category
-        item.actions = actions or item.actions
+        item.actions = actions
+        item.resident = normalized["resident"]
+        item.unread = True
+        if item in self.history:
+            self.history.remove(item)
+            self.history.append(item)
         item.timeout_ms = timeout_ms
         item.updated_at = moment
         item.count += 1
@@ -974,6 +1000,7 @@ class NotificationModel:
             self._by_id.pop(oldest.id, None)
             if oldest.id in self.active:
                 self.active.remove(oldest.id)
+            if oldest.state != STATE_CLOSED:
                 evicted.append((oldest.id, _CLOSE_REPLACED))
             if oldest.id in self.queue:
                 self.queue.remove(oldest.id)
@@ -1025,8 +1052,9 @@ class NotificationModel:
             except (ValueError, TypeError):
                 continue                    # 坏行跳过（文件被截断/手改）
             item = Notification.from_dict(data)
-            if item is None or not item.summary:
+            if item is None or not item.summary or item.transient:
                 continue
+            item.actions = ()
             item.state = STATE_CLOSED        # 重启后不再弹
             self.history.append(item)
             self._by_id[item.id] = item
@@ -1110,7 +1138,8 @@ def _normalize_actions(actions):
     if not actions:
         return ()
     pairs = []
-    items = list(actions)
+    # Bound both wire data retained and the number of actionable GTK controls.
+    items = list(actions[:32])
     for index in range(0, len(items) - 1, 2):
         key = _clean_text(items[index], 256)
         label = _clean_text(items[index + 1], 256)

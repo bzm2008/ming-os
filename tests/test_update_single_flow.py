@@ -88,11 +88,11 @@ class UpdateSingleFlowContractTests(unittest.TestCase):
         self.assertIn("升级准备", update)
         self.assertIn("连接备份盘后重新检查", update)
 
-    def test_settings_one_click_apply_requests_restart_after_a_successful_stage(self):
+    def test_settings_install_never_requests_unattended_restart(self):
         apply = method_block(self.settings, "    def on_update_apply(self):", "    # ---- 5. 显示与无障碍")
 
-        self.assertIn('"--restart-after-stage"', apply)
-        self.assertIn("完成后会自动重启", apply)
+        self.assertNotIn('"--restart-after-stage"', apply)
+        self.assertIn("不会自动重启", apply)
 
     def test_cli_exposes_machine_readable_status_and_a_single_type_aware_apply(self):
         self.assertIn("show_status_json()", self.ota)
@@ -234,18 +234,22 @@ class UpdateSingleFlowContractTests(unittest.TestCase):
         self.assertIn("return 1", helper)
 
     def test_online_ota_requires_a_distinct_signed_release_manifest(self):
-        check = method_block(self.ota, "check_update() {", "download_update() {")
+        check = method_block(self.ota, "check_update() {", "download_ota_iso() {")
+        selection = method_block(self.ota, "select_ota_manifest() {", "record_background_availability() {")
+        source = method_block(self.ota, "read_ota_source() {", "select_ota_manifest() {")
         self.assertIn("verify_signed_ota_manifest() {", self.ota)
         verifier = method_block(
             self.ota,
             "verify_signed_ota_manifest() {",
-            "download_update() {",
+            "ota_sources() {",
         )
 
         self.assertIn("OTA_RELEASE_PUBLIC_KEY", verifier)
         self.assertIn("minisign", verifier)
         self.assertIn("signature", verifier)
-        self.assertIn("verify_signed_ota_manifest", check)
+        self.assertIn("select_ota_manifest", check)
+        self.assertIn("read_ota_source", selection)
+        self.assertIn("verify_signed_ota_manifest", source)
 
     def test_status_exposes_a_fingerprint_only_for_an_actionable_manifest(self):
         status = method_block(self.ota, "show_status_json() {", "show_status() {")

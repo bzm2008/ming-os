@@ -1,0 +1,63 @@
+name: C04 BIOS read-only secondary drive layout review
+on:
+  push:
+    branches: [codex/ming-os-27-release]
+    paths: ['tools/vm27/c04-layout-request']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  c04-layout:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Fetch and authenticate the exact ISO
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          fetch_image() {
+            local side=$1 branch=$2 artifact=$3 run=$4 commit=$5 digest=$6 bytes=$7
+            [[ "$run" =~ ^[1-9][0-9]{5,15}$ && "$commit" =~ ^[a-f0-9]{40}$ ]]
+            [[ "$digest" =~ ^[a-f0-9]{64}$ && "$bytes" =~ ^[1-9][0-9]{8,9}$ ]]
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$commit" --arg branch "$branch" '
+              .head_repository.full_name=="bzm2008/ming-os" and .head_sha==$sha and .head_branch==$branch
+              and .path==".github/workflows/ming-27-iso.yml"'
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e '
+              any(.jobs[]; .name=="image" and .conclusion=="success")'
+            gh run download "$run" -n "ming27-$artifact-$commit" --dir "$RUNNER_TEMP/ab-$side"
+            jq -e --arg sha "$commit" --arg hash "$digest" --argjson bytes "$bytes" '
+              .source_commit==$sha and .iso_sha256==$hash and .iso_size==$bytes and .release_eligible==true' \
+              "$RUNNER_TEMP/ab-$side/build.json"
+          }
+          fetch_image baseline codex/ming-os-27-rc3 beta 52245909844 840c035ac465630abb3e45ed395cd2292239c8bb \
+            83c3a882c04bce82d7240f577bceb927eeb97e04679dba4ba6710244879ad3ad 1859053568
+          mv "$RUNNER_TEMP/ab-baseline" "$RUNNER_TEMP/c04"
+          echo 'CANDIDATE_SHA=840c035ac465630abb3e45ed395cd2292239c8bb' >> "$GITHUB_ENV"
+      - name: Verify public Minisign manifest and inspect the unchanged BIOS selection without installing
+        env:
+          BASELINE: c04
+        run: |
+          set -euo pipefail
+          sudo apt-get -qq update
+          sudo apt-get -yqq install --no-install-recommends minisign qemu-system-x86 qemu-utils fdisk e2fsprogs ntfs-3g dosfstools mtools exfatprogs gdisk \
+            python3-pil tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng python3-guestfs
+          bash tools/vm27/preservation-source.sh
+          sudo unshare --net -- env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 CI=true GITHUB_ACTIONS=true LIBGUESTFS_BACKEND=direct GITHUB_REF="$GITHUB_REF" GITHUB_REPOSITORY="$GITHUB_REPOSITORY" CANDIDATE_SHA="$CANDIDATE_SHA" /usr/bin/python3 \
+            tools/vm27/run.py "$RUNNER_TEMP/c04" "$RUNNER_TEMP/frames" bios --c04-layout-only
+          jq -e '.unchanged == true' "$RUNNER_TEMP/frames/storage-final-hashes.json"
+          jq -e '.installation_started == false' "$RUNNER_TEMP/frames/storage-c04-layout.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming27-c04-bios-layout
+          path: |
+            ${{ runner.temp }}/frames/*.json
+            ${{ runner.temp }}/frames/storage-*.png
+            ${{ runner.temp }}/frames/layout.png
+            ${{ runner.temp }}/preservation/c04.json
+          retention-days: 7

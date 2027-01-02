@@ -3,7 +3,7 @@
 #         ① 把 D-Bus 方法调用翻译成 notify_model 的调用（解包 a{sv}、转类型）
 #         ② 把 notify_model 的 Decision 翻译成 GTK 窗口与 D-Bus 信号
 #         ③ 把 GTK 的点击/超时事件翻译回 notify_model
-#       **本文件是唯一 import gi 的通知相关模块** —— 因此 macOS/CI 上不 import 它。
+#       通知中心通过 notify_center27 共享同一守护和状态。
 # 契约：docs/design/ming-desktop-dbus-api.md
 #         §0.1（总线名/路径/接口）、§6.1 方法表、§6.2 行为细则、
 #         §6.3 hints、§6.4 DND/全屏/锁屏交互
@@ -34,6 +34,9 @@
 # 且 dbus 规范建议信号异步。这里统一走 Gio.DBusConnection.emit_signal，
 # 并在 notify_model 返回 evicted 时立刻发（同一主循环迭代内，客户端已连接）。
 import os
+import re
+import threading
+import time
 
 import gi
 
@@ -44,7 +47,9 @@ from gi.repository import Gdk, Gio, GLib, Gtk   # noqa: E402
 
 from . import notify_contract as contract      # noqa: E402
 from . import notify_model as model            # noqa: E402
+from . import sounds27
 from .dbus_util import get_bus_name_owner_flags  # noqa: E402
+from .session27 import NativeSessionClient    # noqa: E402
 from . import x11 as x11_mod                   # noqa: E402
 
 # 通知气泡的尺寸（像素）。宽度固定，高度由内容决定但堆叠计算要用一个估值。
@@ -122,9 +127,11 @@ class NotificationBubble:
     def __init__(self, daemon, item):
         self.daemon = daemon
         self.item = item
+        self.revision = item.count
         self.window = None
         self._timeout_source = None
         self._xid = 0
+        self._position = None
         self._built = False
 
     # -- 建窗口 --------------------------------------------------------
@@ -139,7 +146,6 @@ class NotificationBubble:
         # GTK4 删除了 set_skip_taskbar_hint / set_skip_pager_hint（GTK3-only）。
         # 本栈不需要：老 Xfce 的任务栏/翻页器已被 ming-wm + dock 取代，
         # 通知气泡仍靠下面的 set_override_redirect 达到"不被 manage"的效果。
-        pass
         window.add_css_class("ming-notification")
         if self.item.is_critical():
             window.add_css_class("ming-notification-critical")
@@ -182,18 +188,11 @@ class NotificationBubble:
 
         # 契约 §6.2：actions 是交替的 (id, label)，最多渲染 2 个按钮；
         # `default` 动作由"点击通知本体"触发。
-        buttons = model.action_pairs(self.item.actions)
-        rendered = [pair for pair in buttons if pair[0] != "default"]
-        if rendered:
-            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-            row.add_css_class("ming-notification-actions")
-            row.set_halign(Gtk.Align.END)
-            for key, label in rendered[:MAX_BUTTONS]:
-                button = Gtk.Button(label=label or key)
-                button.add_css_class("ming-notification-action")
-                button.connect("clicked", self._on_action, key)
-                row.append(button)
-            box.append(row)
+        self._action_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self._action_row.add_css_class("ming-notification-actions")
+        self._action_row.set_halign(Gtk.Align.END)
+        box.append(self._action_row)
+        self._populate_actions()
 
         window.set_child(box)
         window.set_size_request(BUBBLE_WIDTH, -1)
@@ -206,6 +205,19 @@ class NotificationBubble:
         self.window = window
         self._built = True
         return window
+
+    def _populate_actions(self):
+        # Model already converted the wire array to (key, label) pairs.
+        row = self._action_row
+        while row.get_first_child() is not None:
+            row.remove(row.get_first_child())
+        rendered = [pair for pair in self.item.actions if pair[0] != "default"]
+        row.set_visible(bool(rendered))
+        for key, label in rendered[:MAX_BUTTONS]:
+            button = Gtk.Button(label=label or key)
+            button.add_css_class("ming-notification-action")
+            button.connect("clicked", self._on_action, key, self.revision)
+            row.append(button)
 
     @staticmethod
     def _icon_name(app_icon):
@@ -241,27 +253,25 @@ class NotificationBubble:
 
     # -- 展示 ----------------------------------------------------------
     def show(self, x, y):
-        """realize → 设 override-redirect → 设窗口类型 → 定位 → present。"""
+        """先创建 X 窗口并设 override-redirect，再映射、定位。"""
         if not self._built:
             self.build()
         window = self.window
         window.set_default_size(BUBBLE_WIDTH, -1)
-        # 先 present 触发 realize（X 窗口此时才创建），再设 OR，
-        # 但 X11 只在 map 时读 override_redirect —— 所以必须
-        # "realize（不 map）→ 设 OR → map"。
         window.realize()
         self._xid = self._lookup_xid()
         if self._xid:
+            # x11_mod 另开连接，必须等服务端完成 GDK 的建窗请求。
+            surface = window.get_surface()
+            if surface is not None:
+                surface.get_display().sync()
             if not x11_mod.set_override_redirect(self._xid):
                 _log("warning: 无法设置 override-redirect（xid=%d）" % self._xid)
             x11_mod.set_window_type(self._xid)
         else:
             _log("warning: 拿不到 X11 xid；退化为受管窗口（可能影响焦点）")
         window.present()
-        # GTK4 删除了 Gtk.Window.move()。等价物是 x11 的 XMoveWindow ——
-        # self._xid 就在上面几行刚拿到（_lookup_xid），直接用它。
-        if self._xid:
-            x11_mod.send_moveresize(self._xid, x, y)
+        self.move_to(x, y)
         self._arm_timeout()
         return True
 
@@ -283,36 +293,40 @@ class NotificationBubble:
             return 0
 
     def move_to(self, x, y):
-        """把气泡挪到 (x, y)。**GTK4 没有 Gtk.Window.move()**，所以本方法是唯一入口。
-
-        用 _NET_MOVERESIZE_WINDOW 或 Gdk surface 直接挪。
-
-        OR 窗口不受 WM 管理，_NET_MOVERESIZE_WINDOW 会被 WM 忽略
-        （WM 对未 manage 的窗口只"原样满足请求"，见 wm.c:1941）。
-        因此 OR 路径下必须用 X11 的 XMoveWindow 等价物 —— GTK4 里是
-        surface 的 move 请求；拿不到就走 x11 的 moveresize 兜底。
-        """
+        """GTK4 的 X11Surface 无 move_resize，OR 窗口也不受 WM 管理。"""
+        if not self._xid or self.window is None:
+            return False
         surface = self.window.get_surface()
-        if surface is not None:
-            try:
-                gi.require_version("GdkX11", "4.0")
-                from gi.repository import GdkX11
-                if isinstance(surface, GdkX11.X11Surface):
-                    surface.move_resize(x, y, BUBBLE_WIDTH, -1)
-                    return True
-            except (ValueError, ImportError, TypeError):
-                pass
-        if self._xid:
-            return x11_mod.send_moveresize(self._xid, x, y)
-        return False
+        if surface is None:
+            return False
+        scale = surface.get_scale_factor()
+        position = (x * scale, y * scale)
+        if position == self._position:
+            return True
+        # 等 GTK 完成首次尺寸协商。保留实际像素尺寸，避免把多行正文裁成固定高度。
+        surface.get_display().sync()
+        geometry = x11_mod.get_geometry(self._xid)
+        if geometry is None:
+            return False
+        if geometry[:2] != position and not x11_mod.move_resize(
+                self._xid, *position, *geometry[2:]):
+            return False
+        self._position = position
+        return True
+
+    def height(self):
+        surface = self.window.get_surface() if self.window is not None else None
+        return surface.get_height() if surface is not None else 0
 
     def update(self, item):
         """原地更新内容（replaces_id / 去重合并）：不重播入场、不换窗口。"""
         self.item = item
+        self.revision = item.count
         if not self._built:
             return False
         self._summary.set_markup(_escape(item.summary))
         self._body.set_markup(item.body or "")
+        self._populate_actions()
         self._arm_timeout()
         return True
 
@@ -329,22 +343,26 @@ class NotificationBubble:
 
     def _on_timeout(self):
         self._timeout_source = None
-        self.daemon.on_bubble_expired(self.item.id)
+        # 新版本等待会话核验时，旧版本的定时器不能提前关闭它。
+        if self.revision == self.item.count:
+            self.daemon.on_bubble_expired(self.item.id)
         return GLib.SOURCE_REMOVE
 
     def _on_dismiss(self, _button):
-        self.daemon.on_bubble_dismissed(self.item.id)
+        if self.revision == self.item.count:
+            self.daemon.on_bubble_dismissed(self.item.id)
 
     def _on_body_clicked(self, gesture, n_press, x, y):
-        default = [pair for pair in model.action_pairs(self.item.actions)
-                   if pair[0] == "default"]
-        if default:
+        if self.revision != self.item.count:
+            return
+        if any(key == "default" for key, _ in self.item.actions):
             self.daemon.on_bubble_action(self.item.id, "default")
         else:
             self.daemon.on_bubble_dismissed(self.item.id)
 
-    def _on_action(self, _button, key):
-        self.daemon.on_bubble_action(self.item.id, key)
+    def _on_action(self, _button, key, revision):
+        if revision == self.item.count:
+            self.daemon.on_bubble_action(self.item.id, key)
 
     # -- 收尾 ----------------------------------------------------------
     def close(self, fade=True):
@@ -417,6 +435,12 @@ class NotificationDaemon:
         self.show_on_fullscreen = False
         self._locked = False
         self._fullscreen = False
+        # 独立测试实例没有 ming-session 父进程。生产实例只使用已验证的会话通道。
+        self._session = NativeSessionClient() if application is not None else None
+        self._checking = None
+        self._checked_at = 0.0
+        self.center = None
+        self._peer_watch = None
 
     # -- D-Bus 注册 ----------------------------------------------------
     def export(self, connection=None):
@@ -456,14 +480,29 @@ class NotificationDaemon:
         except Exception as exc:                 # noqa: BLE001
             return False, "cannot own %s: %s" % (contract.BUS_NAME, exc)
 
+        if hasattr(Gio, "DBusSignalFlags") and hasattr(self._connection, "signal_subscribe"):
+            self._peer_watch = self._connection.signal_subscribe(
+                "org.freedesktop.DBus", "org.freedesktop.DBus", "NameOwnerChanged",
+                "/org/freedesktop/DBus", None, Gio.DBusSignalFlags.NONE, self._peer_changed)
         self._start_tick()
         count, detail = self.model.load(self.history_path)
+        if count > len(self.model.history):
+            self._mark_dirty()
         _log("history: " + detail)
         return True, "exported %s at %s (restored %d)" % (
             contract.BUS_NAME, contract.OBJECT_PATH, count)
 
     def unexport(self):
         self._stop_tick()
+        self._checking = None
+        if self.center:
+            self.center.stop()
+        if self._peer_watch is not None:
+            self._connection.signal_unsubscribe(self._peer_watch)
+            self._peer_watch = None
+        if self._save_source is not None:
+            GLib.source_remove(self._save_source)
+            self._save_source = None
         self.flush_history()
         for bubble in list(self.bubbles.values()):
             bubble.close(fade=False)
@@ -490,7 +529,7 @@ class NotificationDaemon:
         """
         try:
             if method_name == "Notify":
-                self._handle_notify(parameters, invocation)
+                self._handle_notify(parameters, invocation, sender)
             elif method_name == "CloseNotification":
                 self._handle_close(parameters, invocation)
             elif method_name == "GetCapabilities":
@@ -510,12 +549,20 @@ class NotificationDaemon:
             except Exception:                    # noqa: BLE001
                 pass
 
-    def _handle_notify(self, parameters, invocation):
+    def _peer_changed(self, connection, sender, path, interface, signal, parameters):
+        name, previous, owner = parameters.unpack()
+        if owner or not name.startswith(":"):
+            return
+        for item in list(self.model._by_id.values()):
+            if item.sender == name and item.actions and item.state != model.STATE_CLOSED:
+                self.close_notification(item.id, contract.REASON_EXPIRED)
+
+    def _handle_notify(self, parameters, invocation, sender):
         """Notify(susssasa{sv}i) → u。参数顺序与契约 §6.1 逐字一致。"""
         (app_name, replaces_id, app_icon, summary, body,
          actions, hints, expire_timeout) = parameters.unpack()
         ident = self.notify(app_name, replaces_id, app_icon, summary, body,
-                            actions, hints, expire_timeout)
+                            actions, hints, expire_timeout, sender=sender)
         invocation.return_value(GLib.Variant("(u)", (ident,)))
 
     def _handle_close(self, parameters, invocation):
@@ -531,12 +578,37 @@ class NotificationDaemon:
 
     # -- 对外行为（也是单测入口，不需要真 bus）-------------------------
     def notify(self, app_name, replaces_id, app_icon, summary, body, actions,
-               hints, expire_timeout, now=None):
+               hints, expire_timeout, now=None, sender=None):
         """Notify 的完整行为。返回 uint32 id（0 = 被丢弃）。"""
+        hints = unpack_hints(hints)
+        desktop_entry = hints.get("desktop-entry")
+        if (not app_name or not app_icon) and isinstance(desktop_entry, str):
+            if re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,180}", desktop_entry):
+                try:
+                    desktop_id = desktop_entry
+                    if not desktop_id.endswith(".desktop"):
+                        desktop_id += ".desktop"
+                    entry = Gio.DesktopAppInfo.new(desktop_id)
+                    if entry:
+                        app_name = app_name or entry.get_display_name()
+                        app_icon = app_icon or entry.get_string("Icon")
+                except (AttributeError, GLib.Error, TypeError):
+                    pass
         decision = self.model.notify(
             _resolve_app_name(app_name), replaces_id, app_icon, summary, body,
-            actions, unpack_hints(hints), expire_timeout, now=now)
+            actions, hints, expire_timeout, now=now)
+        # _refresh 原地改写对象。临时通知替换历史项时也不能把新正文写入历史。
+        item = decision.notification
+        if item:
+            item.sender = sender
+        if item and "transient" in hints and model.parse_hints(hints)["transient"]:
+            item.transient = True
+            if item in self.model.history:
+                self.model.history.remove(item)
         self._apply(decision)
+        cue = sounds27.cue_for_notification(decision, hints)
+        if cue and not self.model.is_dnd_active(now):
+            sounds27.play_async(cue)
         return decision.id
 
     def close_notification(self, ident, reason=contract.REASON_CLOSED_BY_CALL,
@@ -548,33 +620,16 @@ class NotificationDaemon:
         self._tear_down_bubble(ident)
         self._emit_closed(ident, reason)
         self._relayout()
-        self._present_promoted(result.promoted)
         self._mark_dirty()
         return True
 
     def on_bubble_expired(self, ident):
         """气泡超时（reason=1）。"""
-        result = self.model.close(ident, contract.REASON_EXPIRED)
-        if not result.closed:
-            return False
-        self._tear_down_bubble(ident)
-        self._emit_closed(ident, contract.REASON_EXPIRED)
-        self._relayout()
-        self._present_promoted(result.promoted)
-        self._mark_dirty()
-        return True
+        return self.close_notification(ident, contract.REASON_EXPIRED)
 
     def on_bubble_dismissed(self, ident):
         """用户点关闭（reason=2）。"""
-        result = self.model.close(ident, contract.REASON_DISMISSED)
-        if not result.closed:
-            return False
-        self._tear_down_bubble(ident)
-        self._emit_closed(ident, contract.REASON_DISMISSED)
-        self._relayout()
-        self._present_promoted(result.promoted)
-        self._mark_dirty()
-        return True
+        return self.close_notification(ident, contract.REASON_DISMISSED)
 
     def on_bubble_action(self, ident, action_key):
         """点击动作按钮：先发 ActionInvoked，再发 NotificationClosed(id, 2)。
@@ -583,17 +638,46 @@ class NotificationDaemon:
         reason=2）。resident=true 的通知只隐藏不销毁，也不发 NotificationClosed。
         """
         item = self.model.get(ident)
-        if item is None:
+        if (item is None or item.state == model.STATE_CLOSED or self._locked
+                or not any(key == action_key for key, _ in item.actions)):
             return False
-        self._emit_action(ident, action_key)
+        if not self._emit_action(ident, action_key, item.sender):
+            return False
         if item.resident:
-            bubble = self.bubbles.get(ident)
-            if bubble is not None and bubble.window is not None:
-                bubble.window.set_visible(False)
-            self.model.close(ident, contract.REASON_DISMISSED)
+            for ids in (self.model.active, self.model.queue):
+                if ident in ids:
+                    ids.remove(ident)
+            item.state = model.STATE_QUEUED
+            item.unread = False
+            self._tear_down_bubble(ident)
+            self.model._promote()
             self._relayout()
+            self._mark_dirty()
             return True
         self.on_bubble_dismissed(ident)
+        return True
+
+    def history_command(self, ident, revision, command, key=None):
+        """Called after native session verification. Ignore replaced or stale rows."""
+        if self._locked:
+            return False
+        if command == "read-all":
+            for item in self.model.history:
+                item.unread = False
+        else:
+            item = self.model.get(ident)
+            if item is None or item.transient or item.count != revision:
+                return False
+            if command == "remove":
+                self.on_bubble_dismissed(ident)
+                if not self.model.remove_history(ident):
+                    return False
+            elif command == "action":
+                return self.on_bubble_action(ident, key)
+            elif command != "read":
+                return False
+            item.unread = False
+        self._mark_dirty()
         return True
 
     # -- 应用决策 ------------------------------------------------------
@@ -603,52 +687,89 @@ class NotificationDaemon:
             self._tear_down_bubble(ident)
             self._emit_closed(ident, reason)
 
-        if decision.show:
-            self._present(decision.notification)
-        elif decision.update:
-            bubble = self.bubbles.get(decision.id)
-            if bubble is not None:
-                bubble.update(decision.notification)
-        elif decision.reason == model.REASON_DROPPED:
-            pass
-        # DND/全屏/锁屏/排队：只进历史，不建窗口（契约 §6.4）
+        self._relayout()
         self._mark_dirty()
 
-    def _present(self, item):
-        if item is None:
-            return None
-        bubble = self.bubbles.get(item.id)
-        if bubble is None:
-            bubble = NotificationBubble(self, item)
-            self.bubbles[item.id] = bubble
-        positions = self._layout()
-        index = self.model.active.index(item.id) if item.id in self.model.active else 0
-        if index < len(positions):
-            x, y = positions[index]
-        else:
-            x, y = positions[-1] if positions else (0, 0)
-        bubble.show(x, y)
-        return bubble
-
-    def _present_promoted(self, promoted):
-        for ident in promoted:
-            item = self.model.get(ident)
-            if item is not None:
-                self._present(item)
-
-    def _tear_down_bubble(self, ident):
+    def _tear_down_bubble(self, ident, fade=True):
         bubble = self.bubbles.pop(ident, None)
         if bubble is not None:
-            bubble.close()
+            bubble.close(fade=fade)
 
-    def _relayout(self):
-        """active 列表变了：按新顺序重排剩下的气泡位置。"""
+    def _check_session(self):
+        """只读 get_status。在后台合并并发请求，主循环只接收布尔值。"""
+        if self._checking is not None:
+            return
+        versions = {item.id: item.count for item in self.model.active_notifications()}
+        self._checking = versions
+        started = time.monotonic()
+
+        def probe():
+            try:
+                unlocked = self._session.probe().get("reachable") is True
+            except Exception:                  # 不记录会话响应或通知内容
+                unlocked = False
+            GLib.idle_add(self._session_checked, versions, started, unlocked)
+
+        try:
+            threading.Thread(target=probe, daemon=True).start()
+        except RuntimeError:
+            self._session_checked(versions, started, False)
+
+    def _session_checked(self, versions, started, unlocked):
+        if self._checking is not versions:      # unexport 后的迟到回调
+            return GLib.SOURCE_REMOVE
+        self._checking = None
+        self._checked_at = time.monotonic()
+        # 主循环阻塞期间会话状态可能已经变化，过时的放行结果不可复用。
+        allowed = unlocked and not self._locked and self._checked_at - started <= 1.0
+        if not allowed:
+            self._relayout(denied=True)
+        else:
+            self._expire_due()
+            self._relayout(approved=versions)
+        if self.center:
+            self.center.checked(started, allowed)
+        return GLib.SOURCE_REMOVE
+
+    def _relayout(self, approved=None, denied=False):
+        """让可见窗口与模型一致，包括超时补位和勿扰、全屏、锁屏切换。"""
+        if not (self.model.active or self.model.queue or self.bubbles):
+            return
+        # 设置可在两次 Notify 之间变化。沿用模型的抑制策略，把不应显示的
+        # 通知留在历史里，移出显示队列，避免解锁或退出全屏后补弹。
+        for ids in (self.model.active, self.model.queue):
+            for ident in list(ids):
+                item = self.model.get(ident)
+                if item is not None and (denied or self.model._display_block_reason(item.urgency)):
+                    ids.remove(ident)
+                    item.state = model.STATE_QUEUED
+        self.model._promote()
+        for ident in list(self.bubbles):
+            if ident not in self.model.active:
+                self._tear_down_bubble(ident, fade=False)
+        if not self.model.active:
+            return
         positions = self._layout()
-        for index, ident in enumerate(self.model.active):
+        need_check = False
+        for ident, position in zip(self.model.active, positions):
+            item = self.model.get(ident)
             bubble = self.bubbles.get(ident)
-            if bubble is None or index >= len(positions):
+            # 同一 id 在核验期间可能被替换，旧回应不得放行新内容。
+            changed = bubble is None or bubble.revision != item.count
+            if changed and self._session and (approved or {}).get(ident) != item.count:
+                need_check = True
                 continue
-            bubble.move_to(*positions[index])
+            if bubble is None:
+                bubble = NotificationBubble(self, item)
+                bubble.show(*position)
+                self.bubbles[ident] = bubble
+            else:
+                if changed:
+                    bubble.update(item)
+                bubble.move_to(*position)
+        # 仅在有可见通知时复核锁屏转换。桌面空闲时不轮询会话。
+        if self._session and (need_check or time.monotonic() - self._checked_at >= 1.0):
+            self._check_session()
 
     # -- 几何 ----------------------------------------------------------
     def _screen_geometry(self):
@@ -659,12 +780,9 @@ class NotificationDaemon:
         monitors = display.get_monitors()
         if monitors is None or monitors.get_n_items() == 0:
             return 0, 0, 1280, 800
-        # GTK4 移除了 Gdk.Monitor.is_primary()（实测 4.4.1 不存在）——
-        # 改成 Gdk.Display.get_primary_monitor()。原来遍历 monitors 找
-        # is_primary() 的那条路在 GTK4 下会直接 AttributeError。
-        chosen = display.get_primary_monitor()
-        if chosen is None:
-            chosen = monitors.get_item(0)
+        # get_primary_monitor 仅部分 GDK 后端提供。
+        primary = getattr(display, "get_primary_monitor", None)
+        chosen = primary() if primary else None
         if chosen is None:
             chosen = monitors.get_item(0)
         if chosen is None:
@@ -684,11 +802,13 @@ class NotificationDaemon:
     def _layout_for_count(self, count):
         """算 count 个气泡的位置。拆出来便于单测（不用真塞 4 条通知）。"""
         screen_x, screen_y, width, height = self._screen_geometry()
-        return model.layout_positions(
+        positions = model.layout_positions(
             count, width, height,
-            item_height=BUBBLE_MIN_HEIGHT, gap=STACK_GAP, margin=SCREEN_MARGIN,
+            item_height=max([BUBBLE_MIN_HEIGHT] + [b.height() for b in self.bubbles.values()]),
+            gap=STACK_GAP, margin=SCREEN_MARGIN,
             top_offset=self._topbar_height(), width=BUBBLE_WIDTH,
-            anchor=self._anchor(), screen_x=screen_x, screen_y=screen_y)
+            anchor=self._anchor())
+        return [(x + screen_x, y + screen_y) for x, y in positions]
 
     def _anchor(self):
         """气泡锚点（契约 §1.7 `notifications.position`，默认 top-right）。
@@ -704,16 +824,16 @@ class NotificationDaemon:
         self._emit("NotificationClosed",
                    GLib.Variant("(uu)", (int(ident), int(reason))))
 
-    def _emit_action(self, ident, action_key):
-        self._emit("ActionInvoked",
-                   GLib.Variant("(us)", (ident, str(action_key))))
+    def _emit_action(self, ident, action_key, sender):
+        return self._emit("ActionInvoked",
+                          GLib.Variant("(us)", (ident, str(action_key))), sender)
 
-    def _emit(self, signal_name, payload):
+    def _emit(self, signal_name, payload, destination=None):
         if self._connection is None:
             return False
         try:
             self._connection.emit_signal(
-                None, contract.OBJECT_PATH, contract.INTERFACE, signal_name,
+                destination, contract.OBJECT_PATH, contract.INTERFACE, signal_name,
                 payload)
             return True
         except Exception as exc:                 # noqa: BLE001
@@ -731,15 +851,23 @@ class NotificationDaemon:
             GLib.source_remove(self._tick_source)
             self._tick_source = None
 
-    def _on_tick(self):
+    def _expire_due(self):
         for ident, reason in self.model.expire_due():
             self._tear_down_bubble(ident)
             self._emit_closed(ident, reason)
+            self._mark_dirty()
+
+    def _on_tick(self):
+        self._expire_due()
         self._relayout()
+        if self.center and self.center.visible and time.monotonic() - self._checked_at >= 1:
+            self._check_session()
         return GLib.SOURCE_CONTINUE
 
     def _mark_dirty(self):
         self._dirty = True
+        if self.center:
+            self.center.changed()
         if self._save_source is None:
             self._save_source = GLib.timeout_add(SAVE_DEBOUNCE_MS,
                                                  self._on_save_tick)
@@ -786,7 +914,12 @@ class NotificationDaemon:
         for source, target in mapping.items():
             if source in settings:
                 kwargs[target] = settings[source]
-        self.model.configure(**kwargs)
+        before = len(self.model.history)
+        for ident, reason in self.model.configure(**kwargs):
+            self._tear_down_bubble(ident)
+            self._emit_closed(ident, reason)
+        if len(self.model.history) != before:
+            self._mark_dirty()
 
         if "position" in settings:
             value = settings["position"]
@@ -794,7 +927,6 @@ class NotificationDaemon:
                 self.position = value
             else:
                 _log("忽略非法 notifications.position: %r" % (value,))
-            self._relayout()
 
         if "show_on_lock" in settings:
             self.show_on_lock = bool(settings["show_on_lock"])
@@ -802,6 +934,7 @@ class NotificationDaemon:
         if "show_on_fullscreen" in settings:
             self.show_on_fullscreen = bool(settings["show_on_fullscreen"])
             self.set_fullscreen(self._fullscreen)
+        self._relayout()
 
     # -- 会话状态（锁屏 / 全屏）：契约 §6.4 ------------------------------
     def set_locked(self, locked):
@@ -812,9 +945,13 @@ class NotificationDaemon:
         notify_model 的 locked 分支不看 urgency。
         """
         self._locked = bool(locked)
+        if self._locked and self.center:
+            self.center.reset()
         self.model.set_locked(self._locked and not self.show_on_lock)
+        self._relayout()
 
     def set_fullscreen(self, fullscreen):
         """全屏状态变化。默认不弹（不打扰），critical 例外（模型内处理）。"""
         self._fullscreen = bool(fullscreen)
         self.model.set_fullscreen(self._fullscreen and not self.show_on_fullscreen)
+        self._relayout()

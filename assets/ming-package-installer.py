@@ -6,6 +6,7 @@ from ming_argparse import add_required_subparsers
 import configparser
 import contextlib
 import hashlib
+import importlib.util
 import json
 import pathlib
 import re
@@ -38,6 +39,7 @@ except ImportError:  # pragma: no cover - Windows test host fallback
 SUPPORTED_ARCHITECTURES = {"amd64", "all"}
 PACKAGE_PATTERN = re.compile(r"^[a-z0-9][a-z0-9+.-]*$")
 VERSION_PATTERN = re.compile(r"^[0-9A-Za-z.+:~\-]+$")
+SYSTEM_APPLICATIONS = pathlib.Path("/usr/share/applications")
 OPT_APPS_ROOT = pathlib.Path("/opt/apps")
 OPT_PROXY_DIR = pathlib.Path("/usr/local/share/applications")
 OPT_PROXY_MANIFEST = pathlib.Path("/var/lib/ming-os/desktop-proxies/manifest-v1.json")
@@ -52,6 +54,7 @@ def _run(command, timeout=20):
         stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         check=False,
         text=True,
+        env=dict(os.environ, LC_ALL="C.UTF-8", DEBIAN_FRONTEND="noninteractive"),
         timeout=timeout,
     )
     return completed.returncode, completed.stdout, completed.stderr
@@ -96,18 +99,87 @@ class PackageInstaller:
             if self.logger is not None:
                 self.logger(line)
             else:
-                self.log_path.parent.mkdir(parents=True, exist_ok=True)
-                with self.log_path.open("a", encoding="utf-8") as handle:
-                    handle.write(line + "\n")
+                self._append_private_log(line)
         except OSError:
+            # Logging must not turn a completed package transaction into a
+            # second install. An unverifiable journal never authorizes work.
             pass
+
+    def _append_private_log(self, line):
+        """Append one diagnostic without inheriting a caller's permissive umask."""
+        path = self.log_path.absolute()
+        if os.name != "posix":
+            # Non-Linux test host only. The privileged service is Linux-only.
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("a", encoding="utf-8") as handle:
+                handle.write(line + "\n")
+            return
+        uid = os.geteuid()
+        directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+        parent = os.open(path.anchor, directory_flags)
+        try:
+            for name in path.parent.parts[1:]:
+                if name in ("", ".", ".."):
+                    return
+                try:
+                    child = os.open(name, directory_flags, dir_fd=parent)
+                except FileNotFoundError:
+                    # /var/log normally exists. Only create private subfolders
+                    # under an existing directory of our own.
+                    base = os.fstat(parent)
+                    if base.st_uid != uid or base.st_mode & 0o022:
+                        return
+                    os.mkdir(name, 0o700, dir_fd=parent)
+                    child = os.open(name, directory_flags, dir_fd=parent)
+                os.close(parent)
+                parent = child
+            info = os.fstat(parent)
+            if info.st_uid != uid or info.st_mode & 0o022:
+                return
+            try:
+                previous = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
+            except FileNotFoundError:
+                previous = None
+
+            def regular(st):
+                return (stat.S_ISREG(st.st_mode) and st.st_uid == uid and st.st_nlink == 1
+                        and not st.st_mode & 0o7111)
+
+            if previous is not None and (not regular(previous) or previous.st_mode & 0o600 != 0o600):
+                return
+            flags = os.O_APPEND | os.O_WRONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+            if previous is None:
+                flags |= os.O_CREAT | os.O_EXCL
+            fd = os.open(path.name, flags, 0o600, dir_fd=parent)
+            try:
+                opened = os.fstat(fd)
+                if not regular(opened):
+                    return
+                if previous is not None and (not os.path.samestat(previous, opened)
+                                             or opened.st_mode & 0o600 != 0o600):
+                    return
+                if stat.S_IMODE(opened.st_mode) != 0o600:
+                    # Preserve existing bytes. Tighten only our own, single-link file.
+                    os.fchmod(fd, 0o600)
+                current = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
+                if (not os.path.samestat(current, opened) or not regular(current)
+                        or stat.S_IMODE(current.st_mode) != 0o600):
+                    return
+                with os.fdopen(fd, "a", encoding="utf-8", closefd=False) as handle:
+                    handle.write(line + "\n")
+                    handle.flush()
+                    os.fsync(fd)
+            finally:
+                os.close(fd)
+        finally:
+            os.close(parent)
 
     def _call(self, command, timeout):
         try:
             returncode, output, error = self.runner(command, timeout=timeout)
         except subprocess.TimeoutExpired:
             return 124, "", "命令执行超时。"
-        except OSError as exception:
+        except (OSError, UnicodeError) as exception:
             return 127, "", str(exception)
         return int(returncode), output or "", error or ""
 
@@ -154,16 +226,22 @@ class PackageInstaller:
 
     @staticmethod
     def _metadata_fields(output):
-        expected = ("Package", "Version", "Architecture")
+        expected = ("package", "version", "architecture")
+        lines = [line for line in output.split("\n") if line.strip()]
         labeled = {}
-        for line in output.splitlines():
+        for line in lines:
             name, separator, value = line.partition(":")
-            if separator and name.strip() in expected:
-                labeled[name.strip()] = value.strip()
-        if all(labeled.get(name) for name in expected):
-            return tuple(labeled[name] for name in expected)
-        fields = tuple(line.strip() for line in output.splitlines() if line.strip())
-        return fields if len(fields) == len(expected) else ()
+            name = name.lower()
+            if separator and name in expected:
+                if name in labeled:
+                    return ()
+                labeled[name] = value.strip()
+        if len(lines) != len(expected):
+            return ()
+        if labeled:
+            return tuple(labeled.get(name, "") for name in expected)
+        # Preserve the existing plain-value format for alternate runners.
+        return tuple(line.strip() for line in lines)
 
     def inspect(self, package_file):
         path, error = self._package_file(package_file)
@@ -209,22 +287,25 @@ class PackageInstaller:
 
     @staticmethod
     def _apt_install_command(package_file):
+        # Match the Store policy. A local DEB must not require network access
+        # just to fetch Recommends. APT still resolves Depends and Pre-Depends.
         return (
-            "apt-get", "-y", "-o", "Dpkg::Use-Pty=0",
+            "apt-get", "-y", "--no-remove", "--no-install-recommends", "-o", "Dpkg::Use-Pty=0",
             "-o", "Dpkg::Lock::Timeout=30", "install", str(package_file),
         )
 
     @staticmethod
-    def _apt_fix_command():
+    def _apt_fix_command(*, local_deb=False):
+        options = ("--no-install-recommends",) if local_deb else ()
         return (
-            "apt-get", "-y", "-o", "Dpkg::Use-Pty=0",
+            "apt-get", "-y", "--no-remove", *options, "-o", "Dpkg::Use-Pty=0",
             "-o", "Dpkg::Lock::Timeout=30", "-f", "install",
         )
 
     @staticmethod
     def _apt_reinstall_command(package):
         return (
-            "apt-get", "-y", "-o", "Dpkg::Use-Pty=0", "--reinstall",
+            "apt-get", "-y", "--no-remove", "-o", "Dpkg::Use-Pty=0", "--reinstall",
             "-o", "Dpkg::Lock::Timeout=30", "install", package,
         )
 
@@ -232,14 +313,55 @@ class PackageInstaller:
     def _install_failure(error):
         """Classify apt failures without exposing repository URLs or raw output."""
         text = (error or "").lower()
-        if "lock" in text or "could not get" in text:
+        if re.search(r"\b(?:could not (?:get|open)|unable to (?:acquire|lock)|failed to (?:acquire|lock))"
+                     r"[^\n]{0,80}\block\b|\block[- ](?:frontend|held|file)\b", text):
             return "package_busy", "E_PACKAGE_BUSY", "软件安装器正在被其他任务使用，请稍后重试。"
         return "install_failed", "E_RESOLVER_FAILED", "无法满足软件包依赖或完成安装，请检查软件包和网络后重试。"
 
-    def _installed(self, package):
-        command = ("dpkg-query", "-W", "-f=${db:Status-Abbrev}", package)
-        returncode, output, _error = self._call(command, timeout=20)
-        return returncode == 0 and output.strip().startswith("ii")
+    def _pending_configuration(self, inspected, output, error):
+        """Only report a matching dpkg record, never copy tool output to logs."""
+        name = inspected["package"]
+        rc, raw, _ = self._call(("dpkg-query", "-W",
+            "-f=${db:Status-Status}\t${Version}\t${Architecture}", name), timeout=15)
+        parts = raw.rstrip("\n").split("\t")
+        pending = ("half-configured", "half-installed", "unpacked", "triggers-awaited", "triggers-pending")
+        if (rc or len(parts) != 3 or parts[0] not in pending
+                or parts[1:] != [inspected["version"], inspected["architecture"]]):
+            return None
+        diagnostic = ((output or "")[-65536:] + "\n" + (error or "")[-65536:]).lower()
+        tags = {"postinst": r"post-installation script|postinst:",
+                "preinst": r"pre-installation script|preinst:",
+                "permission": r"permission denied|operation not permitted",
+                "disk": r"no space left on device|disk quota exceeded|read-only file system",
+                "missing-tool": r"command not found|: not found(?:\s|$)",
+                "linker": r"cannot open shared object file|error while loading shared libraries",
+                "dependency": r"unmet dependencies|dependency problems",
+                "helper-file": r"(?:^|[: /])file: (?:command )?not found",
+                "helper-readelf": r"(?:^|[: /])readelf: (?:command )?not found",
+                "helper-hexdump": r"(?:^|[: /])hexdump: (?:command )?not found",
+                "helper-python2": r"(?:^|[: /])python2: (?:command )?not found",
+                "helper-xdg": r"(?:^|[: /])xdg-(?:desktop-(?:icon|menu)|mime|icon-resource): (?:command )?not found",
+                "desktop": r"xdg-desktop-menu:|xdg-mime:|desktop-file-install:",
+                "signal": r"killed by signal|segmentation fault|illegal instruction"}
+        facts = [k for k,pattern in tags.items() if re.search(pattern, diagnostic)]
+        self._log("dpkg pending %s %s signals=%s" % (name, parts[0], ",".join(facts) or "unknown"))
+        # A line number in the package manager's own script can be useful
+        # for offline review. No paths, commands or untrusted text are saved.
+        reference = r"(?:^|\n)/var/lib/dpkg/info/" + re.escape(name) + r"(?::amd64)?[.]postinst: (?:line )?([1-9][0-9]{0,5}):"
+        locations = sorted({int(v) for v in re.findall(reference, diagnostic)})[:8]
+        if locations:
+            self._log("dpkg postinst %s lines=%s" % (name, ",".join(map(str,locations))))
+        return parts[0]
+
+    def _installed(self, package, expected=None):
+        query = "-f=${db:Status-Abbrev}"
+        if expected is not None:
+            query += "\t${Version}\t${Architecture}"
+        returncode, output, _error = self._call(("dpkg-query", "-W", query, package), timeout=20)
+        fields = output.strip().split("\t")
+        if returncode != 0 or fields[0].strip() != "ii":
+            return False
+        return expected is None or fields[1:] == [expected["version"], expected["architecture"]]
 
     def _refresh_caches(self):
         refresh = {}
@@ -258,6 +380,9 @@ class PackageInstaller:
         return refresh
 
     def _refresh_desktop_state(self):
+        # Ming Shell reads the desktop entries on each launcher open.
+        if pathlib.Path("/usr/bin/ming-shell").is_file():
+            return True
         helper = shutil.which("ming-refresh-desktop-state")
         if not helper:
             return False
@@ -354,34 +479,64 @@ class PackageInstaller:
         returncode, output, _error = self._call(("dpkg-query", "-L", package), timeout=20)
         if returncode != 0:
             return []
-        records = []
-        opt_sources = []
+        records, opt_sources, native = [], [], {}
         for value in output.splitlines():
             path = pathlib.Path(value.strip())
-            if path.suffix == ".desktop":
-                try:
-                    path.relative_to(self.opt_apps_root)
-                    under_opt_apps = True
-                except ValueError:
-                    under_opt_apps = False
-                if under_opt_apps and not self._safe_opt_apps_source(path):
-                    records.append({
-                        "path": str(path), "name": path.stem, "ok": False,
-                        "error": "/opt/apps 启动入口路径或权限不安全。",
-                    })
-                elif under_opt_apps:
-                    opt_sources.append(path)
-                else:
-                    record = self._launcher_record(path)
-                    if not record.get("ignored"):
-                        records.append(record)
+            if path.suffix != ".desktop":
+                continue
+            try:
+                parts = path.relative_to(self.opt_apps_root).parts
+            except ValueError:
+                record = self._launcher_record(path)
+                if not record.get("ignored"):
+                    records.append(record)
+                    if (path.parent == SYSTEM_APPLICATIONS and record.get("ok")
+                            and record.get("launchable")):
+                        native[path.name] = path
+                continue
+            # The UOS layout also contains entries/autostart/*.desktop.
+            # Those settings must never be parsed, copied into the app menu,
+            # executed, enabled or otherwise changed during launcher discovery.
+            if (len(parts) == 4 and parts[1:3] == ("entries", "autostart")
+                    and all(part not in {"", ".", ".."} for part in parts)):
+                continue
+            if not self._safe_opt_apps_source(path):
+                records.append({"path": str(path), "name": path.stem, "ok": False,
+                                "error": "/opt/apps 启动入口路径或权限不安全。"})
+            else:
+                opt_sources.append(path)
+        # Some vendors install the exact same visible launcher in both trees.
+        # Only suppress a proxy when the current dpkg file list, native
+        # discovery and byte-for-byte check all agree, in either listing order.
+        opt_sources = [source for source in opt_sources
+                       if not self._same_native_entry(source, native.get(source.name))]
         if opt_sources or self.proxy_manifest.exists():
             proxy_records, proxy_error = self.sync_opt_app_proxies(package, opt_sources)
             records.extend(proxy_records)
             if proxy_error and not proxy_records:
-                records.append({"path": str(opt_sources[0]), "name": opt_sources[0].stem,
+                target = opt_sources[0] if opt_sources else self.proxy_manifest
+                records.append({"path": str(target), "name": target.stem,
                                 "ok": False, "error": proxy_error})
         return records
+
+    @staticmethod
+    def _same_native_entry(source, native):
+        if native is None or native.name != source.name or native.parent != SYSTEM_APPLICATIONS:
+            return False
+        try:
+            if native.resolve(strict=True) != native:
+                return False
+            for path in (native, native.parent, native.parent.parent, native.parent.parent.parent):
+                info = path.lstat()
+                if ((path == native and not stat.S_ISREG(info.st_mode))
+                        or (path != native and not stat.S_ISDIR(info.st_mode))
+                        or (os.name != "nt" and (info.st_uid != 0 or info.st_mode & 0o022))):
+                    return False
+            size = native.stat().st_size
+            return (0 < size <= 256 * 1024 and size == source.stat().st_size
+                    and native.read_bytes() == source.read_bytes())
+        except (OSError, RuntimeError, ValueError):
+            return False
 
     def _safe_opt_apps_source(self, path):
         try:
@@ -586,7 +741,77 @@ class PackageInstaller:
             records.append(updated)
         return records, ""
 
+    @staticmethod
+    def _review_module():
+        base = pathlib.Path(__file__).resolve().parent
+        if base.name != "assets":
+            base = pathlib.Path("/usr/local/lib/ming-os")
+        path = base / "ming_install_review.py"
+        if path.is_symlink() or not path.is_file():
+            raise RuntimeError("缺少依赖检查组件。")
+        spec = importlib.util.spec_from_file_location("ming_local_install_review", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def _guarded_office_install(self, inspected, policy, plan):
+        # Only the authorized, root-owned copy can be mounted read-only in
+        # the isolated worker. No fallback to an unsupervised APT process.
+        root = pathlib.Path(__file__).resolve().parent
+        path = (root if root.name == "assets" else pathlib.Path("/usr/local/lib/ming-os")) / "ming_wps_maintenance.py"
+        if not path.is_file() or path.resolve() != path:
+            raise policy.Refused("缺少安装保护组件，已停止安装 WPS。", "runtime_missing")
+        spec = importlib.util.spec_from_file_location("ming_wps_maintenance", path)
+        office = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(office)
+        try:
+            with office.staged_install(inspected["file"], self.environ.get("PKEXEC_UID"), plan,
+                                       validate_stage=policy.is_system_stage) as command:
+                code, output, _ = self._call(command, timeout=None)
+        except office.SpaceRefused as exc:
+            raise policy.Refused(str(exc), "insufficient_space") from None
+        except (OSError, ValueError, office.Refused):
+            raise policy.Refused("仅能通过商店确认已核对的官方 WPS 安装包。请检查文件与暂存空间。",
+                                 "integrity_failed") from None
+        if not code and output.strip() == "wps-install-verified":
+            self._log("wps guarded install verified")
+            return 0, "", ""
+        phase = output.strip()
+        known = {"wps-install-unverified-"+stage:stage for stage in
+                 ("namespace", "input", "prior-state", "install", "directory", "audit")}
+        self._log("wps guarded install stopped phase=" + known.get(phase, "unknown"))
+        if phase == "wps-install-unverified-prior-state":
+            raise policy.Refused("发现已有 WPS 目录或旧版配置，为保护资料已停止安装。", "maintenance_hold")
+        if phase in ("wps-install-unverified-input", "wps-install-unverified-namespace"):
+            raise policy.Refused("安装包或个人目录的保护检查未通过，未安装 WPS。", "maintenance_hold")
+        if phase in ("wps-install-unverified-directory", "wps-install-unverified-audit"):
+            raise policy.Refused("WPS 已写入磁盘，但尚未确认目录保护与最终状态。请在铭卫检查，暂勿重复安装。",
+                                 "configuration_pending")
+        return 1, "", "protected WPS operation incomplete"
+
     def install(self, package_file):
+        # Production always enters here through the real command runner. A
+        # supplied executor implements the lower-level package test interface.
+        if self.runner is not _run or self.uid_getter() != 0:
+            return self._install_file(package_file)
+        try:
+            policy = self._review_module()
+        except (OSError, ImportError, RuntimeError):
+            return self._result(False, action="install", state="dependency_failed",
+                                error="依赖检查组件不可用，请检查系统更新。")
+        caller = self.environ.get("PKEXEC_UID")
+        try:
+            with policy.authorized_copy(package_file, caller) as (safe, consent):
+                result = self._install_file(safe, policy, consent)
+                result["file"] = str(package_file)
+                return result
+        except policy.Refused as exc:
+            return self._result(False, action="install", state=exc.code, error=str(exc))
+        except (OSError, ValueError, KeyError, RuntimeError):
+            return self._result(False, action="install", state="file_changed",
+                                error="暂存文件或依赖信息不可用，请重新检查。")
+
+    def _install_file(self, package_file, policy=None, consent=None):
         inspected = self.inspect(package_file)
         if not inspected["ok"]:
             inspected.update(action="install", state="validation_failed")
@@ -616,18 +841,38 @@ class PackageInstaller:
             )
 
         command = self._apt_install_command(inspected["file"])
-        returncode, _output, error = self._call(command, timeout=180)
         dependency_repair_attempted = False
+        if policy is not None:
+            def resolve(expected=None):
+                return policy.review(inspected["file"], inspected["package"], inspected["version"],
+                                     local=True, expected=expected)
+
+            # Resolve again on the administrator-owned copy, then prefetch
+            # non-local dependencies. No system-wide repair or implicit retry.
+            approved = resolve(consent)
+            if approved["needs_network"]:
+                code, _, error = self._call(policy.secure_target(command), timeout=780)
+                if code:
+                    raise policy.Refused("依赖包下载未完成，尚未开始安装。请检查网络及软件源后重试。",
+                                         "network_failed")
+            current = resolve()
+            policy.checked_after_download(approved, current)
+            policy.ensure_client_closed(inspected["package"])
+            command = policy.secure_target(command, cached=True)
+        # Like Store, never kill dpkg on a GUI or authorization timeout.
+        if policy is not None and inspected["package"] == "wps-office":
+            returncode, _output, error = self._guarded_office_install(inspected, policy, current)
+        else:
+            returncode, _output, error = self._call(command, timeout=None if policy else 180)
         if returncode != 0:
-            dependency_repair_attempted = True
-            fix_code, _fix_output, fix_error = self._call(self._apt_fix_command(), timeout=180)
-            if fix_code == 0:
-                returncode, _output, error = self._call(command, timeout=180)
-            else:
-                error = fix_error or error
-        if returncode != 0:
-            self._log("install failed for %s: %s" % (inspected["file"], error.strip()))
+            self._log("APT install failed for %s (status %s)" % (inspected["package"], returncode))
             state, error_code, message = self._install_failure(error)
+            if policy is not None:
+                pending = self._pending_configuration(inspected, _output, error)
+                if pending:
+                    state, error_code = "configuration_pending", "E_PACKAGE_PENDING"
+                    message = ("%s 已写入磁盘，安装尚未完成。请打开“铭卫 · 电脑管家”查看软件包检查结果，"
+                               "暂时不要重复安装。" % inspected["package"])
             return self._result(
                 False,
                 action="install",
@@ -637,7 +882,7 @@ class PackageInstaller:
                 **{key: inspected[key] for key in ("file", "package", "version", "architecture")},
                 error=message,
             )
-        if not self._installed(inspected["package"]):
+        if not self._installed(inspected["package"], inspected):
             self._log("package verification failed for %s" % inspected["package"])
             return self._result(
                 False,
@@ -646,7 +891,7 @@ class PackageInstaller:
                 error_code="E_INSTALL_NOT_VERIFIED",
                 dependency_repair_attempted=dependency_repair_attempted,
                 **{key: inspected[key] for key in ("file", "package", "version", "architecture")},
-                error="软件包安装后未处于已安装状态。",
+                error="安装后未能确认软件包的安装状态、版本和架构，请检查后重试。",
             )
         launchers = self._package_launchers(inspected["package"])
         refresh = self._refresh_caches()
@@ -687,7 +932,7 @@ class PackageInstaller:
                       ", ".join(refresh_failures),
                 **{key: inspected[key] for key in ("file", "package", "version", "architecture")},
             )
-        self._log("installed %s from %s" % (inspected["package"], inspected["file"]))
+        self._log("installed %s" % inspected["package"])
         return self._result(
             True,
             action="install",
@@ -727,25 +972,26 @@ class PackageInstaller:
                 package=package,
                 error="请先完成首次开机账户设置，再修复需要管理员权限的软件。",
             )
+        if package == "wps-office":
+            return self._result(False, action="repair", state="maintenance_hold", package=package,
+                                error="此版本的维护脚本涉及个人资料，暂不支持直接重装。")
+        if self.runner is _run:
+            audit, rows, _ = self._call(("dpkg", "--audit"), timeout=15)
+            if audit or rows.strip():
+                return self._result(False, action="repair", state="configuration_pending", package=package,
+                                    error="存在未处理的软件包，请先在铭卫中检查。")
         command = self._apt_reinstall_command(package)
-        returncode, _output, error = self._call(command, timeout=180)
+        returncode, _output, error = self._call(command, timeout=None)
         dependency_repair_attempted = False
         if returncode != 0:
-            dependency_repair_attempted = True
-            fix_code, _fix_output, fix_error = self._call(self._apt_fix_command(), timeout=180)
-            if fix_code == 0:
-                returncode, _output, error = self._call(command, timeout=180)
-            else:
-                error = fix_error or error
-        if returncode != 0:
-            self._log("repair failed for %s: %s" % (package, error.strip()))
+            self._log("repair failed for %s (status %s)" % (package, returncode))
             return self._result(
                 False,
                 action="repair",
                 state="repair_failed",
                 package=package,
                 dependency_repair_attempted=dependency_repair_attempted,
-                error="修复软件包失败：%s" % (error.strip() or "apt-get 失败"),
+                error="修复未完成，请检查软件包状态和软件源。",
             )
         if not self._installed(package):
             self._log("repair verification failed for %s" % package)

@@ -24,6 +24,7 @@ APP_OPERATIONS = {
     "edit_app": ("修改小程序", "app_id", "小程序 ID"),
     "delete_app": ("删除小程序", "app_id", "小程序 ID"),
     "preview_app": ("打开小程序", "app_id", "小程序 ID"),
+    "document.create": ("生成办公文档", "title", "文档名称"),
 }
 
 
@@ -48,7 +49,12 @@ def approval_fields(operation, details):
             except (ValueError, RecursionError):
                 args = None
         value = args.get(key) if isinstance(args, dict) else details.get(key)
-        return [(label, value if isinstance(value, str) and value else UNKNOWN_FIELD)]
+        fields = [(label, value if isinstance(value, str) and value else UNKNOWN_FIELD)]
+        if operation == "document.create":
+            formats = {"pdf": "PDF", "docx": "Word (.docx)", "pptx": "PowerPoint (.pptx)", "xlsx": "Excel (.xlsx)"}
+            kind = args.get("kind") if isinstance(args, dict) else None
+            fields.append(("文件格式", formats.get(kind, UNKNOWN_FIELD) if isinstance(kind, str) else UNKNOWN_FIELD))
+        return fields
     if operation == "file.write" or operation.startswith("file.write."):
         content = details.get("content")
         if isinstance(content, str):

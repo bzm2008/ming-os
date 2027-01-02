@@ -1,0 +1,80 @@
+{
+  "new": {
+    "architecture": "amd64",
+    "desktop": {
+      "mode": 493,
+      "sha256": "a88402593881701cb91317f3ef39fc8faa115f5afde80e7f2e2326db91528708",
+      "size": 206
+    },
+    "launcher": {
+      "mode": 493,
+      "sha256": "e395e7265d93dd48dbf3abcf7dc29051660e7ea4f6e409ba2960d9204d61ca12",
+      "size": 1295
+    },
+    "main": {
+      "mode": 493,
+      "sha256": "c552f51af406190ef9749108794e260c9f40aaced3ad5b0b36023d687f5965bd",
+      "size": 6328
+    },
+    "package": "wemeet",
+    "scripts": {
+      "postinst": {
+        "mode": 493,
+        "sha256": "0c7b23d409c6c74928aa4e138bab579cc6c9a087657d60094922d99939313904",
+        "size": 692
+      },
+      "postrm": {
+        "mode": 493,
+        "sha256": "4c4e8ce90df75b4fec10d87b0f3dd6456220616a45834cd3bf70079fa95133be",
+        "size": 387
+      },
+      "preinst": {
+        "mode": 493,
+        "sha256": "1d97650b611cfb0ef4f51fd31fb1bb21a27ceb97e05f9d3162b5fd959c9cab24",
+        "size": 236
+      }
+    },
+    "sha256": "70f37b029209c0ef91be9813eebf6650c6cb9a00f7c718490158773e2fe6acaf",
+    "size": 197268516,
+    "version": "3.26.10.401"
+  },
+  "old": {
+    "architecture": "amd64",
+    "desktop": {
+      "mode": 493,
+      "sha256": "a88402593881701cb91317f3ef39fc8faa115f5afde80e7f2e2326db91528708",
+      "size": 206
+    },
+    "launcher": {
+      "mode": 493,
+      "sha256": "e395e7265d93dd48dbf3abcf7dc29051660e7ea4f6e409ba2960d9204d61ca12",
+      "size": 1295
+    },
+    "main": {
+      "mode": 493,
+      "sha256": "c552f51af406190ef9749108794e260c9f40aaced3ad5b0b36023d687f5965bd",
+      "size": 6328
+    },
+    "package": "wemeet",
+    "scripts": {
+      "postinst": {
+        "mode": 493,
+        "sha256": "0c7b23d409c6c74928aa4e138bab579cc6c9a087657d60094922d99939313904",
+        "size": 692
+      },
+      "postrm": {
+        "mode": 493,
+        "sha256": "4c4e8ce90df75b4fec10d87b0f3dd6456220616a45834cd3bf70079fa95133be",
+        "size": 387
+      },
+      "preinst": {
+        "mode": 493,
+        "sha256": "1d97650b611cfb0ef4f51fd31fb1bb21a27ceb97e05f9d3162b5fd959c9cab24",
+        "size": 236
+      }
+    },
+    "sha256": "da663ae9c7cac7cf7b88b54f34a398b3a34abd36715231215b5b4062e4606ef5",
+    "size": 197317508,
+    "version": "3.26.10.400"
+  }
+}

@@ -1,0 +1,100 @@
+name: Ming 27 isolated standard VGA renderer repair
+on:
+  push:
+    branches: [codex/ming-os-27-rc2]
+    paths: ['tools/qa/family21/request']
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: ming-family21-standard-vga
+  cancel-in-progress: false
+jobs:
+  standard-vga:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-rc2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 85
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate the source delta in an empty scratch directory
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(head -1 tools/qa/family21/request)" = 'RC2 family21 separate test, no upload of media'
+          python3 -IB tools/qa/family21/derive.py overlay
+      - name: Fetch only the exact original test source medium
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/original"
+          read -r run sha digest bytes mode extra <tools/vm27/compat-candidate
+          [[ -z "$extra" && "$mode" == full && "$run $sha $digest $bytes" == '52137395155 a7f9e8b49d0be2a2066ae8d1f707f8657c6efc17 596f7840321e04a463871c62c1b099bab5bf4feff35291be9152a9e26f1cebe2 1859129344' ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" --arg repo "$GITHUB_REPOSITORY" '
+            .head_sha==$sha and .head_branch=="codex/ming-os-27-rc2" and .head_repository.full_name==$repo and
+            .path==".github/workflows/ming-27-iso.yml" and .conclusion=="success"'
+          gh run download "$run" -n "ming27-test-$sha" --dir "$work"
+          echo "$digest  $work/ming-os-27.0.0-rc.2-amd64.iso" | sha256sum -c -
+          jq -e '.ok==true and .rootfs.errors==[]' "$work/audit.json"
+      - name: Derive one separate, non-distributable test medium from the frozen files
+        timeout-minutes: 14
+        run: |
+          set -euo pipefail
+          sudo apt-get -qq update
+          sudo apt-get -o Acquire::Retries=3 -yqq install --no-install-recommends xorriso squashfs-tools libarchive-tools grub-pc-bin grub-efi-amd64-bin grub-common mtools \
+            qemu-system-x86 qemu-system-modules-spice qemu-utils ovmf fdisk e2fsprogs python3-pil \
+            tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng python3-guestfs
+          sudo env RUNNER_TEMP="$RUNNER_TEMP" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" GITHUB_ACTIONS=true \
+            GITHUB_REF="$GITHUB_REF" GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_SHA="$GITHUB_SHA" \
+            /usr/bin/python3 -IB tools/qa/family21/derive.py image
+          jq -e --arg sha "$GITHUB_SHA" '.qa_source==$sha and .shipping==false and .original_acceptance==false and
+            .input.iso_sha256!=.output.iso_sha256 and .input.source_commit!=.output.source_commit and
+            .output.profile=="vm-test" and .output.release_eligible==false' "$RUNNER_TEMP/derivation.json"
+          df -h "$RUNNER_TEMP"
+      - name: Exercise stock VGA on each independent fresh disk with no boot option edits
+        run: |
+          set -euo pipefail
+          media="$RUNNER_TEMP/trial"
+          sha=$(jq -r .source_commit "$media/build.json")
+          bytes=$(jq -r .iso_size "$media/build.json")
+          digest=$(jq -r .iso_sha256 "$media/build.json")
+          test "$sha" = "$(jq -r .patch_commit tools/qa/family21/source.json)"
+          test "$digest" != 596f7840321e04a463871c62c1b099bab5bf4feff35291be9152a9e26f1cebe2
+          rc=0
+          mkdir "$RUNNER_TEMP/renderer-results"
+          cp "$RUNNER_TEMP/derivation.json" "$RUNNER_TEMP/renderer-results/"
+          for profile in amd-fx amd-piledriver; do
+            firmware=bios
+            memory=4096
+            if test "$profile" = amd-piledriver; then firmware=uefi; memory=2048; fi
+            folder="$RUNNER_TEMP/renderer-results/$profile"
+            if sudo timeout -k 45s -s INT 32m env CI=true GITHUB_ACTIONS=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" \
+                 CANDIDATE_SHA="$sha" CANDIDATE_DIGEST="$digest" CANDIDATE_BYTES="$bytes" LIBGUESTFS_BACKEND=direct \
+                 /usr/bin/python3 -Bu tools/vm27/run.py "$media" "$folder" "$firmware" --memory "$memory" --compat-check "$profile"; then
+              test -s "$folder/passed.txt" && jq -e --arg sha "$sha" --arg digest "$digest" '
+                .source_commit==$sha and .iso_sha256==$digest and .phase=="done" and .live_adapter=="std" and
+                .first_boot_std and .live_boot=="default" and .installed_boot=="default" and .avx and .xsaveopt and
+                .amd_vendor and .private_dhcp and .ime and .frames_lower_bound>=60 and .browser_exit_code==0' "$folder/compat.json" || rc=1
+            else
+              rc=1
+            fi
+          done
+          exit "$rc"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ming27-family21-independent
+          retention-days: 7
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/derivation.json
+            ${{ runner.temp }}/renderer-results/amd-*/*.json
+            ${{ runner.temp }}/renderer-results/amd-*/passed.txt
+            ${{ runner.temp }}/renderer-results/amd-*/live.png
+            ${{ runner.temp }}/renderer-results/amd-*/partition.png
+            ${{ runner.temp }}/renderer-results/amd-*/finished.png
+            ${{ runner.temp }}/renderer-results/amd-*/greeter.png
+            ${{ runner.temp }}/renderer-results/amd-*/desktop.png
+            ${{ runner.temp }}/renderer-results/amd-*/compat*.png

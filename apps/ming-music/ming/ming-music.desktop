@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=听岚音乐
+Name[zh_CN]=听岚音乐
+GenericName=音乐播放器
+Comment=播放本地音频，可选连接个人 Jellyfin 曲库，管理收藏与歌单
+Exec=ming-music %F
+TryExec=ming-music
+Icon=ming-music
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+MimeType=audio/mpeg;audio/flac;audio/ogg;audio/opus;audio/wav;audio/x-wav;audio/mp4;audio/aac;audio/webm;

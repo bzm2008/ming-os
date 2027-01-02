@@ -1,0 +1,30 @@
+#!/bin/bash
+set -euo pipefail
+[[ $# == 1 && $EUID == 0 && -n ${PKEXEC_UID:-} && $(id -un "$PKEXEC_UID") == minglive ]]
+grep -qw boot=live /proc/cmdline
+test -s /run/live/medium/live/filesystem.squashfs
+case "$1" in
+    blank_ab) test -d /sys/firmware/efi ;;
+    legacy_mbr) test ! -d /sys/firmware/efi ;;
+    dual_boot_preserve) ;;
+    *) exit 2 ;;
+esac
+install -d -m755 /run/ming-installer
+exec 9>/run/ming-installer/lock
+flock -n 9
+recipe=manual
+if [[ $1 != dual_boot_preserve && $(cat /etc/ming-version) == 27.0.[23] ]]; then
+    recipe=guided
+fi
+# Reset on every invocation, including a return from a cancelled run.
+install -m644 "/usr/lib/ming-os/calamares-$recipe.conf" /etc/calamares/settings.conf
+/usr/local/sbin/ming-install-mode write --mode "$1"
+/usr/local/sbin/ming-installer-verify receipt --begin-attempt
+export LANG=zh_CN.UTF-8 LANGUAGE=zh_CN:zh QT_QPA_PLATFORM=xcb
+# Only the renderer changes. Keep the fixed binary, caller and installer
+# mode checks, authorized receipt and exclusive attempt lock above intact.
+if /usr/bin/python3 -IB /usr/lib/ming-os/lightdm27/software_display.py; then
+    export GALLIUM_DRIVER=softpipe LIBGL_ALWAYS_SOFTWARE=1
+    export QT_QUICK_BACKEND=software QT_OPENGL=software
+fi
+exec /usr/bin/calamares > /run/ming-installer/calamares.log 2>&1

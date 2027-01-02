@@ -70,7 +70,7 @@ install_ming_settings() {
     local lib_dir="/usr/local/lib/ming-os"
     mkdir -p "${lib_dir}" /usr/local/bin
 
-    for asset in ming-settings.py ming-settings-backend.py ming-display-control.py; do
+    for asset in ming-settings.py ming-settings-backend.py ming_sca_settings.py ming-display-control.py; do
         if [[ ! -s "${asset_dir}/${asset}" ]]; then
             echo "ERROR: missing Ming Settings asset: ${asset}" >&2
             return 1
@@ -79,6 +79,7 @@ install_ming_settings() {
 
     install -m 0755 "${asset_dir}/ming-settings.py" /usr/local/bin/ming-settings
     install -m 0755 "${asset_dir}/ming-settings-backend.py" "${lib_dir}/ming-settings-backend"
+    install -m 0644 "${asset_dir}/ming_sca_settings.py" "${lib_dir}/ming_sca_settings.py"
     install -m 0755 "${asset_dir}/ming-display-control.py" /usr/local/bin/ming-display-control
     cat > /usr/local/bin/ming-control-center << 'MINGCONTROLWRAPPER'
 #!/usr/bin/env bash
@@ -836,6 +837,10 @@ MINGWINERUNTIMEPOLICY
 #!/usr/bin/env bash
 set -u
 
+if (( EUID == 0 )); then
+    echo "请在自己的桌面账户中打开 AppImage。" >&2
+    exit 3
+fi
 appimage="${1:-}"
 shift || true
 if [[ -z "${appimage}" || ! -f "${appimage}" || ! -x "${appimage}" ]]; then
@@ -1019,8 +1024,14 @@ fi
 result_file="$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/ming-appimage-result.XXXXXX" 2>/dev/null || true)"
 [[ -n "${result_file}" ]] || exit 1
 trap 'rm -f "${result_file}"' EXIT
-if /usr/local/bin/ming-appimage-installer "${appimage_file}" >"${result_file}"; then
-    rc=0
+if /usr/local/bin/ming-appimage-installer inspect -- "${appimage_file}" >"${result_file}"; then
+    expected=$(python3 -IB -c 'import json,sys;print(json.load(sys.stdin)["sha256"])' <"${result_file}") || exit 1
+    [[ $expected =~ ^[0-9a-f]{64}$ ]] || exit 1
+    command -v zenity >/dev/null || exit 1
+    zenity --question --no-markup --title="安装 AppImage" --ok-label="安装" --cancel-label="取消" \
+        --text="仅安装到当前账户。发布者身份未经验证，请确认文件来源可信。\n文件：${appimage_file}\nSHA256：$expected" || exit 0
+    /usr/local/bin/ming-appimage-installer install --sha256 "$expected" -- "${appimage_file}" >"${result_file}"
+    rc=$?
 else
     rc=$?
 fi
@@ -1043,7 +1054,7 @@ else:
     title = "AppImage 安装失败"
     text = str(result.get("error") or "文件格式不受支持。")
 if shutil.which("zenity"):
-    subprocess.run(["zenity", "--info" if ok else "--error", "--title=" + title, "--text=" + text, "--width=520"], check=False)
+    subprocess.run(["zenity", "--no-markup", "--info" if ok else "--error", "--title=" + title, "--text=" + text, "--width=520"], check=False)
 elif shutil.which("notify-send"):
     subprocess.run(["notify-send", "-u", "normal" if ok else "critical", title, text], check=False)
 raise SystemExit(0 if ok else 1)
@@ -1180,7 +1191,7 @@ install_ming_files() {
     local asset_dir="/tmp/ming-build/assets"
     local lib_dir="/usr/local/lib/ming-os"
     mkdir -p "${lib_dir}" /usr/local/bin "/home/${MING_USER}/.config"
-    for asset in ming-files.py ming-files-model.py; do
+    for asset in ming-files.py ming-files-model.py ming-storage27.py ming-office-templates.py; do
         if [[ ! -s "${asset_dir}/${asset}" ]]; then
             echo "ERROR: missing Ming Files asset: ${asset}" >&2
             return 1
@@ -1189,6 +1200,7 @@ install_ming_files() {
 
     install -m 0755 "${asset_dir}/ming-files.py" "${lib_dir}/ming-files.py"
     install -m 0644 "${asset_dir}/ming-files-model.py" "${lib_dir}/ming-files-model.py"
+    install -m 0644 "${asset_dir}/ming-storage27.py" "${asset_dir}/ming-office-templates.py" "${lib_dir}/"
     cat > /usr/local/bin/ming-files << 'MINGFILESWRAPPER'
 #!/usr/bin/env bash
 set -uo pipefail
@@ -3755,7 +3767,7 @@ MINGDOCKPRESEED
 [PlankDockPreferences]
 # MingDockProfile=2641-calm-glass-rail
 #当前 Dock 上的启动器（顺序即显示顺序）
-DockItems=ming-settings.dockitem;;ming-app-library.dockitem;;ming-files.dockitem;;ming-firefox.dockitem;;ming-store.dockitem;;xiahai-xiaoming.dockitem;;ming-terminal.dockitem
+DockItems=ming-settings.dockitem;;ming-app-library.dockitem;;ming-files.dockitem;;ming-firefox.dockitem;;ming-store.dockitem;;ming-terminal.dockitem
 #停靠位置: 0=左 1=右 2=上 3=下
 Position=3
 #对齐: 3=居中
@@ -3788,10 +3800,6 @@ ItemsAlignment=3
 #淡入淡出
 FadeOpacity=1.0
 PLANKSETTINGS
-
-    if [[ "${MING_SKIP_XIAHAI:-0}" == "1" ]]; then
-        sed -i 's/;;xiahai-xiaoming\.dockitem//g' "${plank_dir}/settings"
-    fi
 
     # Late modules install some launchers after this module. Keep generation in
     # one idempotent helper and let 07_finalize run it again before seeding skel.
@@ -3865,7 +3873,7 @@ for launcher in \
     "ming-terminal:ming-terminal.desktop"; do
     _plank_launcher "${launcher%%:*}" "${launcher#*:}" || missing=1
 done
-if ! ${skip_xiahai}; then
+if ! ${skip_xiahai} && [[ -f /usr/share/applications/xiahai-xiaoming.desktop ]]; then
     _plank_launcher "xiahai-xiaoming" "xiahai-xiaoming.desktop" || missing=1
 else
     rm -f "${plank_dir}/launchers/xiahai-xiaoming.dockitem" \
@@ -3938,7 +3946,6 @@ APPS = [
     ('ming-files.desktop', 'ming-files', '文件'),
     ('ming-firefox.desktop', 'firefox-esr', 'Firefox ESR'),
     ('ming-store.desktop', 'ming-store', 'Ming 应用商店'),
-    ('xiahai-xiaoming.desktop', 'xiahai-xiaoming', '小明 AI 助手'),
     ('ming-terminal.desktop', 'ming-terminal', '终端'),
 ]
 
@@ -4221,7 +4228,7 @@ write_default_plank_settings() {
     cat >"${settings}" << 'PLANKRUNTIMESETTINGS'
 [PlankDockPreferences]
 # MingDockProfile=2641-calm-glass-rail
-DockItems=ming-settings.dockitem;;ming-app-library.dockitem;;ming-files.dockitem;;ming-firefox.dockitem;;ming-store.dockitem;;xiahai-xiaoming.dockitem;;ming-terminal.dockitem
+DockItems=ming-settings.dockitem;;ming-app-library.dockitem;;ming-files.dockitem;;ming-firefox.dockitem;;ming-store.dockitem;;ming-terminal.dockitem
 Position=3
 Alignment=3
 # Legacy RC3 Offset=12 is intentionally not active; zero keeps Alignment=3 centered.
@@ -4351,7 +4358,7 @@ migrate_responsive_dock_profile() {
     local settings="$1"
     grep -q '^# MingDockProfile=2641-calm-glass-rail$' "${settings}" 2>/dev/null && return 0
 
-    local dock_items='ming-settings.dockitem;;ming-app-library.dockitem;;ming-files.dockitem;;ming-firefox.dockitem;;ming-store.dockitem;;xiahai-xiaoming.dockitem;;ming-terminal.dockitem'
+    local dock_items='ming-settings.dockitem;;ming-app-library.dockitem;;ming-files.dockitem;;ming-firefox.dockitem;;ming-store.dockitem;;ming-terminal.dockitem'
     if grep -q '^DockItems=' "${settings}"; then
         sed -i "s|^DockItems=.*|DockItems=${dock_items}|" "${settings}" 2>/dev/null || true
     else
@@ -6960,7 +6967,6 @@ TASKS = [
     ('电源和电池', 'battery', '调节亮度、合盖和省电', 'xfce4-power-manager-settings'),
     ('外观主题', 'preferences-desktop-theme', '更换主题、字体和图标', 'xfce4-appearance-settings'),
      ('文件', 'ming-files', '打开文件和下载目录', 'ming-files'),
-     ('小明 AI 助手', 'ming-xiahai', '打开小明 AI 助手', 'ming-launch --desktop-file /usr/share/applications/xiahai-xiaoming.desktop --source settings'),
     ('高级设置', 'ming-settings', '窗口、Dock、动画和通知', 'ming-settings --page advanced'),
 ]
 
@@ -9066,8 +9072,8 @@ partitionLayout:
     filesystem: "ext4"
     mountPoint: "/home"
     size: 100%
-    minSize: 6G
-requiredStorage: 32
+    minSize: 4G
+requiredStorage: 26
 allowManualPartitioning: false
 STATICPARTCONF
 
@@ -9290,7 +9296,7 @@ class InstallModeChooser(Gtk.Dialog):
         self.blank_button = self.mode_button(
             'blank_ab',
             '使用整块磁盘（自动配置系统与恢复布局）',
-            '使用整块磁盘；需要至少 32GB。安装器会自动配置 MING-ESP、/boot、A/B root 和独立 /home，并支持自动回滚。'
+            '使用整块磁盘；需要至少 26 GiB。安装器会自动配置 MING-ESP、/boot、A/B root 和独立 /home，并支持自动回滚。'
         )
         self.dual_button = self.mode_button(
             'dual_boot_preserve',
@@ -10345,7 +10351,7 @@ show-commands=true
 show-recent=true
 recent-items-max=6
 show-category-names=true
-favorites=ming-control-center.desktop,ming-files.desktop,ming-firefox.desktop,ming-store.desktop,xiahai-xiaoming.desktop,ming-terminal.desktop
+favorites=ming-control-center.desktop,ming-files.desktop,ming-firefox.desktop,ming-store.desktop,ming-terminal.desktop
 command-settings=ming-control-center
 command-lockscreen=ming-lock
 command-switchuser=dm-tool switch-to-greeter

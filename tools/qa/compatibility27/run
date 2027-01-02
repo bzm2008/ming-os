@@ -1,0 +1,39 @@
+#!/bin/bash
+set -Eeuo pipefail
+[[ ${GITHUB_ACTIONS:-} == true && ${GITHUB_REPOSITORY:-} == bzm2008/ming-os && ${GITHUB_REF:-} == refs/heads/codex/ming-os-27-rc2 ]]
+test -d "$RUNNER_TEMP"
+lab=$(mktemp -d "$RUNNER_TEMP/center.XXXXXXXX")
+install -m755 assets/ming-{appimage-installer,package-installer,wine-installer}.py "$lab/"
+install -m644 assets/ming_argparse.py tools/qa/compatibility27/center.py "$lab/"
+install -d "$lab/compat" "$lab/sample"
+install -m644 apps/ming-compat/{center,packages}.py apps/ming-compat/{center.css,ming-open-package.svg} apps/ming-compat/ming-open-package.desktop apps/ming-compat/ming-installable.xml "$lab/compat/"
+if test -f apps/ming-compat/flatpak27.py;then install -m644 apps/ming-compat/flatpak27.py "$lab/compat/";fi
+install -m644 tools/qa/appimage27/{guest.py,runtime.c} "$lab/sample/"
+sed -n '/^\[Default Applications\]/,/^MIME$/p' tools/iso27/configure | sed '$d' > "$lab/mimeapps.list"
+docker build -t ming-compat-qa -f- "$lab" <<'IMAGE'
+FROM debian:13
+RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -o Acquire::Retries=3 --no-install-recommends -yqq \
+    libarchive-tools rpm python3-gi python3-yaml gir1.2-gtk-4.0 gir1.2-adw-1 xauth xvfb dbus-x11 xdotool \
+    fonts-noto-cjk adwaita-icon-theme librsvg2-common shared-mime-info desktop-file-utils libglib2.0-bin \
+    imagemagick gcc libc6-dev squashfs-tools gir1.2-flatpak-1.0 flatpak msitools
+COPY ming-appimage-installer.py /usr/local/bin/ming-appimage-installer
+COPY ming-package-installer.py /usr/local/sbin/ming-package-installer
+COPY ming-wine-installer.py /usr/local/bin/ming-wine-installer
+COPY ming_argparse.py /usr/local/sbin/
+COPY compat/ /usr/local/lib/ming-os/ming-compat/
+COPY compat/ming-open-package.desktop /usr/share/applications/
+COPY compat/ming-installable.xml /usr/share/mime/packages/
+COPY mimeapps.list /etc/xdg/
+COPY sample/ /opt/sample/
+COPY center.py /opt/check.py
+RUN chmod 755 /usr/local/lib/ming-os/ming-compat/center.py && \
+    ln -s ../lib/ming-os/ming-compat/center.py /usr/local/bin/ming-open-package && \
+    update-mime-database /usr/share/mime && update-desktop-database /usr/share/applications && useradd -m -s /bin/bash packtester
+USER packtester
+ENV HOME=/home/packtester LC_ALL=C.UTF-8 GTK_A11Y=none GSK_RENDERER=cairo GDK_BACKEND=x11
+IMAGE
+id=$(docker create --init --network=none --memory=2g --cpus=2 ming-compat-qa timeout --kill-after=5s 130s xvfb-run -a -s '-screen 0 1024x768x24 -nolisten tcp' \
+    dbus-run-session -- python3 -IB /opt/check.py)
+trap 'docker cp "$id:/home/packtester/evidence" "$RUNNER_TEMP/center27" || true;docker rm -f "$id" >/dev/null' EXIT
+timeout --kill-after=10s 160 docker start -a "$id"
+test "$(docker inspect "$id" --format '{{.State.ExitCode}}')" = 0

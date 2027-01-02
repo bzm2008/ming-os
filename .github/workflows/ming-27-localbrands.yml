@@ -1,0 +1,90 @@
+name: Ming 27 fixed desktop pairs static review
+on:
+  push:
+    branches: [codex/ming-os-27-release]
+    paths: ['tools/qa/localbrands27/request']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  scope:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      apps: ${{ steps.scope.outputs.apps }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - id: scope
+        run: |
+          set -euo pipefail
+          python3 -IB -m unittest discover -s tests -p test_localbrands27.py
+          python3 -IB tools/qa/localbrands27/review.py select >> "$GITHUB_OUTPUT"
+  inspect:
+    needs: scope
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        app: ${{ fromJSON(needs.scope.outputs.apps) }}
+    env:
+      APP: ${{ matrix.app }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check original successful pinned audit job and prior artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          pins=tools/qa/localbrands27/pins.json
+          run=$(jq -er --arg app "$APP" '.[$app].run' "$pins")
+          commit=$(jq -er --arg app "$APP" '.[$app].source_commit' "$pins")
+          [[ "$run" =~ ^(52576522460|52577879156)$ && "$commit" =~ ^[0-9a-f]{40}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$commit" '
+            .head_repository.full_name=="bzm2008/ming-os" and .head_sha==$sha and
+            .head_branch=="codex/ming-os-27-release" and .event=="push" and
+            .path==".github/workflows/ming-27-brand-audit.yml"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e --arg job "public ($APP)" --arg sha "$commit" '
+            any(.jobs[]; .name==$job and .conclusion=="success" and .head_sha==$sha)'
+          gh run download "$run" -n "ming27-brand-$APP" --dir "$RUNNER_TEMP/prior"
+      - name: Verify receipt and fetch only the pinned public object without credentials
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -m700 "$RUNNER_TEMP/packet"
+          timeout --kill-after=5s 450s env -i PATH=/usr/bin:/bin LANG=C.UTF-8 \
+            RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" \
+            /usr/bin/python3 -IB tools/qa/localbrands27/review.py retrieve "$APP" "$RUNNER_TEMP/packet"
+      - name: Read control and ELF metadata offline as an unprivileged user
+        run: |
+          set -euo pipefail
+          umask 077
+          timeout 220s docker build -t ming-localbrands-review - <<'DOCKER'
+          FROM debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f
+          RUN apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update -qq && \
+            DEBIAN_FRONTEND=noninteractive apt-get -yqq install --no-install-recommends python3
+          DOCKER
+          timeout --kill-after=5s 390s docker run --rm --init --network none --read-only \
+            --security-opt=no-new-privileges --cap-drop=ALL --user "$(id -u):$(id -g)" \
+            --memory=1536m --cpus=2 --pids-limit=96 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=128m \
+            -v "$PWD/tools/qa/brands27:/qa/brands27:ro" -v "$PWD/tools/qa/localbrands27:/qa/localbrands27:ro" \
+            -v "$RUNNER_TEMP/packet:/packet:ro" -v "$RUNNER_TEMP/prior:/prior:ro" \
+            ming-localbrands-review python3 -IB /qa/localbrands27/review.py inspect "$APP" > "$RUNNER_TEMP/static.json"
+          test "$(wc -c < "$RUNNER_TEMP/static.json")" -lt 131072
+          jq -e --arg app "$APP" '.app==$app and .stage=="inspected" and .project_pin_checked==true and
+            .static_only==true and .manual_review_required==true and .vm_admitted==false and
+            .installed==false and .executed==false and .upgrade_tested==false and
+            .redistribution_approved==false and .release_approved==false' "$RUNNER_TEMP/static.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ming27-localbrands-${{ matrix.app }}
+          path: ${{ runner.temp }}/static.json
+          if-no-files-found: error
+          retention-days: 14

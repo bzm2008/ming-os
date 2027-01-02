@@ -1,0 +1,31 @@
+#!/bin/bash
+set -Eeuo pipefail
+[[ $$ == 1 ]]
+export PATH=/usr/bin:/usr/sbin:/bin:/sbin LC_ALL=C.UTF-8 HOME=/root
+exec </dev/console >/dev/console 2>&1
+trap 'sync; /bin/busybox reboot -f' EXIT
+mountpoint -q /proc || mount -t proc proc /proc
+mountpoint -q /sys || mount -t sysfs sysfs /sys
+mountpoint -q /run || mount -t tmpfs tmpfs /run
+mount -t tmpfs -o mode=1777,size=256m tmpfs /tmp
+[[ $(cat /sys/class/dmi/id/product_name) == MingTreeQA && $(ls /sys/class/net) == lo ]]
+[[ $(cat /sys/block/vdb/serial) == MINGTREE-TARGET && $(cat /sys/block/vda/serial) == MINGTREE-CONTROL ]]
+ip link set lo up
+mount -t ext4 -o nodev,nosuid /dev/vdb /target
+cd /lab
+stage=$(sed -n 's/.*ming.phase=\([a-z]*\).*/\1/p' /proc/cmdline)
+if [[ -f /lab/bootfault.py ]]; then
+    [[ $(cat /sys/block/vdc/serial) == MINGTREE-BOOT && ! -b /dev/vdd ]]
+    mkdir -p /target/boot
+    mount -t ext4 -o nodev,nosuid /dev/vdc /target/boot
+    python3 -Bu bootfault.py "$stage"
+    sync
+    umount /target/boot
+elif [[ -f /lab/grub_controller.py ]]; then
+    python3 -Bu grub_controller.py "$stage"
+else
+    python3 -Bu controller.py "$stage"
+fi
+sync
+umount /target
+echo "MING_DONE $stage"

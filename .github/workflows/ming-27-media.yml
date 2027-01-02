@@ -1,0 +1,54 @@
+name: Ming 27 browser playback
+on:
+  push:
+    branches: [codex/ming-os-27-dev]
+    paths: ['tools/iso27/package-check', 'tools/beta27/media/**', '.github/workflows/ming-27-media.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  firefox:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    container: debian:13
+    strategy:
+      fail-fast: false
+      matrix:
+        # An explicit follow-up repeats one complete observation after a
+        # player disappears. Image checks and ordinary pushes keep all four.
+        channel: >-
+          ${{ fromJSON(contains(github.event.head_commit.message, '[observe-cctv1]') && '["cctv1"]' || '["cctv1","cctv2","cctv5","cctv13"]') }}
+    steps:
+      - name: Prepare a temporary display, audio sink and clean browser
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get -yqq install --no-install-recommends \
+            git ca-certificates python3 firefox-esr firefox-esr-l10n-zh-cn ffmpeg pulseaudio pulseaudio-utils \
+            dbus dbus-x11 xvfb xauth fonts-dejavu-core fonts-noto-cjk
+          useradd -m mingmedia
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Observe unmodified ESR startup first on the same machine for a single-channel retest
+        if: matrix.channel == 'cctv1' && contains(github.event.head_commit.message, '[observe-cctv1]')
+        run: |
+          runuser -u mingmedia -- env MING_DISPOSABLE_X11=1 python3 -IB tools/beta27/media/baseline.py >/tmp/baseline.json
+          python3 -c 'import json; d=json.load(open("/tmp/baseline.json")); assert d["acceptance"] is False and d["observation"]["status"] not in ("site_region","site_rights","site_authorization")'
+      - name: Install the same policies and extension used in Ming OS
+        run: |
+          test -f /.dockerenv
+          bash apps/ming-browser/install.sh --image
+          dpkg-query -W firefox-esr ffmpeg >/tmp/browser-packages.txt
+      - name: Check synthetic H.264 and AAC, then observe the official channel player for 30 minutes
+        run: |
+          runuser -u mingmedia -- env MING_LIVE_CHANNEL=${{ matrix.channel }} MING_DISPOSABLE_X11=1 tools/beta27/media/run >/tmp/media.json
+          python3 -c 'import json; d=json.load(open("/tmp/media.json")); assert d["passed"] and d["policy_present"] and d["ruoheng_active"]'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ming27-media-${{ matrix.channel }}
+          path: |
+            /tmp/media.json
+            /tmp/baseline.json
+            /tmp/browser-packages.txt
+          retention-days: 7

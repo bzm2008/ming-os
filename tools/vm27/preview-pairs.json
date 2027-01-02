@@ -1,0 +1,42 @@
+{
+  "arm64": {
+    "source": {
+      "id": 17942497208,
+      "run": 52026451197,
+      "commit": "12e35b9c888fc156fdadee61848f85d665b7aa7b",
+      "size": 307773642,
+      "zip": "17388510adcdcc2613b549a7c8889ce8690ebea6422723c724d8070cb3b2c03e",
+      "tar": "35c8249c8f78c3eb61e776ce9e54f0ac4f1ed8aee854bc1854442fe7ab0e38ac",
+      "version": "27.0.0-beta.2"
+    },
+    "target": {
+      "id": 17974377755,
+      "run": 52105675344,
+      "commit": "e5a3c9fc1507620d1f4c15d6cc5f51ccb7fff931",
+      "size": 307783878,
+      "zip": "55cdbca3772ee382fd993160c62dfcfc4c649828d3d96d0b6008b51c004933c3",
+      "tar": "dbefd2e0614d2a227baad65c7c76b5118803d269c80f74d04b68b56b26eccf2b",
+      "version": "27.0.0-rc.1"
+    }
+  },
+  "loong64": {
+    "source": {
+      "id": 17942119006,
+      "run": 52026451197,
+      "commit": "12e35b9c888fc156fdadee61848f85d665b7aa7b",
+      "size": 322652366,
+      "zip": "ed4b51a0162f86987c83c090b794adb5bd60b7c2bebe249f60a0f95632246c29",
+      "tar": "523f4cf873a094ba39c820a89a3c1a7fe6d30fa8face3d5a7057a9628d04ebcd",
+      "version": "27.0.0-beta.2"
+    },
+    "target": {
+      "id": 17973864216,
+      "run": 52105675344,
+      "commit": "e5a3c9fc1507620d1f4c15d6cc5f51ccb7fff931",
+      "size": 322652362,
+      "zip": "9510728a781eb9a0179d6b92d5ebfc57d92d607cb269924e83a313da5f78c080",
+      "tar": "0bbb2208ed877d388bec66c8220dba43f008978ef750b0d1696c12390907fab2",
+      "version": "27.0.0-rc.1"
+    }
+  }
+}

@@ -1,0 +1,9 @@
+Ming OS project contributors
+Source: https://github.com/bzm2008/ming-os
+See /etc/ming-os-build.json for the exact system source revision.
+
+The Ming OS project provides its GPL version 3 license in
+/usr/share/doc/ming-os/copyright and /usr/share/common-licenses/GPL-3.
+Retain the authorship and notices in each source file. Other upstream
+components retain their respective terms. See the package documentation,
+the licenses bundled with imported modules, and /usr/share/doc/ming-os/.

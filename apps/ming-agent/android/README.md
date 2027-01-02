@@ -6,6 +6,8 @@
 
 客户端使用 `Authorization: Bearer` 连接会话。重连时按 `since_seq` 补齐历史，通过 `client_msg_id` 幂等发送消息。桌面运行事件会更新流式回复、审批提示和停止按钮。
 
+手机默认使用远程主机。菜单中的「本机运行 · Ming OS Lite」在阅读须知并同意后检查组件，再单独确认下载。已实现 Debian 13 ARM64、APK 内原生 PRoot 启动器、手机本机 Pi 与 Android 原生 SCA 请求桥接。独立 `26.4.5-lite-preview` 预览包已接通公共签名组件频道，并在 Android 15 ARM64 模拟器上通过正常页面的公网下载安装及 Linux 启动验收。普通未配置组件频道的构建仍显示尚未发布。当前本机工具支持工作区文件列表、文本读取与经审批的文本保存，模型依然使用 SCA。组件格式、构建和验证范围见 [Ming OS Lite](MING_OS_LITE.md)。
+
 ## 构建与诊断
 
 项目固定使用 Gradle Wrapper 8.9、Android Gradle Plugin 8.7.3、JDK 17 和 Android SDK Platform 35。AGP 8.7.3 默认使用 Build Tools 34.0.0。Wrapper 会按需下载固定版本的 Gradle，首次构建还需要网络访问 Gradle 与 Maven 仓库。项目没有把 SDK 或凭据提交到仓库。

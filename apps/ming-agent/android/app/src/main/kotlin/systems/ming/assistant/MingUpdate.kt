@@ -10,13 +10,11 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
 import java.math.BigDecimal
-import java.security.KeyFactory
 import java.security.MessageDigest
-import java.security.Signature
-import java.security.spec.X509EncodedKeySpec
 import java.util.concurrent.TimeUnit
 
 internal data class MingUpdateResult(
@@ -39,6 +37,17 @@ internal class MingUpdateChecker(
     private val http = OkHttpClient.Builder().callTimeout(12, TimeUnit.SECONDS).followRedirects(false).build()
     private val downloadHttp = http.newBuilder().callTimeout(10, TimeUnit.MINUTES).build()
 
+    private fun fetch(client: OkHttpClient, request: Request): Response {
+        val response = client.newCall(request).execute()
+        if (!request.url.toString().startsWith(GITHUB_RELEASE_BASE) || !response.isRedirect) return response
+        val redirect = response.use { it.header("Location")?.let(request.url::resolve) }
+        if (redirect?.scheme != "https" || redirect.host != "release-assets.githubusercontent.com" ||
+            redirect.port != 443 || redirect.username.isNotEmpty() || redirect.password.isNotEmpty()) {
+            throw IOException("GitHub 更新重定向地址无效")
+        }
+        return client.newCall(request.newBuilder().url(redirect).build()).execute()
+    }
+
     suspend fun download(update: MingUpdateResult, directory: File): File = withContext(Dispatchers.IO) {
         val url = update.actionUrl
         val expectedSize = update.size ?: 0
@@ -53,7 +62,7 @@ internal class MingUpdateChecker(
                     val hash = MessageDigest.getInstance("SHA-256")
                     var received = 0L
                     val request = Request.Builder().url(downloadUrl).header("Accept-Encoding", "identity").build()
-                    downloadHttp.newCall(request).execute().use { response ->
+                    fetch(downloadHttp, request).use { response ->
                         val body = response.body
                         if (!response.isSuccessful || body == null) throw IOException("更新包下载失败")
                         body.byteStream().use { input ->
@@ -93,8 +102,8 @@ internal class MingUpdateChecker(
         for ((index, manifestUrl) in manifestUrls.withIndex()) {
             if (index >= 2 && best != null) break
             try {
-                val response = http.newCall(Request.Builder().url(manifestUrl).header("Accept", "application/json")
-                    .header("Cache-Control", "no-store").build()).execute()
+                val response = fetch(http, Request.Builder().url(manifestUrl).header("Accept", "application/json")
+                    .header("Cache-Control", "no-store").build())
                 response.use {
                     if (it.code == 404) { notPublished++; failures += "${manifestUrl.host}: 尚未发布更新清单"; return@use }
                     if (!it.isSuccessful) { failures += "${manifestUrl.host}: HTTP ${it.code}"; return@use }
@@ -113,7 +122,7 @@ internal class MingUpdateChecker(
                     val asset = platform?.let(::asset)
                     if (asset == null) { failures += "${manifestUrl.host}: 暂无 Android 安装包"; return@use }
                     val githubSource = manifestUrl.host == "github.com"
-                    val downloadUrl = if (githubSource) "https://github.com/bzm2008/ming-os/releases/download/ming-tea-preview".toHttpUrl()
+                    val downloadUrl = if (githubSource) GITHUB_RELEASE_BASE.removeSuffix("/").toHttpUrl()
                         .newBuilder().addPathSegment(asset.first.pathSegments.last()).build() else asset.first
                     val note = when (verification) {
                         Verification.VERIFIED -> "清单 Ed25519 签名已验证"
@@ -151,17 +160,10 @@ internal class MingUpdateChecker(
         if (key.isEmpty()) return Verification.NO_KEY
         val signature = manifest.optString("manifest_signature")
         if (!Regex("[A-Za-z0-9_-]{86}").matches(signature)) return Verification.INVALID
-        val verifier = try {
-            val spki = Base64.decode(key, Base64.DEFAULT)
-            val publicKey = KeyFactory.getInstance("Ed25519").generatePublic(X509EncodedKeySpec(spki))
-            Signature.getInstance("Ed25519").apply { initVerify(publicKey) }
-        } catch (_: Exception) {
-            return Verification.UNSUPPORTED
-        }
         val body = JSONObject(manifest.toString()).apply { remove("manifest_signature") }
         return try {
-            verifier.update(canonicalJson(body).toByteArray(Charsets.UTF_8))
-            if (verifier.verify(Base64.decode(signature, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)))
+            if (MingManifestSignature.verify(key, canonicalJson(body).toByteArray(Charsets.UTF_8),
+                    Base64.decode(signature, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)))
                 Verification.VERIFIED else Verification.INVALID
         } catch (_: Exception) {
             Verification.INVALID
@@ -169,6 +171,8 @@ internal class MingUpdateChecker(
     }
 
     companion object {
+        private const val GITHUB_RELEASE_BASE = "https://github.com/bzm2008/ming-os/releases/download/ming-tea-preview/"
+
         fun parseManifestUrls(raw: String, legacy: String): List<HttpUrl> = (raw.split(',').map(String::trim).filter(String::isNotEmpty).ifEmpty {
             listOf(legacy.trim()).filter(String::isNotEmpty)
         }).mapNotNull { it.toHttpUrlOrNull()?.takeIf { url -> url.scheme == "https" && url.username.isEmpty() && url.password.isEmpty() && url.fragment == null } }.distinct()

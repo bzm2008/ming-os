@@ -5,6 +5,7 @@ import argparse
 from ming_argparse import add_required_subparsers
 import base64
 import hashlib
+from functools import lru_cache
 import json
 import os
 import re
@@ -29,7 +30,7 @@ BLUETOOTH_USB_VENDOR_IDS = {
 FIRMWARE_QUERY = (
     "firmware.*(failed|missing|not found)|failed to load.*firmware"
 )
-C_LOCALE_PREFIX = ("env", "LC_ALL=C")
+C_LOCALE_PREFIX = ("env", "LC_ALL=C.UTF-8")
 BSSID_PATTERN = re.compile(r"[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}\Z")
 IFNAME_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,14}\Z")
 NETWORK_ID_PATTERN = re.compile(r"[a-f0-9]{32}\Z")
@@ -48,6 +49,7 @@ def run_command(command, timeout=8):
     try:
         result = subprocess.run(
             command,
+            env={**os.environ, "LC_ALL": "C.UTF-8"} if command[0] in {"pactl", "wpctl"} else None,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True,
             errors="replace",
@@ -88,40 +90,16 @@ def parse_percent(output):
     return max(0, min(100, int(matches[-1])))
 
 
-def volume_readback_matches_request(requested, actual, tolerance=1):
-    """Accept normal mixer rounding but reject an ineffective write."""
-    if actual is None:
-        return False
-    try:
-        return abs(int(requested) - int(actual)) <= int(tolerance)
-    except (TypeError, ValueError):
-        return False
-
-
-def brightnessctl_levels(output):
-    """Return the current and maximum raw levels from brightnessctl -m."""
-    for line in (output or "").splitlines():
-        fields = line.rsplit(",", 4)
-        if len(fields) != 5:
-            continue
-        try:
-            current = int(fields[-3])
-            maximum = int(fields[-2])
-        except ValueError:
-            continue
-        if maximum > 0 and 0 <= current <= maximum:
-            return current, maximum
+def _session_levels():
+    """Loaded only for level operations. Hardware diagnostics also run in chroots."""
+    for base in (Path(__file__).resolve().parents[1] / "desktop" / "shell",
+                 Path("/usr/lib/ming-os"), Path("/usr/local/lib/ming-os")):
+        if (base / "ming_shell" / "levels27.py").is_file():
+            if str(base) not in sys.path:
+                sys.path.insert(0, str(base))
+            from ming_shell import levels27
+            return levels27
     return None
-
-
-def brightnessctl_readback_matches_request(requested, actual_percent, levels):
-    """Accept only raw levels reachable by rounding the requested percentage."""
-    if levels is None:
-        return actual_percent == requested
-    current, maximum = levels
-    lower = requested * maximum // 100
-    upper = (requested * maximum + 99) // 100
-    return lower <= current <= upper
 
 
 def split_nmcli_terse(line):
@@ -177,18 +155,173 @@ def c_locale_command(command):
     return [*C_LOCALE_PREFIX, *command]
 
 
+def radio_rfkill_state(output, radio_type):
+    """Do not treat one radio's switch as the state of every radio."""
+    output = output or ""
+    blocks = re.split(r"(?im)^\d+:\s*[^\n]+:\s*" + re.escape(radio_type) + r"\s*$", output)[1:]
+    states = []
+    for block in blocks:
+        soft = re.search(r"Soft blocked:\s*(yes|no)\b", block, re.I)
+        hard = re.search(r"Hard blocked:\s*(yes|no)\b", block, re.I)
+        if not (soft and hard):
+            # Keep the previous conservative behavior on incomplete probes.
+            states = []
+            break
+        states.append("yes" in (soft.group(1).lower(), hard.group(1).lower()))
+    if states:
+        return all(states), any(states) and not all(states)
+    return bool(re.search(r"(?:Soft|Hard) blocked:\s*yes", output, re.I)), False
+
+
+def wifi_rfkill_state(output):
+    return radio_rfkill_state(output, "Wireless LAN")
+
+
+# Narrow pre-switch IDs are evidence of a dual-mode network adapter, not
+# evidence of a bound driver or a working radio. The first is the observed
+# Mercury case; the others are listed by Debian usb-modeswitch-data 20191128.
+USB_WIFI_STORAGE_IDS = {
+    "a69c:5721": "AIC8800 系列（型号及固件版本待确认）",
+    "0bda:1a2b": "Realtek/D-Link 免驱网卡",
+    "0cf3:20ff": "Atheros/Netgear 免驱网卡",
+    "0e8d:2870": "MediaTek/COMFAST 免驱网卡",
+}
+USB_WIFI_MODULE = re.compile(
+    r"(?:rtw88_[a-z0-9_]+|rtw89_[a-z0-9_]+|rtl8xxxu|rtl8192cu|rtl8192du|r8188eu|r8192eu|r8712u|"
+    r"mt76[a-z0-9_]*|mt79[a-z0-9_]*|ath9k_htc|ar9170usb|carl9170|zd1211rw|"
+    r"brcmfmac|mwifiex_usb|libertas_usb|usb8xxx|rt2[0-9]+usb|rt73usb|p54usb|"
+    r"aic8800[a-z0-9_]*)\Z", re.I)
+EXACT_USB_ALIAS = re.compile(r"^usb:v([0-9A-F]{4})p([0-9A-F]{4})d", re.I)
+
+
+def wifi_usb_module_aliases(text):
+    """Only exact kernel USB vendor/product matches in radio driver aliases.
+
+    Generic class matches and Bluetooth/Ethernet modules are not WLAN proof.
+    This is an inventory hint only; never call modprobe or bind a device.
+    """
+    result = {}
+    for line in text.splitlines():
+        fields = line.split()
+        if len(fields) != 3 or fields[0] != "alias" or not USB_WIFI_MODULE.fullmatch(fields[2]):
+            continue
+        match = EXACT_USB_ALIAS.match(fields[1])
+        if match:
+            vidpid = (match.group(1) + ":" + match.group(2)).lower()
+            result.setdefault(vidpid, set()).add(fields[2])
+    return {key: sorted(values) for key, values in result.items()}
+
+
+@lru_cache(maxsize=2)
+def _cached_wifi_usb_aliases(path, mtime_ns):
+    # Bounded text file, read once per kernel module index revision. No shell,
+    # no module injection, and no repeated per-adapter subprocess.
+    try:
+        with path.open(errors="replace") as stream:
+            data = stream.read(8 * 1024 * 1024 + 1)
+        if len(data) > 8 * 1024 * 1024:
+            return {}
+        return wifi_usb_module_aliases(data)
+    except OSError:
+        return {}
+
+
+def current_wifi_usb_aliases():
+    try:
+        path = Path("/lib/modules") / os.uname().release / "modules.alias"
+        return _cached_wifi_usb_aliases(path, path.stat().st_mtime_ns)
+    except OSError:
+        return {}
+
+
+def usb_diagnostic_evidence(wireless, suspicious, inventory, topology, module_aliases=None):
+    """Join USB enumeration and interface drivers by Bus/Device, not brand.
+
+    A USB product descriptor or a bound composite interface is not proof of
+    a working WLAN. Keep uncertain devices distinct from recognized hints.
+    """
+    drivers = {}
+    bus = None
+    for line in (topology or "").splitlines():
+        root = re.match(r"^\s*/:\s*Bus\s+(\d+)\.", line)
+        if root:
+            bus = int(root.group(1))
+        device = re.search(r"\bDev\s+(\d+),\s*If\s+\d+,.*?\bDriver=([^,]*)", line)
+        if bus is not None and device:
+            driver = device.group(2).strip()
+            drivers.setdefault((bus, int(device.group(1))), set()).add(
+                driver if driver not in ("", "[none]", "(none)") else None)
+
+    module_aliases = module_aliases or {}
+    records = {}
+    for kind, output in (("wireless_hint", wireless),
+                         ("suspected_network", suspicious),
+                         ("enumerated_only", inventory)):
+        for line in (output or "").splitlines():
+            match = re.match(r"^Bus\s+(\d+)\s+Device\s+(\d+):\s+ID\s+"
+                             r"([0-9a-f]{4}:[0-9a-f]{4})(?:\s+(.*))?$", line, re.I)
+            if not match:
+                continue
+            key = (int(match.group(1)), int(match.group(2)))
+            if key in records:
+                continue
+            bound = drivers.get(key, set())
+            vidpid = match.group(3).lower()
+            known_mode = vidpid in USB_WIFI_STORAGE_IDS
+            candidates = module_aliases.get(vidpid, [])
+            # Never mistake USB storage binding for an active WLAN driver.
+            record_kind = ("storage_mode" if known_mode else
+                           "wireless_hint" if candidates else kind)
+            records[key] = {
+                "bus": key[0],
+                "device": key[1],
+                "id": vidpid,
+                "description": (match.group(4) or "")[:120],
+                "kind": record_kind,
+                "kernel_alias_candidates": candidates,
+                "storage_mode": known_mode,
+                "drivers": sorted(driver for driver in bound if driver),
+                "unbound_interface": None in bound,
+                "driver_probe_available": bool(bound),
+            }
+    return list(records.values())
+
+
 def classify_wifi(
         wifi_devices, pci_output, usb_output, rfkill_output,
         firmware_output, network_error="", hardware_probes_ok=True,
-        suspicious_usb_output=""):
-    hardware_found = bool(wifi_devices or pci_output.strip() or usb_output.strip())
-    blocked = bool(re.search(
-        r"(?:Soft|Hard) blocked:\s*yes", rfkill_output or "", re.I))
+        suspicious_usb_output="", usb_inventory_output="", usb_tree_output="",
+        usb_module_aliases=None):
+    blocked, partially_blocked = wifi_rfkill_state(rfkill_output)
+    usb_evidence = usb_diagnostic_evidence(
+        usb_output, suspicious_usb_output, usb_inventory_output, usb_tree_output,
+        usb_module_aliases)
+    storage_modes = [item for item in usb_evidence if item["storage_mode"]]
+    hardware_found = bool(wifi_devices or pci_output.strip() or usb_output.strip() or
+                          any(item["kind"] in {"wireless_hint", "storage_mode"} for item in usb_evidence))
+    usb_bound = any(item["kind"] == "wireless_hint" and
+                    any(driver not in {"usb-storage", "uas", "btusb", "usbhid",
+                                       "cdc_ether", "r8152", "rtl8150"}
+                        for driver in item["drivers"]) for item in usb_evidence)
     firmware_policy = "redistributable_or_unknown"
     action = "none"
-    if re.search(r'\bb43(?:-open)?/ucode\d+[^"\s]*\.fw\b', firmware_output or "", re.I):
-        firmware_policy = "unredistributable_b43"
-        action = "show_b43_help"
+    # lspci reports the BCMA PCI transport independently of the b43 radio
+    # core. A Dell BCM43228 behind it can lack a usable NetworkManager
+    # interface even though the PCI device has a driver bound.
+    bcm43228 = re.search(
+        r"^[^\s].*\[14e4:4359\][^\n]*(?:\n[ \t]+[^\n]*)*", pci_output, re.I | re.M)
+    bridge_bound = bcm43228 and re.search(
+        r"Kernel driver in use:\s*bcma-pci-bridge\b", bcm43228.group(), re.I)
+    # Journal entries cover the whole boot, possibly including a removed
+    # device. Never apply an old b43 message to an unrelated USB adapter.
+    broadcom_pci = bool(re.search(
+        r"\bBroadcom\b|\[14e4:[0-9a-f]{4}\]", pci_output, re.I))
+    if not broadcom_pci:
+        firmware_output = "\n".join(
+            line for line in (firmware_output or "").splitlines()
+            if not re.search(r"\bb43(?:-open)?(?:[-/:\s]|$)", line, re.I))
+    b43_missing = bool(broadcom_pci and re.search(
+        r'\bb43(?:-open)?/[^"\s]+\.fw\b', firmware_output or "", re.I))
 
     if not hardware_found:
         if not hardware_probes_ok:
@@ -203,43 +336,120 @@ def classify_wifi(
         else:
             state = "no_hardware"
             title = "未检测到无线网卡"
-            detail = "当前设备没有可供 NetworkManager 使用的无线硬件。"
+            detail = "当前未发现可确认的无线设备或 NetworkManager 无线接口。"
     elif blocked:
         state = "rfkill_blocked"
         title = "无线网卡已被禁用"
         detail = "请检查硬件无线开关或 BIOS，或解除 rfkill 阻止。"
+    elif wifi_devices and all(status in {"unavailable", "unmanaged", "unknown"}
+                              for _, status in wifi_devices):
+        state = "interface_unavailable"
+        title = "无线网卡暂不可用"
+        detail = "NetworkManager 尚未接管可用接口，请稍后刷新状态。"
     elif wifi_devices:
         state = "ready"
         title = "无线网络可用"
         detail = "，".join("%s (%s)" % item for item in wifi_devices)
+    elif storage_modes and not pci_output.strip() and not usb_bound:
+        state = "usb_storage_mode"
+        action = "show_usb_wifi_help"
+        title = "USB 无线网卡仍处于安装介质模式"
+        detail = "已识别免驱网卡的 USB 枚举 ID，但没有无线接口。需要匹配的模式切换、无线驱动及合法固件。"
     elif firmware_output.strip():
         state = "firmware_missing"
-        title = "无线硬件缺少固件"
-        detail = firmware_output.strip()
-        if firmware_policy == "unredistributable_b43":
-            state = "firmware_external_required"
-            title = "Broadcom b43 固件需手动处理"
-            detail = (
-                "%s\n\n检测到 Broadcom b43 固件缺失。该固件不属于 Ming OS "
-                "可随公开 ISO 再分发的固件集合，因此不可内置或伪装为一键修复；"
-                "请查看兼容说明，按硬件型号选择官方固件、有线联网或 USB 网卡等方案。"
-            ) % detail
+        title = "无线固件加载失败记录"
+        detail = ("本次开机日志中有无线固件加载失败记录，可能来自已经移除的设备；"
+                  "请核对当前设备和驱动。\n" + firmware_output.strip())
+    elif bridge_bound:
+        state = "driver_interface_missing"
+        title = "Broadcom 无线桥已绑定，尚无可用无线接口"
+        detail = ("检测到 BCM43228（14e4:4359），bcma-pci-bridge 是 PCI 总线桥；"
+                  "本机尚未建立可用无线接口，可能与 b43 驱动或固件有关。"
+                  "当前日志未确认缺少固件。")
+    elif re.search(r"Kernel driver in use:\s*\S+", pci_output, re.I):
+        state = "driver_interface_missing"
+        title = "无线硬件已绑定 PCI 驱动，尚无可用无线接口"
+        detail = pci_output.strip()
+    elif usb_bound:
+        state = "driver_interface_missing"
+        title = "USB 无线候选设备已有驱动绑定，尚无可用无线接口"
+        detail = ("USB 枚举及接口驱动绑定不等于已经建立无线网络接口；"
+                  "需要核对具体设备和 NetworkManager 状态。")
     else:
         state = "driver_missing"
         title = "无线硬件未绑定可用驱动"
         detail = (pci_output.strip() or usb_output.strip())
 
+    # A usable interface or rfkill block takes precedence over historical
+    # boot logs. Do not disable ordinary Wi-Fi for an unrelated old log.
+    if state not in {"ready", "rfkill_blocked", "no_hardware", "diagnostic_unavailable"} and (b43_missing or bcm43228):
+        firmware_policy = "unredistributable_b43"
+        action = "show_b43_help"
+        if b43_missing:
+            state = "firmware_external_required"
+            title = "Broadcom b43 固件缺失"
+            detail = ("本次开机日志中发现 b43 固件加载失败记录（并不确认当前仍缺失）："
+                      + firmware_output.strip())
+        elif bcm43228 and not bridge_bound:
+            detail += "\nBCM43228 受 Linux b43 支持，仍需检查当前设备和固件；不能仅凭 PCI 设备确认可用。"
+        detail += ("\n该固件不可内置到公开 ISO。请使用有线网络或 USB 网络共享，"
+                   "通过 Debian contrib 的 firmware-b43-installer 为本机获取，"
+                   "安装后重启、重新检测无线接口。")
+
+    if partially_blocked:
+        detail += ("\n部分无线射频被 rfkill 阻止，另有未阻止的记录；"
+                   "不能将一张网卡的阻止状态套用到全部网卡。")
+    if wifi_devices and state != "ready":
+        detail += "\nNetworkManager 无线接口：" + "，".join(
+            "%s (%s)" % item for item in wifi_devices)
+    if usb_evidence:
+        hints = [item for item in usb_evidence if item["kind"] != "enumerated_only"]
+        # Never hide USB evidence merely because the PCI b43 branch won the
+        # summary. More opaque USB IDs stay explicitly unclassified.
+        for item in hints[:4]:
+            label = ("USB 免驱网卡安装介质模式（无线接口尚未建立）" if item["storage_mode"] else
+                     "USB 无线设备线索" if item["kind"] == "wireless_hint"
+                     else "USB 疑似网络设备（不能确认是无线网卡）")
+            binding = "驱动信息未确认"
+            if item["drivers"]:
+                binding = "接口驱动：" + "、".join(item["drivers"])
+                if item["unbound_interface"]:
+                    binding += "，另有未绑定接口"
+            elif item["unbound_interface"]:
+                binding = "接口驱动未绑定"
+            detail += "\n%s：%s %s（%s）" % (
+                label, item["id"], item["description"], binding)
+            if item["storage_mode"]:
+                detail += "\n" + USB_WIFI_STORAGE_IDS[item["id"]] + "，请勿对普通 U 盘执行弹出或模式切换。"
+            if item["kernel_alias_candidates"]:
+                detail += "\n内核匹配候选（未验证绑定）：" + "、".join(item["kernel_alias_candidates"][:6])
+        other = [item["id"] for item in usb_evidence
+                 if item["kind"] == "enumerated_only"]
+        if other:
+            detail += "\n其他 USB 枚举 ID（类型未确认）：" + "、".join(other[:12])
+            if len(other) > 12:
+                detail += "…"
+        if hints or other:
+            detail += "\nUSB 枚举或驱动绑定不代表无线接口可用。"
+            if broadcom_pci:
+                detail += "内置 PCI/b43 固件诊断不能代替 USB 网卡诊断。"
     if network_error:
         detail = "%s NetworkManager: %s" % (detail, network_error)
     return {
         "state": state,
-        "present": state in {"ready", "rfkill_blocked"},
+        "present": state in {"ready", "rfkill_blocked", "interface_unavailable"},
+        "hardware_detected": hardware_found,
         "available": state == "ready",
         "title": title,
         "detail": detail,
         "devices": [name for name, _state in wifi_devices],
+        "usb_diagnostics": usb_evidence,
+        "rfkill_partially_blocked": partially_blocked,
         "action": action,
         "firmware_policy": firmware_policy,
+        "firmware_missing_confirmed": b43_missing and state == "firmware_external_required",
+        "firmware_install_app_id": ("firmware-b43-installer"
+                                    if bcm43228 and action == "show_b43_help" else None),
         "redistributable_firmware": firmware_policy != "unredistributable_b43",
     }
 
@@ -649,7 +859,7 @@ class DeviceController:
                 and input_muted is False and output_muted is False)
             return self._audio_status_result(
                 available=True, state=state, backend="pactl", value=value,
-                control_backend="wpctl" if wpctl_status is not None else "pactl",
+                control_backend="pactl",
                 server_available=True, playback_ready=playback_ready,
                 default_sink=default_sink, default_sink_present=True,
                 playback_profile_valid=playback_profile_valid,
@@ -1082,73 +1292,28 @@ class DeviceController:
                 requested = None
             return self._control_result(
                 False, requested=requested, error=str(exc), state="invalid")
-        errors = []
-        write_succeeded = False
-        last_backend = ""
-        commands = (
-            ("wpctl", ["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "%d%%" % value]),
-            ("pactl", ["pactl", "set-sink-volume", "@DEFAULT_SINK@", "%d%%" % value]),
-            ("amixer", ["amixer", "sset", "Master", "%d%%" % value]),
-        )
-        for backend, command in commands:
-            if not self._can_run(backend):
-                continue
-            rc, output, error = self._run(command)
-            if rc != 0:
-                errors.append(error or output or "%s 设置失败" % backend)
-                continue
-            write_succeeded = True
-            last_backend = backend
-            if backend == "wpctl":
-                mute_rc, mute_output, mute_error = self._run(
-                    ["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0"])
-                if mute_rc != 0:
-                    errors.append(mute_error or mute_output or "无法解除当前输出静音")
-                    continue
-            elif backend == "pactl":
-                mute_rc, mute_output, mute_error = self._run(
-                    ["pactl", "set-sink-mute", "@DEFAULT_SINK@", "0"])
-                if mute_rc != 0:
-                    errors.append(mute_error or mute_output or "无法解除当前输出静音")
-                    continue
-            ok, effective, read_error = self._read_volume(backend)
-            if ok:
-                if backend == "wpctl":
-                    mute_rc, mute_output, mute_error = self._run(
-                        ["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"])
-                    if mute_rc != 0 or re.search(r"\[MUTED\]", mute_output or "", re.I):
-                        errors.append(mute_error or mute_output or "无法确认当前输出静音状态")
-                        continue
-                    effective = self._wpctl_volume(mute_output)
-                if not volume_readback_matches_request(value, effective):
-                    return self._control_result(
-                        False,
-                        requested=value,
-                        value=effective,
-                        error="音量读回与请求不一致：请求 %d%%，实际 %s%%。" % (
-                            value, effective if effective is not None else "未知"),
-                        backend=backend,
-                        available=True,
-                        state="error",
-                    )
-                elif backend == "pactl":
-                    mute_rc, mute_output, mute_error = self._run(
-                        ["pactl", "get-sink-mute", "@DEFAULT_SINK@"])
-                    if mute_rc != 0 or re.search(r"Mute:\s*yes", mute_output or "", re.I):
-                        errors.append(mute_error or mute_output or "无法确认当前输出静音状态")
-                        continue
-                return self._control_result(
-                    True, requested=value, value=effective, backend=backend,
-                    available=True)
-            errors.append(read_error or "%s 读回失败" % backend)
+        return self._session_level("volume", value)
+
+    def _level_command(self, argv):
+        if not self._can_run(argv[0]):
+            return 127, ""
+        rc, output, error = self._run_c(argv, timeout=2)
+        return rc, error if rc else output
+
+    def _session_level(self, name, value=None):
+        levels = _session_levels()
+        if levels is None:
+            return self._control_result(False, requested=value, error="设备控制组件不可用。")
+        if value is None:
+            state = levels.read_control(name, self._level_command, self.backlight_root)
+        else:
+            state = levels.write_control(name, value, self._level_command,
+                                         fs_root=self.backlight_root)
+        backend = state.get("backend", "brightnessctl" if name == "brightness" else "")
         return self._control_result(
-            False,
-            requested=value,
-            error="；".join(errors) or "未检测到音频输出设备",
-            backend=last_backend if write_succeeded else "",
-            available=write_succeeded,
-            state="error" if write_succeeded else "unavailable",
-        )
+            state["ok"], requested=value, value=state["level"], error=state["reason"],
+            backend=backend, available=state["available"],
+            state="error" if state.get("write_failed") else None)
 
     def _has_backlight(self):
         try:
@@ -1238,38 +1403,10 @@ class DeviceController:
             payload["output_values"] = {}
         return payload
 
-    def _physical_brightness_status(self):
-        if not self._has_backlight():
-            return self._software_brightness("software-status"), None
-        if not self._can_run("brightnessctl"):
-            return {
-                "available": False,
-                "value": None,
-                "error": "物理背光控制不可用。",
-                "backend": "brightnessctl",
-                "state": "unavailable",
-            }, None
-        rc, output, error = self._run(["brightnessctl", "-m"])
-        value = parse_percent(output)
-        if rc == 0 and value is not None:
-            return {
-                "available": True,
-                "value": value,
-                "error": "",
-                "backend": "brightnessctl",
-                "state": "ready",
-            }, brightnessctl_levels(output)
-        return {
-            "available": False,
-            "value": None,
-            "error": error or "读取亮度失败",
-            "backend": "brightnessctl",
-            "state": "error",
-        }, None
-
     def brightness_status(self):
-        status, _step = self._physical_brightness_status()
-        return status
+        if not self._has_backlight():
+            return self._software_brightness("software-status")
+        return self._session_level("brightness")
 
     def set_brightness(self, value):
         try:
@@ -1283,40 +1420,7 @@ class DeviceController:
                 False, requested=requested, error=str(exc), state="invalid")
         if not self._has_backlight():
             return self._software_brightness("software-set", value=value)
-        if not self._can_run("brightnessctl"):
-            return self._control_result(
-                False, requested=value, error="物理背光控制不可用。",
-                backend="brightnessctl", state="unavailable")
-        rc, output, error = self._run(["brightnessctl", "set", "%d%%" % value])
-        if rc != 0:
-            actual, _levels = self._physical_brightness_status()
-            write_error = error or output or "设置亮度失败"
-            if actual.get("error") and not actual.get("available"):
-                write_error = "%s；读回失败：%s" % (write_error, actual["error"])
-            return self._control_result(
-                False, requested=value,
-                value=actual.get("value"), error=write_error,
-                backend="brightnessctl", available=bool(actual.get("available")),
-                state="error")
-        status, levels = self._physical_brightness_status()
-        readback_matches_request = bool(
-            status["available"]
-            and status["value"] is not None
-            and brightnessctl_readback_matches_request(value, status["value"], levels)
-        )
-        readback_error = status["error"]
-        if status["available"] and status["value"] is not None and not readback_matches_request:
-            readback_error = "物理亮度读回与请求不一致：请求 %d%%，实际 %d%%。" % (
-                value, status["value"])
-        return self._control_result(
-            readback_matches_request,
-            requested=value,
-            value=status["value"],
-            error=readback_error,
-            backend="brightnessctl",
-            available=bool(status["available"]),
-            state=("ready" if readback_matches_request else "error"),
-        )
+        return self._session_level("brightness", value)
 
     def reapply_brightness(self, wait_seconds=0):
         if self._has_backlight():
@@ -1349,7 +1453,8 @@ class DeviceController:
 
     @staticmethod
     def _wireless_usb(output):
-        description = re.compile(r"wireless|wi-?fi|802\.11|\bwlan\b", re.I)
+        description = re.compile(
+            r"\b(?:wi-?fi|802\.11[a-z]{0,2}|wlan|wireless\s+(?:lan|network))\b", re.I)
         trusted_ids = {"2357:011e"}
         wireless = []
         for line in (output or "").splitlines():
@@ -1363,7 +1468,7 @@ class DeviceController:
     def _suspicious_wireless_usb(output):
         evidence = re.compile(
             r"\b(?:network\s+(?:adapter|controller)|ethernet\s+(?:adapter|controller)|"
-            r"usb\s+nic)\b|\brtl\d+(?:au|bu|cu|eu)\b",
+            r"usb\s+nic|wireless\s+adapter)\b|\brtl\d+(?:au|bu|cu|eu)\b",
             re.I,
         )
         return "\n".join(
@@ -1379,17 +1484,49 @@ class DeviceController:
         return "\n".join(
             line for line in (output or "").splitlines() if pattern.search(line))
 
+    def _wifi_interface_hardware(self, ifname):
+        """Identify the current physical parent without reading MACs or serials."""
+        if not IFNAME_PATTERN.fullmatch(ifname):
+            return {"bus": "unknown", "id": "", "driver": ""}
+        try:
+            device = (self.net_root / ifname / "device").resolve(strict=True)
+            driver_path = device / "driver"
+            driver = driver_path.readlink().name if driver_path.is_symlink() else ""
+            for parent in (device, *device.parents):
+                subsystem = parent / "subsystem"
+                bus = subsystem.readlink().name if subsystem.is_symlink() else ""
+                if bus and bus not in {"usb", "pci", "bcma", "ssb"}:
+                    break
+                if bus == "usb" and (parent / "idVendor").is_file():
+                    vendor = (parent / "idVendor").read_text().strip()
+                    product = (parent / "idProduct").read_text().strip()
+                    if re.fullmatch(r"[0-9a-fA-F]{4}:[0-9a-fA-F]{4}", vendor + ":" + product):
+                        return {"bus": "usb", "id": (vendor + ":" + product).lower(), "driver": driver}
+                if bus == "pci":
+                    vendor = (parent / "vendor").read_text().strip()
+                    product = (parent / "device").read_text().strip()
+                    if vendor.startswith("0x"):
+                        vendor = vendor[2:]
+                    if product.startswith("0x"):
+                        product = product[2:]
+                    if re.fullmatch(r"[0-9a-fA-F]{4}:[0-9a-fA-F]{4}", vendor + ":" + product):
+                        return {"bus": "pci", "id": (vendor + ":" + product).lower(), "driver": driver}
+        except (OSError, RuntimeError):
+            pass
+        return {"bus": "unknown", "id": "", "driver": ""}
+
     def wifi_status(self):
         nm_rc, nm_output, nm_error = self._run_c(
             ["nmcli", "-t", "-f", "DEVICE,TYPE,STATE", "device", "status"])
         devices = []
-        for line in nm_output.splitlines():
-            fields = line.split(":", 2)
+        for line in (nm_output if nm_rc == 0 else "").splitlines():
+            fields = split_nmcli_terse(line)
             if len(fields) == 3 and fields[1] == "wifi":
                 devices.append((fields[0], fields[2]))
 
         pci_rc, pci_all, _pci_error = self._run_c(["lspci", "-nnk"])
         usb_rc, usb_all, _usb_error = self._run_c(["lsusb"])
+        tree_rc, usb_tree, _tree_error = self._run_c(["lsusb", "-t"])
         _rfkill_rc, rfkill_output, _rfkill_error = self._run_c(
             [RFKILL, "list", "wifi"])
         _fw_rc, firmware_output, _fw_error = self._run_c([
@@ -1397,7 +1534,7 @@ class DeviceController:
             "firmware.*(failed|missing|not found)|failed to load.*firmware",
             "-n", "8",
         ])
-        return classify_wifi(
+        status = classify_wifi(
             wifi_devices=devices,
             pci_output=self._wireless_pci(pci_all),
             usb_output=self._wireless_usb(usb_all),
@@ -1406,7 +1543,24 @@ class DeviceController:
             network_error=(nm_error if nm_rc != 0 else ""),
             hardware_probes_ok=nm_rc == 0 and pci_rc == 0 and usb_rc == 0,
             suspicious_usb_output=self._suspicious_wireless_usb(usb_all),
+            usb_inventory_output=usb_all if usb_rc == 0 else "",
+            usb_tree_output=usb_tree if tree_rc == 0 else "",
+            usb_module_aliases=current_wifi_usb_aliases() if usb_rc == 0 else {},
         )
+        status["kernel_release"] = os.uname().release
+        status["interfaces"] = []
+        for name, state in devices:
+            hardware = self._wifi_interface_hardware(name)
+            status["interfaces"].append({"name": name, "state": state, **hardware})
+            if hardware["id"]:
+                status["detail"] += "\n无线接口 %s：%s %s（%s）" % (
+                    name, hardware["bus"].upper(), hardware["id"], hardware["driver"] or "驱动未确认")
+        if (status["available"] and "14e4:4359" in pci_all.lower() and status["interfaces"]
+                and all(item["bus"] != "unknown" and item["id"] != "14e4:4359"
+                        for item in status["interfaces"])):
+            status["detail"] += ("\n现有无线接口来自其他设备；尚未发现 BCM43228（14e4:4359）的无线接口。"
+                                 "可保持现有连接，并在应用商店检查适用于该内置网卡的 Debian 官方固件安装器。")
+        return status
 
     def wifi_scan(self):
         command = [
@@ -1458,7 +1612,7 @@ class DeviceController:
         self._write_wifi_scan_cache(networks)
         if not networks:
             status = self.wifi_status()
-            if status["state"] in {"no_hardware", "diagnostic_unavailable"}:
+            if not status["available"]:
                 return {
                     "ok": False,
                     "state": status["state"],
@@ -1536,10 +1690,10 @@ class DeviceController:
             return "E_WIFI_RFKILL", "无线电被禁用，请检查 WLAN 开关或 rfkill。", True
         if ("secret" in normalized or "password" in normalized or
                 "authentication" in normalized):
-            return "E_WIFI_AUTH_REQUIRED", "需要正确的无线网络密码或认证信息。", True
+            return "E_WIFI_AUTH_REQUIRED", "认证失败，请检查密码并重新输入。", True
         if "not found" in normalized or "no network" in normalized:
             return "E_WIFI_NETWORK_GONE", "该无线热点已消失，请重新扫描。", True
-        if "timeout" in normalized:
+        if "timeout" in normalized or "timed out" in normalized:
             return "E_WIFI_TIMEOUT", "连接超时，请靠近热点后重试。", True
         if "permission" in normalized or "not authorized" in normalized:
             return "E_WIFI_PERMISSION", "NetworkManager 拒绝了本次连接请求。", False
@@ -1561,15 +1715,77 @@ class DeviceController:
             "error": "" if ok else "NetworkManager：%s" % reason_text,
         }
 
-    def _wifi_readback_connected(self, ifname):
-        rc, output, _error = self._run_c(
-            ["nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device", "status"])
-        if rc != 0:
+    def saved_wifi_profiles(self):
+        # Connection names are editable and not unique. Keep the UUID for actions.
+        rc, output, _ = self._run_c([
+            "nmcli", "-t", "-f", "UUID,TYPE,DEVICE,AUTOCONNECT,NAME,STATE", "connection", "show"])
+        if rc:
+            return None
+        profiles = []
+        for line in output.splitlines():
+            fields = split_nmcli_terse(line)
+            if len(fields) != 6 or fields[1] not in ("wifi", "802-11-wireless"):
+                continue
+            uuid, _, device, auto, name, state = fields
+            if not re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", uuid):
+                continue
+            # DEVICE may already be assigned during activation after wake.
+            profiles.append({"uuid": uuid, "name": name, "auto": auto == "yes",
+                             "active": device not in ("", "--") and state == "activated",
+                             "pending": state in {"activating", "deactivating"}})
+        return profiles
+
+    def change_wifi_profile(self, profile, action):
+        profiles = self.saved_wifi_profiles()
+        if profiles is None:
+            return "无法读取已保存的网络，请检查 NetworkManager。"
+        if not profiles or profile not in profiles:
+            return "网络配置已变化，请刷新后再试。"
+        uuid = profile["uuid"]
+        commands = {
+            "forget": ["delete", "uuid", uuid],
+            "connect": ["up", "uuid", uuid],
+            "auto": ["modify", "uuid", uuid, "connection.autoconnect",
+                     "no" if profile["auto"] else "yes"],
+        }
+        if action not in commands:
+            return "不支持此操作。"
+        if action == "connect":
+            if profile.get("pending"):
+                return "网络正在切换，请稍后刷新。"
+            rc, radio, _ = self._run_c(["nmcli", "radio", "wifi"])
+            if rc or radio != "enabled":
+                return ("无线网络已关闭，请先开启。" if not rc and radio == "disabled"
+                        else "无法确认无线开关状态，请刷新后再试。")
+        rc, _, _ = self._run_c(
+            ["nmcli", "--wait", "30", "connection"] + commands[action], timeout=35)
+        if rc:
+            if action == "connect":
+                return "重连失败。若密码已更改，请返回可用网络重新输入密码。"
+            return "未能更新已保存的网络，请检查网络管理权限。"
+        updated = self.saved_wifi_profiles()
+        if updated is not None:
+            match = next((item for item in updated if item["uuid"] == uuid), None)
+            if ((action == "forget" and not match) or
+                    (action == "connect" and match and match["active"]) or
+                    (action == "auto" and match and match["auto"] != profile["auto"])):
+                return ""
+        return "操作已提交，尚未确认网络状态，请刷新。"
+
+    def _wifi_readback_connected(self, ifname, ssid, bssid):
+        # A failed attempt can leave the previous connection active on this
+        # interface. Verify the actual AP without triggering another scan.
+        rc, output, _ = self._run_c([
+            "nmcli", "-t", "-f", "IN-USE,BSSID,SSID,DEVICE",
+            "device", "wifi", "list", "ifname", ifname, "--rescan", "no"])
+        if rc:
             return False
         for line in output.splitlines():
             fields = split_nmcli_terse(line)
-            if len(fields) >= 3 and fields[0] == ifname and fields[1] == "wifi":
-                return fields[2].strip().lower() in {"connected", "connected (externally)"}
+            if (len(fields) == 4 and fields[0].lower() in ("*", "yes")
+                    and fields[3] == ifname and fields[2] == ssid
+                    and (not bssid or fields[1].upper() == bssid.upper())):
+                return True
         return False
 
     def _wifi_connect_record(self, ssid, bssid, ifname, password=None, network_id="",
@@ -1598,10 +1814,10 @@ class DeviceController:
             return self._wifi_result(
                 False, "failed", code, text, retryable, ssid=ssid, bssid=bssid,
                 ifname=ifname, network_id=network_id)
-        if verify and not self._wifi_readback_connected(ifname):
+        if verify and not self._wifi_readback_connected(ifname, ssid, bssid):
             return self._wifi_result(
                 False, "verification_pending", "E_WIFI_READBACK_PENDING",
-                "连接请求已提交，但尚未确认指定无线接口已连接。", True,
+                "尚未确认已连接到所选热点，请重新扫描后查看。", True,
                 ssid=ssid, bssid=bssid, ifname=ifname, network_id=network_id)
         return self._wifi_result(
             True, "connected", "OK", "已连接。", False, ssid=ssid, bssid=bssid,
@@ -1694,7 +1910,7 @@ class DeviceController:
             return ""
         return os.path.basename(resolved) if resolved and os.path.exists(resolved) else ""
 
-    def _ethernet_internet(self, ifname, state, carrier, probe=True, dns_servers=()):
+    def _ethernet_internet(self, ifname, state, carrier, probe=True, dns_servers=(), ipv6=False):
         base = {"interface": ifname, "state": "pending", "reason_code": "E_ETHERNET_PENDING",
                 "reason_text": "正在等待有线网络完成配置。",
                 "network_manager": {
@@ -1709,16 +1925,22 @@ class DeviceController:
             base.update(state="offline", reason_code="E_ETHERNET_NOT_CONNECTED",
                         reason_text="网卡尚未通过 NetworkManager 连接。")
             return base
-        route_command = ["ip", "-4", "route", "get", "1.1.1.1", "oif", ifname]
-        route_rc, route_output, _route_error = self._run_c(route_command)
-        if route_rc != 0 or not re.search(r"\bdev\s+%s\b" % re.escape(ifname), route_output):
+        routes = [("-4", "1.1.1.1")]
+        if ipv6:
+            routes.append(("-6", "2606:4700:4700::1111"))
+        for family, destination in routes:
+            route_rc, route_output, _route_error = self._run_c(
+                ["ip", family, "route", "get", destination, "oif", ifname])
+            if route_rc == 0 and re.search(r"\bdev\s+%s(?:\s|$)" % re.escape(ifname), route_output):
+                base["network_manager"]["route_confirmed"] = True
+                break
+        if not base["network_manager"]["route_confirmed"]:
             base.update(reason_code="E_ETHERNET_ROUTE_UNCONFIRMED",
-                        reason_text="未确认到该有线接口的 IPv4 默认路由。")
+                        reason_text="未确认到该有线接口的 IPv4 或 IPv6 联网路由。")
             return base
-        base["network_manager"]["route_confirmed"] = True
         if not probe:
             base.update(reason_code="E_ETHERNET_ROUTE_CONFIRMED",
-                        reason_text="已确认该有线接口路由；未执行互联网探测。")
+                        reason_text="已读取本地路由，尚未验证互联网连接。")
             return base
         if not self._can_run("curl"):
             base.update(reason_code="E_ETHERNET_PROBE_UNAVAILABLE",
@@ -1763,11 +1985,14 @@ class DeviceController:
             detail_command = [
                 "nmcli", "-t", "-f",
                 "GENERAL.DEVICE,GENERAL.STATE,GENERAL.CONNECTION,WIRED-PROPERTIES.CARRIER,"
-                "WIRED-PROPERTIES.SPEED,IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP6.ADDRESS,IP6.GATEWAY",
+                "IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP6.ADDRESS,IP6.GATEWAY,IP6.DNS",
                 "device", "show", ifname,
             ]
-            _detail_rc, detail_output, _detail_error = self._run_c(detail_command)
-            details = self._nmcli_key_values(detail_output)
+            detail_rc, detail_output, _detail_error = self._run_c(detail_command)
+            # SPEED is not a supported nmcli device-show field; sysfs supplies link speed.
+            # A failed query is not proof that the interface lacks addresses or DNS.
+            detail_read_ok = detail_rc == 0
+            details = self._nmcli_key_values(detail_output) if detail_read_ok else {}
             carrier_text = self._net_sysfs_value(ifname, "carrier")
             if carrier_text in {"0", "1"}:
                 carrier = carrier_text == "1"
@@ -1778,18 +2003,23 @@ class DeviceController:
             addresses = [value for key, value in details.items() if key.startswith("IP4.ADDRESS")]
             ipv6_addresses = [value for key, value in details.items() if key.startswith("IP6.ADDRESS")]
             dns = [value for key, value in details.items() if key.startswith("IP4.DNS")]
+            ipv6_dns = [value.replace("\\:", ":") for key, value in details.items()
+                        if key.startswith("IP6.DNS")]
+            ipv6_addresses = [value.replace("\\:", ":") for value in ipv6_addresses]
             devices.append({
                 "ifname": ifname,
                 "state": row["state"],
                 "connection": row["connection"],
                 "carrier": carrier,
-                "speed_mbps": parse_integer(self._net_sysfs_value(ifname, "speed") or
-                                            details.get("WIRED-PROPERTIES.SPEED", "")),
+                "speed_mbps": parse_integer(self._net_sysfs_value(ifname, "speed")),
+                "detail_read_ok": detail_read_ok,
                 "driver": self._net_driver(ifname),
                 "ipv4": {"addresses": addresses, "gateway": details.get("IP4.GATEWAY", ""), "dns": dns},
-                "ipv6": {"addresses": ipv6_addresses, "gateway": details.get("IP6.GATEWAY", "")},
+                "ipv6": {"addresses": ipv6_addresses,
+                         "gateway": details.get("IP6.GATEWAY", "").replace("\\:", ":"), "dns": ipv6_dns},
                 "internet": self._ethernet_internet(
-                    ifname, row["state"], carrier, probe=probe_internet, dns_servers=dns),
+                    ifname, row["state"], carrier, probe=probe_internet,
+                    dns_servers=dns + ipv6_dns, ipv6=bool(ipv6_addresses)),
             })
         return {
             "ok": True, "state": "ready" if devices else "no_ethernet", "devices": devices,
@@ -1900,27 +2130,83 @@ class DeviceController:
 
     @staticmethod
     def _bluetooth_controller(list_output, show_output):
-        pattern = re.compile(r"^Controller\s+([0-9A-F:]+)(?:\s+(.*))?$", re.I | re.M)
-        match = pattern.search(list_output or "") or pattern.search(show_output or "")
+        pattern = re.compile(r"^Controller[ \t]+([0-9A-F:]+)(?:[ \t]+(.*))?$", re.I | re.M)
+        match = pattern.search(show_output or "") or pattern.search(list_output or "")
         present = match is not None
+        ids = {item.group(1).upper() for item in pattern.finditer(list_output or "")}
+        if match:
+            ids.add(match.group(1).upper())
         return {
             "present": present,
+            "count": len(ids),
             "powered": bool(present and re.search(r"^\s*Powered:\s*yes\s*$", show_output or "", re.I | re.M)),
             "id": match.group(1) if match else "",
             "model": (match.group(2) or "").strip() if match else "",
         }
 
+    def paired_bluetooth_devices(self):
+        """Keep paired device names out of general hardware diagnostics."""
+        snapshots = []
+        for kind in ("Paired", "Connected"):
+            rc, output, _ = self._run_c(["bluetoothctl", "devices", kind])
+            if rc:
+                return None
+            devices = {}
+            for line in output.splitlines():
+                parts = line.split(maxsplit=2)
+                if len(parts) >= 2 and parts[0] == "Device" and BSSID_PATTERN.fullmatch(parts[1]):
+                    devices[parts[1].upper()] = parts[2] if len(parts) == 3 else parts[1]
+            snapshots.append(devices)
+        paired, connected = snapshots
+        return [{"address": address, "name": name, "connected": address in connected}
+                for address, name in paired.items()]
+
+    def reconnect_bluetooth(self, address, controller_id):
+        """Only reconnect an explicitly selected peer on the same powered adapter."""
+        if not BSSID_PATTERN.fullmatch(address or "") or not BSSID_PATTERN.fullmatch(controller_id or ""):
+            return "设备信息已失效，请刷新。"
+        status = self.bluetooth_status()
+        if (status["state"] != "ready" or status["controller"]["id"] != controller_id
+                or status["controller"].get("count", 1) != 1):
+            return "蓝牙控制器已变化或不可用，请刷新后再试。"
+
+        def connected():
+            rc, output, _ = self._run_c(["bluetoothctl", "info", address])
+            if rc or not re.match(r"^Device\s+" + re.escape(address) + r"\b", output, re.I):
+                return None
+            fields = dict(re.findall(r"^\s*(Paired|Blocked|Connected):\s*(yes|no)\s*$",
+                                     output, re.M))
+            if fields.get("Paired") != "yes" or fields.get("Blocked") != "no":
+                return None
+            return fields.get("Connected")
+
+        before = connected()
+        if before == "yes":
+            return ""
+        if before != "no":
+            return "无法确认设备仍已配对且未被阻止，请检查蓝牙设备管理器。"
+        rc, _, _ = self._run_c(["bluetoothctl", "connect", address], timeout=25)
+        if connected() == "yes":
+            return ""
+        if rc:
+            return "蓝牙重连失败，请确认设备已开启且在附近。"
+        return "尚未确认蓝牙连接，请稍后刷新。"
+
     def bluetooth_status(self):
         pci_rc, pci_output, _pci_error = self._run_c(["lspci", "-nnk"])
         usb_rc, usb_output, _usb_error = self._run_c(["lsusb"])
+        tree_rc, usb_tree, _tree_error = self._run_c(["lsusb", "-t"])
         _modules_rc, modules_output, _modules_error = self._run_c(["lsmod"])
         _rfkill_rc, rfkill_output, _rfkill_error = self._run_c([RFKILL, "list", "bluetooth"])
         active_rc, active_output, _active_error = self._run_c(
             ["systemctl", "is-active", "bluetooth.service"])
         enabled_rc, enabled_output, _enabled_error = self._run_c(
             ["systemctl", "is-enabled", "bluetooth.service"])
-        _list_rc, list_output, _list_error = self._run_c(["bluetoothctl", "list"])
-        _show_rc, show_output, _show_error = self._run_c(["bluetoothctl", "show"])
+        # A read-only wake probe must not D-Bus activate a stopped BlueZ.
+        list_rc, show_rc, list_output, show_output = 1, 1, "", ""
+        if active_rc == 0 and active_output.strip() == "active":
+            list_rc, list_output, _ = self._run_c(["bluetoothctl", "list"])
+            show_rc, show_output, _ = self._run_c(["bluetoothctl", "show"])
         _firmware_rc, firmware_output, _firmware_error = self._run_c([
             "journalctl", "-k", "-b", "--no-pager", "-g", FIRMWARE_QUERY,
             "-n", "16",
@@ -1931,7 +2217,16 @@ class DeviceController:
         suspected_hardware = self._bluetooth_usb_suspects(usb_output)
         modules = self._bluetooth_modules(modules_output)
         firmware_evidence = self._bluetooth_firmware(firmware_output)
+        usb_evidence = usb_diagnostic_evidence("", "", usb_output if not usb_rc else "",
+                                               usb_tree if not tree_rc else "")
+        known_usb = {item["id"] for item in hardware + suspected_hardware if item["bus"] == "usb"}
+        for item in usb_evidence:
+            if item["id"] not in known_usb and any(driver in BLUETOOTH_MODULES for driver in item["drivers"]):
+                suspected_hardware.append({"bus": "usb", "id": item["id"],
+                                           "model": item["description"] or item["id"]})
+        all_blocked, partially_blocked = radio_rfkill_state(rfkill_output, "Bluetooth")
         rfkill = {
+            "partially_blocked": partially_blocked,
             "soft_blocked": bool(re.search(r"Soft blocked:\s*yes", rfkill_output or "", re.I)),
             "hard_blocked": bool(re.search(r"Hard blocked:\s*yes", rfkill_output or "", re.I)),
         }
@@ -1941,7 +2236,8 @@ class DeviceController:
                 "enabled", "static", "indirect", "generated",
             },
         }
-        controller = self._bluetooth_controller(list_output, show_output)
+        controller = self._bluetooth_controller(
+            list_output if not list_rc else "", show_output if not show_rc else "")
         if controller["present"]:
             hardware.append({
                 "bus": "controller",
@@ -1967,27 +2263,39 @@ class DeviceController:
             title = "未检测到蓝牙硬件"
             detail = "当前设备没有可用的蓝牙 USB、PCI 或控制器记录。"
             action = "none"
-        elif rfkill["soft_blocked"] or rfkill["hard_blocked"]:
+        elif all_blocked:
             state = "rfkill_blocked"
             title = "蓝牙已被禁用"
             detail = "请解除蓝牙的 rfkill 软件或硬件阻止。"
             action = "unblock_rfkill"
-        elif not modules:
+        elif not modules and not controller["present"]:
             state = "driver_missing"
             title = "蓝牙硬件未绑定驱动"
             detail = "未检测到 btusb、btintel、btrtl、btbcm 或 ath3k 驱动模块。"
             action = "install_driver"
-        elif firmware_evidence:
+        elif firmware_evidence and not controller["present"]:
             state = "firmware_missing"
-            title = "蓝牙硬件缺少固件"
-            detail = "；".join(firmware_evidence)
+            title = "蓝牙固件加载失败记录"
+            detail = ("本次开机日志中有蓝牙固件加载失败记录，可能来自已经移除的设备。"
+                      "请核对当前设备和驱动。" + "；".join(firmware_evidence))
             action = "install_firmware"
+        elif not service["active"] and active_output.strip() not in {"inactive", "failed"}:
+            state = "diagnostic_unavailable"
+            title = "蓝牙服务状态暂不可用"
+            detail = "无法确认蓝牙服务状态，请稍后刷新。"
+            action = "retry_diagnostic"
         elif not service["active"]:
             state = "service_stopped"
             title = "蓝牙服务未运行"
             detail = "bluetooth.service 未处于 active 状态。"
             action = "start_service"
-        elif not controller["present"] or not controller["powered"]:
+        elif (list_rc or show_rc or not controller["present"] or
+              not re.search(r"^\s*Powered:\s*(?:yes|no)\s*$", show_output, re.I | re.M)):
+            state = "diagnostic_unavailable"
+            title = "蓝牙控制器尚未就绪"
+            detail = "蓝牙服务已运行，暂时无法确认控制器状态，请稍后刷新。"
+            action = "retry_diagnostic"
+        elif not controller["powered"]:
             state = "controller_off"
             title = "蓝牙控制器已关闭"
             detail = "蓝牙服务已运行，但没有已开启的蓝牙控制器。"
@@ -1998,8 +2306,25 @@ class DeviceController:
             detail = "蓝牙控制器已开启，可以连接设备。"
             action = "none"
 
+        if partially_blocked:
+            detail += "\n部分蓝牙射频被阻止；未阻止的控制器仍可工作。"
+        if controller["count"] > 1:
+            detail += "\n发现多个控制器，当前状态对应默认控制器；请在蓝牙设备管理器选择具体控制器。"
+        bluetooth_ids = {item["id"] for item in hardware + suspected_hardware if item["bus"] == "usb"}
+        for item in usb_evidence:
+            if item["id"] in bluetooth_ids or any(driver in BLUETOOTH_MODULES for driver in item["drivers"]):
+                binding = "、".join(item["drivers"]) or (
+                    "接口驱动未绑定" if item["unbound_interface"] else "接口驱动未确认")
+                detail += "\nUSB 蓝牙设备线索：%s（%s）" % (item["id"], binding)
+        if usb_evidence:
+            unknown = [item["id"] for item in usb_evidence if item["id"] not in bluetooth_ids]
+            if unknown:
+                detail += "\n其他 USB 枚举 ID（类型未确认）：" + "、".join(unknown[:12])
+                if len(unknown) > 12:
+                    detail += "…"
         return {
             "state": state,
+            "usb_diagnostics": usb_evidence,
             "hardware": hardware,
             "suspected_hardware": suspected_hardware,
             "modules": modules,
@@ -2109,6 +2434,7 @@ def build_parser():
     wifi_connect.add_argument("--password-stdin", action="store_true")
     ethernet_status = subparsers.add_parser("ethernet-status")
     ethernet_status.add_argument("--json", action="store_true")
+    ethernet_status.add_argument("--no-internet-probe", action="store_true")
     ethernet_repair = subparsers.add_parser("ethernet-repair")
     ethernet_repair.add_argument("--ifname", required=True)
     ethernet_repair.add_argument("--json", action="store_true")
@@ -2167,7 +2493,7 @@ def main(argv=None, controller=None, stdout=None, stdin=None):
                 "请提供扫描得到的网络标识，或同时提供 SSID 与 BSSID。", False,
                 ifname=args.ifname, network_id=args.network_id or "")
     elif args.action == "ethernet-status":
-        result = controller.ethernet_status()
+        result = controller.ethernet_status(probe_internet=not args.no_internet_probe)
     elif args.action == "ethernet-repair":
         result = controller.ethernet_repair(args.ifname)
     elif args.action == "bluetooth-status":

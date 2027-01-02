@@ -1,0 +1,443 @@
+#!/bin/bash
+# Read back the actual compressed filesystem, not the pre-compression staging tree.
+set -Eeuo pipefail
+[[ -f /.dockerenv && ! -e /package-check && -s /disc/live/filesystem.squashfs ]]
+unsquashfs -no-progress -processors 3 -d /package-check /disc/live/filesystem.squashfs
+root=/package-check
+# The real ISO27 base must retain signed Debian radio packages and their notices.
+python3 -IB tools/iso27/radio_firmware_check.py "$root" > /out/radio-firmware-readback.json
+# Offline signed mode-switch dependencies only. Keep upstream's broad automatic
+# rules disabled until exact Wi-Fi device mode-switch tests and storage checks.
+test -x "$root/usr/sbin/usb_modeswitch"
+test -s "$root/usr/share/usb_modeswitch/configPack.tar.gz"
+test -s "$root/usr/share/doc/usb-modeswitch/copyright"
+test -s "$root/usr/share/doc/usb-modeswitch-data/copyright"
+test "$(readlink "$root/etc/udev/rules.d/40-usb_modeswitch.rules")" = /dev/null
+# These free Debian packages supply exact kernel requests absent from
+# firmware-atheros alone; carry their accompanying notices and source receipts.
+for package in firmware-ath9k-htc firmware-carl9170; do
+    test -s "$root/usr/share/doc/$package/copyright"
+    chroot "$root" dpkg-query -W -f='${db:Status-Status}\n' "$package" | grep -Fxq installed
+done
+for firmware in ath9k_htc/htc_9271-1.4.0.fw ath9k_htc/htc_7010-1.4.0.fw carl9170-1.fw; do
+    test -s "$root/usr/lib/firmware/$firmware" || test -s "$root/usr/lib/firmware/$firmware.xz" || test -s "$root/usr/lib/firmware/$firmware.zst"
+done
+# Compile-only AIC evidence does not authorize distribution or auto-install.
+for package in aic8800-usb-dkms aic8800-firmware aic8800fdrvpackage; do
+    if chroot "$root" dpkg-query -W -f='${db:Status-Status}\n' "$package" 2>/dev/null | grep -Fxq installed; then
+        echo "Unqualified AIC driver/firmware package: $package" >&2
+        exit 1
+    fi
+done
+test -z "$(find "$root/usr/lib/modules" -type f \( -name '*aic8800*.ko*' -o -name 'aic_load_fw.ko*' -o -name 'aic_btusb.ko*' \) -print -quit)"
+if [[ ${MING_BUILD_REF:-} == refs/heads/codex/ming-os-27-0-[23] && ${MING_ISO_PROFILE:-} == release-candidate ]]; then
+    python3 -IB tools/iso27/fingerprint-profile check "$root"
+    cmp tools/iso27/owner/access.py "$root/usr/libexec/ming-owner-access"
+    cmp tools/iso27/owner/ming-local-enrollment.service "$root/usr/lib/systemd/system/ming-local-enrollment.service"
+    cmp desktop/greeter/lightdm27/recovery27.py "$root/usr/lib/ming-os/lightdm27/recovery27.py"
+    grep -Fxq 'auth requisite pam_exec.so quiet /usr/libexec/ming-owner-access pam' "$root/etc/pam.d/ming-deferred"
+    tail -n +3 "$root/etc/pam.d/ming-deferred" | cmp - "$root/etc/pam.d/lightdm-autologin"
+    grep -Fxq 'ExecStart=/usr/libexec/ming-owner-access launch' "$root/etc/systemd/system/lightdm.service.d/45-ming-console.conf"
+    test ! -e "$root/run/ming-private-login/seat.conf"
+    if [[ ${MING_BUILD_REF:-} == refs/heads/codex/ming-os-27-0-3 ]]; then
+        # Trust the release-owned public verifier only. No device binding or network listener.
+        pin="$root/etc/ming-update/scallion-recovery-pin.json"
+        test -f "$pin" && test ! -L "$pin" || exit 69
+        test "$(stat -c '%u:%g:%a:%h' "$pin")" = 0:0:644:1
+        cmp tools/iso27/owner/scallion-recovery-pin.json "$pin"
+        echo "2f005d2e94e277d7f4ccd3938534a8bb7a3b3f64add9555c115c122cb7f31683  $pin" | sha256sum -c -
+        test -L "$root/etc/systemd/system/sockets.target.wants/ming-scallion-recovery.socket"
+        test ! -e "$root/home/.ming-first-run/scallion-recovery-v1.json"
+        test ! -e "$root/run/ming-scallion-recovery.sock"
+        for piece in client root settings transport; do
+            cmp "tools/iso27/owner/scallion_${piece}.py" "$root/usr/libexec/ming-scallion-recovery-${piece}"
+        done
+        for unit in ming-scallion-recovery.socket ming-scallion-recovery@.service; do
+            cmp "tools/iso27/owner/$unit" "$root/usr/lib/systemd/system/$unit"
+        done
+        grep -Fxq 'ConditionPathExists=/etc/ming-update/scallion-recovery-pin.json' "$root/usr/lib/systemd/system/ming-scallion-recovery.socket"
+        chroot "$root" /usr/bin/python3 -IB -c 'import cryptography, qrcode'
+        printf '%s\n' '{"installed":true,"site_pin":true,"pin_sha256":"2f005d2e94e277d7f4ccd3938534a8bb7a3b3f64add9555c115c122cb7f31683","mode":"0644","uid":0,"gid":0,"device_bound":false,"site_verified":false,"physical":false}' > /out/recovery-readback.json
+    fi
+    chroot "$root" /usr/bin/python3 -IB - < tools/iso27/x61_readback.py > /out/x61-readback.json
+fi
+# Metadata from the fully extracted, verified guest image. Never load a
+# driver on the CI host. A PCI alias is not evidence of a working radio.
+chroot "$root" /usr/bin/python3 -IB - > /out/wireless-readback.json <<'WIRELESS'
+from pathlib import Path
+import hashlib,json,re,subprocess
+versions=[p.name for p in Path('/usr/lib/modules').iterdir() if (p/'modules.dep').is_file()]
+kernel,=versions
+def field(module,key):
+    return subprocess.check_output(['/usr/sbin/modinfo','-k',kernel,'-F',key,module],timeout=12).decode().splitlines()
+report={'kernel':kernel,'pci':'14e4:4359','card_present':False,'modules_loaded':False,
+        'rf_scan_tested':False,'connection_tested':False,'modules':{}}
+for name in ('bcma','b43'):
+    file,=field(name,'filename')
+    path=Path(file).resolve(strict=True)
+    assert path.is_file() and Path('/usr/lib/modules',kernel) in path.parents
+    aliases=field(name,'alias')
+    report['modules'][name]={'sha256':hashlib.sha256(path.read_bytes()).hexdigest(),'file':str(path),
+        'pci_4359':[x for x in aliases if 'v000014E4d00004359' in x],
+        'bcma_aliases':[x for x in aliases if x.startswith('bcma:')],
+        'firmware_requests':field(name,'firmware')}
+# Broader USB-family inventory from the actual signed kernel image, not
+# a marketing list. Missing modules/firmware remain explicitly unverified.
+report['usb_family_modules']={}
+for name in ('rtl8xxxu','rtl8192cu','rtw88_8821cu','rtw88_8822bu','rtw88_8822cu',
+             'mt7601u','mt76x0u','mt76x2u','mt7921u','ath9k_htc','carl9170',
+             'brcmfmac','mwifiex_usb','usb8xxx','zd1211rw','rt2800usb'):
+    try:
+        aliases=field(name,'alias')
+        filename,=field(name,'filename')
+        path=Path(filename).resolve(strict=True)
+        assert path.is_file() and Path('/usr/lib/modules',kernel) in path.parents
+        requests=field(name,'firmware')
+        paths={request:any(Path('/usr/lib/firmware',request+suffix).is_file()
+                           for suffix in ('','.xz','.zst')) for request in requests}
+        report['usb_family_modules'][name]={
+            'module_present':True,'sha256':hashlib.sha256(path.read_bytes()).hexdigest(),
+            'usb_aliases':[alias for alias in aliases if alias.startswith('usb:')],
+            'firmware_exact_paths_present':paths,'physical_radio_tested':False}
+    except (subprocess.SubprocessError, FileNotFoundError):
+        report['usb_family_modules'][name]={'module_present':False,'physical_radio_tested':False}
+report['usb_mode_switch']={'signed_debian_packages_expected':True,
+                          'automatic_rule_masked':True,'physical_switch_tested':False,
+                          'aic_driver_included':False,'aic_firmware_included':False}
+report['b43_firmware_files']=len(list(Path('/usr/lib/firmware/b43').glob('*.fw')))
+assert not report['b43_firmware_files']
+catalog=json.loads(Path('/usr/share/ming-os/store/catalog/debian-apt.json').read_bytes())
+item,=[row for row in catalog['applications'] if row.get('app_id')=='firmware-b43-installer']
+assert item['origin']=='debian-contrib' and item['source_package']=='b43-fwcutter' and item['version']=='1:019-14'
+report['optional_installer']={k:item[k] for k in ('app_id','version','origin','source_package')}
+print(json.dumps(report,indent=2))
+WIRELESS
+# A stale/default initramfs would silently give users the wrong boot screen.
+python3 -IB tools/iso27/bootsplash/stage.py "$root" --check
+bash tools/iso27/bootsplash/check-initrd
+cmp tools/iso27/bootsplash/migrate-menu.py "$root/usr/libexec/ming-boot-splash-migrate"
+grep -Fxq 'ExecStartPost=-/usr/bin/systemctl --no-block start ming-boot-splash-migrate.service' "$root/etc/systemd/system/ming-ota-ab-health.service.d/40-ming-bootsplash.conf"
+grep -Fxq 'After=ming-ota-ab-health.service' "$root/etc/systemd/system/ming-boot-splash-migrate.service"
+grep -Fxq 'ExecStart=/usr/libexec/ming-boot-splash-migrate' "$root/etc/systemd/system/ming-boot-splash-migrate.service"
+# Fresh Calamares setup generates explicit entries in 09_ming_os later;
+# verify the compressed root has the ISO27-specific template as well.
+fresh_grub="$root/usr/lib/ming-os/layout27.sh"
+[[ $(grep -Fc 'root=UUID=__MING_ROOT_UUID__ ro quiet splash systemd.show_status=auto' "$fresh_grub") == 2 ]]
+for slot in A B; do
+    grep -Fq "linux /ming-slots/$slot/vmlinuz root=UUID=__MING_ROOT_${slot}_UUID__ ro quiet splash systemd.show_status=auto" "$fresh_grub"
+    grep -Fq "linux /ming-slots/$slot/vmlinuz root=UUID=__MING_ROOT_${slot}_UUID__ ro nosplash systemd.show_status=true" "$fresh_grub"
+done
+# Legacy type-2 runtimes load FUSE 2 dynamically. Retain the FUSE 3
+# helper and verify that both ABIs really load in the compressed root.
+test -x "$root/usr/bin/fusermount3"
+chroot "$root" /usr/bin/python3 -IB -c 'import ctypes; ctypes.CDLL("libfuse.so.2"); ctypes.CDLL("libfuse3.so.4")'
+# Required by the reviewed Linux office post-installation checks even
+# though the vendor does not list all the command providers in Depends.
+for utility in file hexdump readelf; do
+    test -x "$root/usr/bin/$utility"
+    chroot "$root" "/usr/bin/$utility" --version >/dev/null
+done
+if [[ ${MING_ISO_PROFILE:-vm-test} == beta-candidate || ${MING_ISO_PROFILE:-vm-test} == release-candidate ]]; then
+    python3 -IB tools/iso27/beta_profile.py readback
+fi
+[[ $(cat "$root/etc/ming-version") == "$(cat tools/iso27/version)" ]]
+# Reject a stale copy in either the Settings library or the CLI used to connect.
+cmp assets/ming-device-control.py "$root/usr/local/bin/ming-device-control"
+cmp assets/ming-device-control.py "$root/usr/local/lib/ming-os/ming-device-control.py"
+cmp tools/iso27/live-init "$root/usr/local/sbin/ming-live-init"
+! grep -qs '"lock_timeout":0' "$root/etc/skel/.config/ming/settings.json" || exit 1
+cmp tools/iso27/drive-policy.py "$root/usr/lib/ming-os/drive-policy.py"
+test -s "$root/usr/lib/x86_64-linux-gnu/calamares/modules/ming-boot-preflight/main.py"
+if [[ ${MING_ISO_PROFILE:-vm-test} == release-candidate ]]; then
+    version=$(cat tools/iso27/version)
+    grep -Fxq "VERSION_ID=\"$version\"" "$root/etc/os-release"
+    for key in version shortVersion; do
+        grep -Fxq "    $key: \"$version\"" "$root/etc/calamares/branding/ming/branding.desc"
+    done
+    cmp tools/iso27/signed_install.py "$root/usr/lib/ming-os/signed_install.py"
+    dir="$root/etc/calamares/modules"
+    grep -Fxq 'installEFIFallback: false' "$dir/bootloader.conf"
+    grep -Fxq 'efiBootloaderId: "Ming_OS"' "$dir/bootloader.conf"
+    grep -Fxq 'stage: before' "$dir/ming-boot-check.conf"
+    grep -Fxq 'stage: after' "$dir/ming-boot-finish.conf"
+    grep -Fxq 'signedChain: true' "$dir/ming-boot-check.conf"
+    grep -Fxq 'signedChain: true' "$dir/ming-boot-finish.conf"
+    grep -Fxq '  - ming-boot-preflight@ming-boot-finish' "$root/etc/calamares/settings.conf"
+fi
+grep -Fq 'drive-policy.py "$disk"' "$root/usr/local/sbin/ming-fix-partition-types"
+grep -Fq 'modules-search: [ /usr/local/lib/ming-os/calamares, local,' "$root/etc/calamares/settings.conf"
+partition="$root/usr/local/lib/ming-os/calamares/partition"
+grep -aFq mingWriteDevices "$partition/libcalamares_viewmodule_partition.so"
+cmp "$partition/module.desc" "$root/usr/lib/x86_64-linux-gnu/calamares/modules/partition/module.desc"
+cmp tools/iso27/login-preflight.py "$root/usr/lib/x86_64-linux-gnu/calamares/modules/ming-login-preflight/main.py"
+grep -Fq 'qproperty-checkable: false' "$root/etc/calamares/branding/ming/stylesheet.qss"
+grep -Fxq 'doAutologin: false' "$root/etc/calamares/modules/users.conf"
+for unit in publisher27 publisher_catalog27 publisher_ui27 flatpak27 portable_ui27 portable_store27; do
+    cmp "apps/ming-compat/$unit.py" "$root/usr/local/lib/ming-os/ming-compat/$unit.py"
+done
+cmp apps/ming-compat/center.py "$root/usr/local/lib/ming-os/ming-compat/center.py"
+cmp apps/ming-compat/packages.py "$root/usr/local/lib/ming-os/ming-compat/packages.py"
+cmp apps/ming-compat/ming-open-package.desktop "$root/usr/share/applications/ming-open-package.desktop"
+cmp assets/ming_appimage_storage.py "$root/usr/local/lib/ming-os/ming_appimage_storage.py"
+cmp assets/ming-appimage-installer.py "$root/usr/local/bin/ming-appimage-installer"
+cmp assets/ming-wine-installer.py "$root/usr/local/bin/ming-wine-installer"
+for module in ming_sca ming_beta ming_beta_manifest; do
+    cmp "system/ming-ai/$module.py" "$root/usr/local/lib/ming-os/$module.py"
+    cmp "system/ming-ai/$module.py" "$root/usr/lib/ming-os/$module.py"
+done
+cmp system/ming-ai/ming-beta-stage "$root/usr/local/sbin/ming-beta-stage"
+cmp system/ming-ai/org.mingos.beta-stage.policy "$root/usr/share/polkit-1/actions/org.mingos.beta-stage.policy"
+test -x "$root/usr/bin/aria2c"
+for part in mirrors import torrent; do
+    cmp "assets/ming_ota_$part.py" "$root/usr/lib/ming-os/ming_ota_$part.py"
+done
+cmp apps/ming-updates/beta.py "$root/usr/local/lib/ming-os/ming-updates/beta.py"
+cmp assets/ming-package-installer.py "$root/usr/local/sbin/ming-package-installer"
+cmp assets/ming-store-control.py "$root/usr/local/sbin/ming-store-control"
+cmp assets/ming_apt_plan.py "$root/usr/local/lib/ming-os/ming_apt_plan.py"
+cmp assets/ming_market27.py "$root/usr/local/lib/ming-os/ming_market27.py"
+cmp assets/ming_wps_handoff.py "$root/usr/local/lib/ming-os/ming_wps_handoff.py"
+cmp assets/ming_install_review.py "$root/usr/local/lib/ming-os/ming_install_review.py"
+cmp assets/ming_wps_maintenance.py "$root/usr/local/lib/ming-os/ming_wps_maintenance.py"
+for guarded in systemd-run getfacl setfacl; do test -x "$root/usr/bin/$guarded"; done
+offline="$root/usr/local/lib/ming-os/apt-file-methods"
+test "$(find "$offline" -mindepth 1 -maxdepth 1 | wc -l)" = 2
+for method in file copy; do
+    test "$(readlink "$offline/$method")" = "/usr/lib/apt/methods/$method"
+    test -x "$root/usr/lib/apt/methods/$method"
+done
+cmp assets/ming-files.py "$root/usr/local/bin/ming-files"
+cmp assets/ming-store.py "$root/usr/local/bin/ming-store"
+cmp tools/iso27/tested-apps.json "$root/usr/share/doc/ming-os/software-validation.json"
+cmp tools/iso27/feedback-apps2702.json "$root/usr/share/doc/ming-os/software-feedback-validation.json"
+python3 -IB - "$root" <<'CHECK_CATALOG'
+from pathlib import Path
+import json,runpy,sys
+project = runpy.run_path("tools/iso27/reviewed-catalog.py")["project"]
+review = json.loads(Path("tools/iso27/tested-apps.json").read_bytes())
+original = json.loads(Path("assets/ming-store-catalog/debian-apt.json").read_bytes())
+target = Path(sys.argv[1]) / "usr/share/ming-os/store/catalog/debian-apt.json"
+feedback = json.loads(Path("tools/iso27/feedback-apps2702.json").read_bytes())
+assert project(original,review,feedback)==json.loads(target.read_bytes())
+CHECK_CATALOG
+# Check both the bytes in the package and the exact allowed app resource.
+cmp apps/ming-agent/app-chat/assets/tea-hills.svg "$root/usr/lib/ming-tea/app-chat/assets/tea-hills.svg"
+grep -Fq "['/assets/tea-hills.svg', 'image/svg+xml']" "$root/usr/lib/ming-tea/app-chat/main.mjs"
+cmp apps/ming-music/ming/main.cjs "$root/usr/share/ming-music/main.cjs"
+for item in sources.cjs jellyfin.cjs library.cjs player.mjs player.css preload.cjs package.json; do
+    cmp "apps/ming-music/ming/$item" "$root/usr/share/ming-music/$item"
+done
+test ! -e "$root/usr/share/ming-music/test"
+cmp apps/ming-music/ming/ming-music.svg "$root/usr/share/icons/hicolor/scalable/apps/ming-music.svg"
+cmp apps/ming-music/ming/NOTICE "$root/usr/share/doc/ming-music/NOTICE"
+cmp apps/papyrus/workbench/documents.py "$root/usr/share/ming-papyrus/workbench/documents.py"
+cmp apps/papyrus/workbench/readback.py "$root/usr/share/ming-papyrus/workbench/readback.py"
+cmp desktop/greeter/lightdm27/ming-lightdm-greeter "$root/usr/libexec/ming-lightdm-greeter"
+cmp desktop/greeter/lightdm27/software_display.py "$root/usr/lib/ming-os/lightdm27/software_display.py"
+cmp tools/iso27/ming-live-install "$root/usr/local/sbin/ming-live-install"
+cmp apps/ming-recorder/main.py "$root/usr/local/lib/ming-os/ming-recorder/main.py"
+cmp apps/ming-recorder/lib/encoder.py "$root/usr/local/lib/ming-os/ming-recorder/lib/encoder.py"
+cmp apps/ming-recorder/lib/timeline.py "$root/usr/local/lib/ming-os/ming-recorder/lib/timeline.py"
+cmp apps/ming-recorder/lib/capture.py "$root/usr/local/lib/ming-os/ming-recorder/lib/capture.py"
+cmp apps/ming-browser/storage-launch.py "$root/usr/local/bin/ming-firefox"
+cmp apps/ming-browser/storage-prefs.js "$root/usr/lib/firefox-esr/defaults/pref/ming-storage.js"
+cmp apps/ming-browser/ming-storage.cfg "$root/usr/lib/firefox-esr/ming-storage.cfg"
+cmp assets/ming-storage-plan.py "$root/usr/local/bin/ming-storage-plan"
+cmp assets/ming_storage_routes.py "$root/usr/local/lib/ming-os/ming_storage_routes.py"
+cmp assets/ming_storage_disks.py "$root/usr/local/lib/ming-os/ming_storage_disks.py"
+test -x "$root/usr/local/bin/ming-storage-plan"
+cmp assets/ming-storage27.py "$root/usr/local/lib/ming-os/ming-storage27.py"
+# Verify the active settings, lightweight task view and one-shot clients
+# after packaging, including both Deb and session-owned copies.
+cmp assets/ming-settings.py "$root/usr/local/bin/ming-settings"
+cmp assets/ming-printer-status.py "$root/usr/local/bin/ming-printer-status"
+python3 -IB tools/iso27/printer-profile --check "$root"
+cmp tools/iso27/ming-install "$root/usr/local/bin/ming-install"
+cmp tools/iso27/owner/install "$root/usr/libexec/ming-owner-install"
+cmp tools/iso27/owner/owner.py "$root/usr/libexec/ming-owner-init"
+cmp desktop/greeter/lightdm27/touch27.py "$root/usr/lib/ming-os/lightdm27/touch27.py"
+for item in notify_center27 notifications notify_model dock_hover27; do
+    cmp "desktop/shell/ming_shell/$item.py" "$root/usr/lib/ming-os/ming_shell/$item.py"
+done
+cmp tools/iso27/owner/view.py "$root/usr/libexec/ming-owner-view"
+cmp tools/iso27/owner/ming-owner-setup.service "$root/usr/lib/systemd/system/ming-owner-setup.service"
+for path in /etc/ming-update/owner-{pending,claimed}.json /etc/systemd/system/graphical.target.wants/ming-owner-setup.service; do
+    [[ ! -e $root$path && ! -L $root$path ]]
+done
+for path in /usr/lib/xorg/Xorg /usr/bin/{setpriv,xdpyinfo,xauth,loginctl} /usr/sbin/{useradd,chpasswd}; do
+    test -x "$root$path"
+done
+cmp "$root/usr/lib/ming-os/calamares-manual.conf" "$root/etc/calamares/settings.conf"
+grep -Fxq '  - shellprocess@ming-owner' "$root/usr/lib/ming-os/calamares-guided.conf"
+! grep -Fxq '  - users' "$root/usr/lib/ming-os/calamares-guided.conf" || exit 1
+cmp assets/ming_install27.py "$root/usr/local/lib/ming-os/ming_install27.py"
+grep -Fq 'GLib.set_prgname("ming-install")' "$root/usr/local/bin/ming-install"
+cmp assets/ming-hardware-status.py "$root/usr/local/bin/ming-hardware-status"
+readelf -d "$root/usr/bin/ming-wm" | grep -F 'libxcb-res.so.0' > /dev/null
+test -s "$root/usr/lib/x86_64-linux-gnu/libxcb-res.so.0"
+test ! -e "$root/usr/bin/agent-focus-fixture"
+grep -aFq 'MING_UI_RENDER_MODE'  "$root/usr/bin/ming-session"
+for item in app_gtk shell_model tasks27 window_preview menus27 launcher_model taskbar27 catalog27 web_launch27 tray27 tray27_bus tray27_gtk levels27 sounds27 sound_events27 layout27 desktop_grid desktop_grid_gtk install_shortcuts install_layout27 notification_settings27; do
+    cmp "desktop/shell/ming_shell/$item.py" "$root/usr/lib/ming-os/ming_shell/$item.py"
+done
+for cue in login notify warning volume test screenshot storage-ready storage-ejected task-complete; do
+    path="$root/usr/share/sounds/ming/$cue.wav"
+    test ! -L "$path" && test "$(stat -c '%u:%g:%a' "$path")" = 0:0:644 || exit 1
+    cmp "assets/sounds27/$cue.wav" "$path"
+done
+cmp assets/sounds27/README.md "$root/usr/share/doc/ming-os/sound-assets.md"
+for item in shell night; do
+    cmp "desktop/shell/ming_shell/art27/$item.css" "$root/usr/lib/ming-os/ming_shell/art27/$item.css"
+done
+for item in ming_levels27 ming_datetime27 ming_energy27; do
+    cmp "assets/$item.py" "$root/usr/local/lib/ming-os/$item.py"
+done
+cmp assets/ming_time27.py "$root/usr/local/sbin/ming-time-sync"
+cmp tools/iso27/document-portal-stop.conf "$root/etc/systemd/user/xdg-document-portal.service.d/50-ming-stop.conf"
+test -x "$root/usr/libexec/xdg-document-portal"
+grep -Fxq 'BusName=org.freedesktop.portal.Documents' "$root/usr/lib/systemd/user/xdg-document-portal.service"
+for item in ming-search/broker.py ming-search/main.py ming-search/ming_search.py ming-reader/summary.py ming-tools/assistant.py; do
+    cmp "apps/$item" "$root/usr/local/lib/ming-os/$item"
+done
+for item in ming-ai ming_sca.py; do
+    cmp "system/ming-ai/$item" "$root/usr/local/lib/ming-os/$item"
+    cmp "system/ming-ai/$item" "$root/usr/lib/ming-os/$item"
+done
+for path in bin lib/ming-os; do
+    cmp assets/ming_sca_settings.py "$root/usr/local/$path/ming_sca_settings.py"
+done
+for name in ming-search ming-reader; do
+    [[ $(chroot "$root" dpkg-query -W -f='${Version}' "$name") == "$(cat "apps/$name/VERSION")" ]]
+done
+cmp assets/ming-ota-ab.py "$root/usr/local/sbin/ming-ota-ab"
+cmp config/security/ming-owned-firewall.service "$root/etc/systemd/system/ming-owned-firewall.service"
+test -L "$root/etc/systemd/system/multi-user.target.wants/ming-owned-firewall.service"
+test -L "$root/etc/systemd/system/multi-user.target.wants/ming-ota-ab-public-status.service"
+grep -Fxq 'ExecStart=/usr/local/sbin/ming-ota-ab publish-status' "$root/etc/systemd/system/ming-ota-ab-public-status.service"
+grep -Fxq 'RuntimeDirectoryMode=0755' "$root/etc/systemd/system/ming-ota-ab-public-status.service"
+grep -Fxq 'RemainAfterExit=yes' "$root/etc/systemd/system/ming-ota-ab-public-status.service"
+cp /etc/resolv.conf "$root/etc/resolv.conf"
+printf '#!/bin/sh\nexit 101\n' >"$root/usr/sbin/policy-rc.d"
+chmod 755 "$root/usr/sbin/policy-rc.d"
+for device in null zero random urandom; do
+    test -c "$root/dev/$device" || cp -a "/dev/$device" "$root/dev/$device"
+done
+mount -t proc proc "$root/proc"
+mkdir -p "$root/run/user"
+mount -t tmpfs -o size=2M tmpfs "$root/run/user"
+trap 'umount /package-check/run/user /package-check/proc' EXIT
+if [[ ${MING_BUILD_REF:-} == refs/heads/codex/ming-os-27-0-[23] && ${MING_ISO_PROFILE:-} == release-candidate ]]; then
+    # Check only the extracted copy. No installer, boot drive or real payload is involved.
+    (
+        set -e
+        cache="$root/var/lib/ming-update"
+        test ! -L "$cache"
+        mkdir -p "$cache"
+        mount -t tmpfs -o nodev,nosuid,noexec,size=2M tmpfs "$cache"
+        trap 'umount "$cache"' EXIT
+        chroot "$root" /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C.UTF-8 \
+            /usr/bin/python3 -IB - --extracted-root-only < tools/qa/signedab2702/receipt.py > /out/offline-status-readback.json
+    )
+fi
+# The private accessibility test and keyboard controls use the packaged bridge.
+chroot "$root" /usr/bin/python3 -IB -c 'import gi; gi.require_version("Atspi","2.0"); from gi.repository import Atspi; assert hasattr(Atspi.Accessible, "get_process_id")'
+# A read-only check on the shipped APT metadata, before any test install.
+chroot "$root" /usr/bin/env LC_ALL=C.UTF-8 /usr/bin/python3 -IB - \
+    < tools/qa/image_indexes27.py > /out/index-check.json
+jq -e '.installed > 0 and .security_candidates == 0' /out/index-check.json
+chroot "$root" /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=zh_CN.UTF-8 DEBIAN_FRONTEND=noninteractive python3 - <<'PY' | tee /out/package-check.json
+import json, os, pathlib, runpy, subprocess, shutil, time, pwd, secrets
+
+def run(*args):
+    p = subprocess.run(args, stdout=subprocess.PIPE, universal_newlines=True, timeout=240)
+    if p.returncode and args[:2]==('ming-authorized-action','package'):
+        try:
+            reply = json.loads(p.stdout)
+            print("Package smoke result", {key:reply.get(key) for key in ('state','error_code','error')},
+                  file=__import__('sys').stderr)
+        except (TypeError,ValueError):
+            pass
+    p.check_returncode()
+    return p.stdout.strip()
+
+for cmd in ('ming-tools','ming-media-assist','ming-search','ming-updates','ming-care','ming-monitor','ming-backup',
+            'ming-reader','ming-share','ming-mirrors','ming-compat','ming-open-package','ming-appimage-installer','ming-wine-installer','msiinfo','bsdtar','rpm','flatpak','clamscan','ming-checksum','ming-tea','ming-music','papyrus-workbench','ming-input-control','gnome-disks',
+            'simple-scan','vainfo','scrot','ffmpeg','nmcli', 'nm-connection-editor', 'lxpolkit', 'pkexec', 'gtk-update-icon-cache',
+            'ming-radio-repair', 'ming-network-repair', 'ming-package-installer', 'ming-store-control'):
+    if not shutil.which(cmd):
+        raise SystemExit('missing program: ' + cmd)
+for app in ('ming-notes','ming-calendar','ming-video','ming-print','ming-photos','ming-archive','ming-media-assist','ming-reader','ming-share','ming-search','ming-updates','ming-care','ming-monitor','ming-backup','ming-compat','ming-open-package','ming-tea','ming-music','ming-checksum','ming-recorder','ming-calculator','papyrus-workbench','ming-local-deb'):
+    run('desktop-file-validate','/usr/share/applications/'+app+'.desktop')
+assert json.loads(run('ming-input-control','status','--json'))
+feedback = runpy.run_path('/usr/local/bin/ming-feedback')
+assert feedback['delivery_enabled']()
+assert feedback['system_version']() == pathlib.Path('/etc/ming-version').read_text().strip()
+try:
+    feedback['submit'](feedback['new_draft'](), transport=lambda _: (_ for _ in ()).throw(AssertionError()))
+except PermissionError:
+    pass
+else:
+    raise AssertionError('feedback was not gated by explicit consent')
+assert 'TimeoutStopSec=4s' in pathlib.Path(
+    '/etc/systemd/user/mpris-proxy.service.d/50-ming-stop.conf').read_text()
+portal = pathlib.Path('/etc/systemd/user/xdg-document-portal.service.d/50-ming-stop.conf')
+assert [s for s in portal.read_text().splitlines() if s and not s.startswith('#')] == [
+    '[Service]', 'TimeoutStopSec=5s']
+assert pathlib.Path('/usr/share/calamares/lang/calamares_zh_CN.qm').stat().st_size > 32000
+assert '将清空磁盘' in pathlib.Path('/usr/share/calamares/lang/calamares_zh_CN.ts').read_text()
+catalog=json.loads(pathlib.Path('/usr/share/ming-os/store/catalog/debian-apt.json').read_text())
+apps={item['package_name'] for item in catalog['applications'] if item.get('origin')=='ming-local'}
+assert len(apps)==13 and 'ming-music' in apps
+for app in sorted(apps):
+    assert 'file:/usr/share/ming-os/packages' in run('apt-cache','policy',app), app
+run('ming-updates','--local')
+core = runpy.run_path('/usr/local/lib/ming-os/ming-store-core.py')
+provider = core['DebianAptProvider'](catalog_root='/usr/share/ming-os/store/catalog')
+# No apt update here. Only the indexes delivered in the ISO may be used.
+info = provider.resolve('git')
+assert not provider.installed_state('git')['installed']
+folder = pathlib.Path('/tmp/ming-check')
+folder.mkdir()
+os.chown(folder,pwd.getpwnam('_apt').pw_uid,0)
+os.chdir(folder)
+run('apt-get', '-o', 'Acquire::Retries=3', 'download', info['apt_target'])
+deb, = folder.glob('git_*.deb')
+local = folder / '软件 安装测试.deb'
+deb.rename(local)
+meta = json.loads(run('ming-package-installer', 'inspect', str(local), '--json'))
+assert meta['ok'] and meta['package'] == 'git' and meta['version'] == info['resolved_version']
+result = json.loads(run('ming-authorized-action', 'package', 'install', str(local)))
+assert result['ok'] and result['version'] == meta['version'], result.get('state')
+state = provider.installed_state('git')
+assert state['installed'] and state['version'] == info['resolved_version']
+program = run('git', '--version')
+# Exercise the installed transaction code on a separate runtime tmpfs.
+# This fixture starts at the post-authorization boundary, with no login data.
+control = runpy.run_path('/usr/local/sbin/ming-store-control')['StoreControl']()
+user = pwd.getpwnam('nobody')
+uid = user.pw_uid
+assert os.stat('/run/user').st_dev != os.stat('/run').st_dev
+folder = pathlib.Path('/run/user')
+for name in (str(uid), 'ming-os', 'store', 'requests'):
+    folder /= name
+    folder.mkdir(mode=0o700)
+    os.chown(folder, uid, user.pw_gid)
+def transaction(action):
+    key = secrets.token_hex(16)
+    path = folder / (key + '.json')
+    path.write_text(json.dumps(dict(schema=core['TRANSACTION_SCHEMA'], request_id=key, uid=uid,
+                        action=action, provider='debian-apt', app_id='git',
+                        expected_version=state['version'], created_at=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()))))
+    path.chmod(0o600)
+    os.chown(path, uid, user.pw_gid)
+    with control._claim_request(uid, key):
+        reply = control._execute_request(uid, user, action, key)
+    assert reply['ok'] and reply['state'] == 'succeeded' and not path.exists(), reply
+    return reply['state']
+operations = [transaction('remove'), transaction('install'), transaction('remove')]
+assert not provider.installed_state('git')['installed'] and not shutil.which('git')
+assert not run('dpkg', '--audit')
+print(json.dumps(dict(provider='debian-apt', target=info['apt_target'], locale='zh_CN.UTF-8',
+                      installed=state, launch=program, removed=True, authorization='isolated-root',
+                      store_operations=operations, source='squashfs', index_refresh=False), sort_keys=True))
+PY

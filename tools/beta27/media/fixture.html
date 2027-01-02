@@ -1,0 +1,48 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>H.264 + AAC</title>
+<button id="start" disabled>Play generated test pattern</button>
+<br><video width="960" height="540" controls></video>
+<script>
+"use strict";
+const video = document.querySelector("video");
+const button = document.querySelector("button");
+const media = new MediaSource();
+function fail() { button.dataset.failed = "1"; }
+media.addEventListener("sourceopen", () => {
+  try {
+    const buffer = media.addSourceBuffer('video/mp4; codecs="avc1.42C028, mp4a.40.2"');
+    buffer.addEventListener("error", fail);
+    buffer.addEventListener("updateend", () => {
+      media.endOfStream();
+      button.disabled = false;
+    }, {once: true});
+    buffer.appendBuffer(Uint8Array.from(atob("TEST_FRAGMENT"), c => c.charCodeAt(0)));
+  } catch { fail(); }
+}, {once: true});
+video.src = URL.createObjectURL(media);
+// Only this self-generated page measures a signal. Never run Web Audio on the live site.
+button.onclick = async () => {
+  try {
+    button.disabled = true;
+    const clock = performance.now();
+    const ctx = new AudioContext();
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 2048;
+    ctx.createMediaElementSource(video).connect(analyser).connect(ctx.destination);
+    const bins = new Uint8Array(analyser.frequencyBinCount);
+    const target = Math.round(1000 * analyser.fftSize / ctx.sampleRate);
+    video.requestVideoFrameCallback(() => {
+      button.dataset.first = String(Math.round(performance.now() - clock));
+    });
+    await Promise.all([ctx.resume(), video.play()]);
+    let hits = 0;
+    const check = setInterval(() => {
+      analyser.getByteFrequencyData(bins);
+      if (Math.abs(bins.indexOf(Math.max(...bins)) - target) <= 1 && bins[target] > 80)
+        button.dataset.hits = String(++hits);
+      if (video.ended || video.error) clearInterval(check);
+    }, 250);
+  } catch { fail(); }
+};
+</script>

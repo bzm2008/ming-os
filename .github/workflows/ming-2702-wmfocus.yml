@@ -1,0 +1,95 @@
+name: Ming 27.0.2 Qt modal keyboard focus
+on:
+  push:
+    branches: [codex/ming-os-27-0-2]
+    paths: ['tools/qa/wmfocus2702/request']
+permissions:
+  contents: read
+jobs:
+  focus:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-0-2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    container: debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f
+    steps:
+      - name: Disposable build and X11 host
+        run: |
+          set -eu
+          test -f /.dockerenv
+          apt-get -qq update
+          DEBIAN_FRONTEND=noninteractive apt-get -yqq install --no-install-recommends \
+            ca-certificates git build-essential meson ninja-build pkg-config libcmocka-dev \
+            libxcb1-dev libxcb-res0-dev libxcb-randr0-dev libxcb-render0-dev libxcb-composite0-dev \
+            libxcb-damage0-dev libxcb-xfixes0-dev libfreetype-dev libfontconfig-dev libsystemd-dev \
+            libx11-dev libxkbcommon-dev libpam0g-dev libaudit-dev libcap-ng-dev libselinux1-dev \
+            libcairo2-dev libpango1.0-dev libgtk-4-dev libadwaita-1-dev python3-gi python3-gi-cairo \
+            python3-xlib xauth xvfb x11-utils dbus-x11 xdotool fonts-dejavu-core \
+            desktop-file-utils procps python3-pyqt6 qt6-qpa-plugins libxcb-cursor0
+          useradd -m -s /bin/bash mingci
+          install -d -m755 /tmp/focus-evidence
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            desktop
+            tools/qa/wmfocus2702
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: 5669ed59e2f33d0004cc076e3dfb1892e824be9c
+          path: baseline2701
+          sparse-checkout: desktop
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: ede7ea1ac37ca121fb6a4035925d08bd8fd1b7a1
+          path: early2702
+          sparse-checkout: desktop
+      - name: Build shipping baseline and current WM and run original unit suite
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(wc -l < tools/qa/wmfocus2702/request)" = 1
+          grep -Exq 'focus-[0-9]{2}' tools/qa/wmfocus2702/request
+          baseline=5669ed59e2f33d0004cc076e3dfb1892e824be9c
+          repo() { git -c safe.directory="$PWD" "$@"; }
+          test "$(repo rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -c safe.directory="$PWD/baseline2701" -C baseline2701 rev-parse HEAD)" = "$baseline"
+          echo '34232a1c8d417f7ee89877e9fec79a3adf784053969989f432e8dec87efc7d0f  baseline2701/desktop/wm/src/wm.c' | sha256sum -c -
+          meson setup /tmp/before baseline2701/desktop --prefix=/usr --libdir=lib -Dtests=true
+          early=ede7ea1ac37ca121fb6a4035925d08bd8fd1b7a1
+          test "$(git -c safe.directory="$PWD/early2702" -C early2702 rev-parse HEAD)" = "$early"
+          echo '14ebbb0970236b214d86a818d898937a8106c8c2288f72ad5183df11ac825e9b  early2702/desktop/wm/src/agent-focus.c' | sha256sum -c -
+          meson setup /tmp/early early2702/desktop --prefix=/usr --libdir=lib -Dtests=true
+          ninja -C /tmp/early wm/ming-wm
+          meson setup /tmp/after desktop --prefix=/usr --libdir=lib -Dtests=true
+          ninja -C /tmp/before wm/ming-wm
+          ninja -C /tmp/after wm/ming-wm wm/tests/agent-focus-fixture
+          { echo "$baseline $early $GITHUB_SHA"; sha256sum /tmp/{before,early,after}/wm/ming-wm; } > /tmp/focus-evidence/versions.txt
+          meson test -C /tmp/after --suite wm --print-errorlogs | tee /tmp/focus-evidence/unit.txt
+      - name: Real X11 Qt modal and grab controls on fresh private Xvfb instances
+        shell: bash
+        run: |
+          set -euo pipefail
+          failed=0
+          check_focus() {
+            name=$1
+            shift
+            runuser -u mingci -- env -i HOME=/home/mingci PATH=/usr/bin:/bin LANG=C.UTF-8 \
+              timeout 90s python3 -IB "$@" 2>&1 | tee "/tmp/focus-evidence/$name.txt" || failed=1
+          }
+          check_focus baseline desktop/wm/tests/qt-focus2702.py /tmp/before/wm/ming-wm baseline
+          check_focus patched desktop/wm/tests/qt-focus2702.py /tmp/after/wm/ming-wm patched
+          check_focus combo-baseline desktop/wm/tests/qt-focus2702.py /tmp/before/wm/ming-wm combo-baseline
+          check_focus combo-early desktop/wm/tests/qt-focus2702.py /tmp/early/wm/ming-wm combo-early
+          check_focus combo-patched desktop/wm/tests/qt-focus2702.py /tmp/after/wm/ming-wm combo-patched
+          check_focus focus desktop/wm/tests/focus27.py /tmp/after/wm/ming-wm
+          check_focus agent desktop/wm/tests/agent-focus27.py /tmp/after/wm/ming-wm
+          test "$failed" = 0
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ming2702-wmfocus
+          path: /tmp/focus-evidence/
+          if-no-files-found: warn
+          retention-days: 14

@@ -1,0 +1,820 @@
+{
+  "schema": "ming.catalog.productivity-publisher-review.v1",
+  "review_date": "2026-12-29",
+  "scope": "国内用户常见的桌面开发、办公、教学与记录软件。仅核查发布元数据、适用性和既有目录，未下载完整程序、执行安装、账号登录、激活、模型调用或接受商业协议。高频使用仅按实际日常场景选型，不宣称市场占有率或国内厂商品牌。",
+  "deduplication": "C04 vendor, Debian, wine, Ming and featured checked at 840c035ac465630abb3e45ed395cd2292239c8bb; 12 existing Spark categories 999 entries reviewed by package/name. All same-brand existing listings are improvements only. Current unified DEP-11 identity checks pending.",
+  "source_integrity": "APT metadata not cryptographically authenticated here because no gpg/gpgv on host; verified compressed Packages SHA256 and byte length against public InRelease SHA256 section, recorded exact package digests and HEAD lengths. Official GH asset metadata digest pins current public publisher asset but is not per-package GPG signature. Publisher SHA sidecars record exact content identity, not independent signature. All actual package install/lifecycle pending.",
+  "applications": [
+    {
+      "app_id": "esearch",
+      "name": "eSearch",
+      "use_case": "中文本地截图、OCR、屏幕识别",
+      "publisher_sources": [
+        "https://github.com/xushengfeng/eSearch",
+        "https://github.com/xushengfeng/eSearch/releases"
+      ],
+      "existing_spark_packages": [],
+      "existing_c04_entries": [],
+      "formats": [
+        "deb"
+      ],
+      "status": "official-github-two-versions",
+      "deduplication_status": "existing-community-static-lead; reviewed public snapshots had no matching old package, not a new application",
+      "notes": "中国开发者公开 GPL-3.0 源码；本次复核两版稳定发布摘要、源码许可证及包控制归档。历史完整 DEB 静态审查 52564755568 已有相同对象，pair_static_verified=false，明确沙盒、自动剪贴板/搜索外发、权限和第三方更新路径风险；保留原件证据，不重新下载或触发该品牌 CI。",
+      "new_application_count": 0,
+      "install_or_upgrade_verified_this_task": false,
+      "github": [
+        {
+          "version": "15.8.0",
+          "url": "https://github.com/xushengfeng/eSearch/releases/download/15.8.0/eSearch-15.8.0-linux-x64.deb",
+          "bytes": 336803284,
+          "sha256": "d5319a3b8460d6465e075c42695678f44f22dba205265fa6af705af98caed0dc",
+          "architecture": "amd64",
+          "asset_id": 737936816,
+          "published": "2026-11-11T15:39:10Z"
+        },
+        {
+          "version": "15.7.1",
+          "url": "https://github.com/xushengfeng/eSearch/releases/download/15.7.1/eSearch-15.7.1-linux-x64.deb",
+          "bytes": 333895536,
+          "sha256": "8b9279795d50066a0955085aaff956ae3363c0a7abee81e1d522303076665537",
+          "architecture": "amd64",
+          "asset_id": 708825898,
+          "published": "2026-11-04T08:30:55Z"
+        }
+      ],
+      "publisher_license_reference": [
+        "https://raw.githubusercontent.com/xushengfeng/eSearch/15.8.0/LICENSE",
+        "https://raw.githubusercontent.com/xushengfeng/eSearch/15.7.1/LICENSE"
+      ]
+    },
+    {
+      "app_id": "cherrystudio",
+      "name": "Cherry Studio",
+      "use_case": "AI 对话、模型工作台与本地资料处理",
+      "publisher_sources": [
+        "https://github.com/CherryHQ/cherry-studio",
+        "https://github.com/CherryHQ/cherry-studio/releases"
+      ],
+      "existing_spark_packages": [],
+      "existing_c04_entries": [],
+      "formats": [
+        "deb"
+      ],
+      "status": "official-github-two-versions",
+      "deduplication_status": "old Spark brand history not re-proven; prior Flathub lead unverified, no new-brand claim",
+      "notes": "公开 AGPL-3.0 源码；两版 amd64 DEB 的 GitHub 稳定发布摘要及256KiB范围内包控制归档已核，未完整下载。DEB License=unknown、安装脚本权限调整、外部AI/工具/自更新须分开评估。",
+      "new_application_count": 0,
+      "install_or_upgrade_verified_this_task": false,
+      "github": [
+        {
+          "version": "v2.2.12",
+          "url": "https://github.com/CherryHQ/cherry-studio/releases/download/v2.2.12/Cherry-Studio-2.2.12-linux-x64.deb",
+          "bytes": 285168556,
+          "sha256": "1ed4ab7a669be81af555e6dd241f5d754e968a7ad6cccac7b2bcb065044c3bcf",
+          "architecture": "amd64",
+          "asset_id": 940543691,
+          "published": "2026-12-25T12:48:44Z"
+        },
+        {
+          "version": "v2.2.11",
+          "url": "https://github.com/CherryHQ/cherry-studio/releases/download/v2.2.11/Cherry-Studio-2.2.11-linux-x64.deb",
+          "bytes": 284715276,
+          "sha256": "d7ef5a1dc2b65adcfbaf905026f233ef2c70ea43a2ea07775f8e98079756cc05",
+          "architecture": "amd64",
+          "asset_id": 924725211,
+          "published": "2026-12-23T00:36:55Z"
+        }
+      ],
+      "publisher_license_reference": [
+        "https://raw.githubusercontent.com/CherryHQ/cherry-studio/v2.2.12/LICENSE",
+        "https://raw.githubusercontent.com/CherryHQ/cherry-studio/v2.2.11/LICENSE"
+      ]
+    },
+    {
+      "app_id": "chrome",
+      "name": "Google Chrome",
+      "use_case": "跨平台兼容网页访问、办公云文档及开发者调试",
+      "publisher_sources": [
+        "https://www.google.com/chrome/",
+        "https://www.google.com/linuxrepositories/"
+      ],
+      "existing_spark_packages": [
+        "google-chrome-stable",
+        "google-chrome-beta",
+        "google-chrome-unstable"
+      ],
+      "existing_c04_entries": [
+        "vendor-official/google-chrome"
+      ],
+      "formats": [
+        "deb"
+      ],
+      "status": "official-apt-current-only",
+      "notes": "已有品牌；当前索引只有一个stable amd64版本，测试版与开发版不能当作旧stable。官网列活跃主钥及废弃旧钥。按用户明确动作添加受限签名仓库，不能污染全局信任。",
+      "new_application_count": 0,
+      "install_or_upgrade_verified_this_task": false,
+      "apt": {
+        "repo_root": "https://dl.google.com/linux/chrome/deb",
+        "inrelease_url": "https://dl.google.com/linux/chrome/deb/dists/stable/InRelease",
+        "inrelease_sha256": "5a764a3e6f992a8215a85f31ba61a624adea8c07fc9a0f26102a8a6a487f8259",
+        "packages_index_url": "https://dl.google.com/linux/chrome/deb/dists/stable/main/binary-amd64/Packages.gz",
+        "index_sha256_in_release_and_readback": "b95cce1c464578225c27e3825f6c299969c16e921b7bab5988d5b8c326d4e91c",
+        "index_bytes": 1404,
+        "release_date": "2026-12-29T09:26:21Z",
+        "publisher_key_url": "https://dl.google.com/linux/linux_signing_key.pub",
+        "key_file_sha256_observed": "54dea5f6c2a26091578cf52a999cebc6b64df478d37ad4dce96376b711e3b27c",
+        "official_key_fingerprint": "EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796",
+        "gpg_verification_this_task": false,
+        "versions": [
+          {
+            "version": "159.0.8154.112-1",
+            "url": "https://dl.google.com/linux/chrome/deb/pool/main/g/google-chrome-stable/google-chrome-stable_159.0.8154.112-1_amd64.deb",
+            "bytes": 151773312,
+            "sha256": "41145cd1d7b45a1e6138cb5dd57af3ceadd500693c011638c9befc8be8cede84",
+            "architecture": "amd64"
+          }
+        ],
+        "proof": "Read official InRelease and index, index SHA256 and length matched cleartext SHA256 section. InRelease GPG verification not available on host and required on isolated CI before treating package digests as authenticated. Package HEAD observed exact lengths unless otherwise recorded."
+      }
+    },
+    {
+      "app_id": "edge",
+      "name": "Microsoft Edge",
+      "use_case": "企业网页、文档协作兼容、跨设备浏览",
+      "publisher_sources": [
+        "https://www.microsoft.com/edge/download",
+        "https://packages.microsoft.com/repos/edge-stable/",
+        "https://learn.microsoft.com/en-us/linux/packages"
+      ],
+      "existing_spark_packages": [
+        "microsoft-edge-stable",
+        "microsoft-edge-canary"
+      ],
+      "existing_c04_entries": [
+        "vendor-official/microsoft-edge"
+      ],
+      "formats": [
+        "deb"
+      ],
+      "status": "official-apt-two-versions",
+      "notes": "微软官方稳定仓库索引212个amd64记录，当前与上一版明确。文档提供原 key 与 2025 key 指纹；CI必须实际核实可信签名人后才可使用，不默认信任两个key或开通仓库。已有品牌。",
+      "new_application_count": 0,
+      "install_or_upgrade_verified_this_task": false,
+      "apt": {
+        "repo_root": "https://packages.microsoft.com/repos/edge-stable",
+        "inrelease_url": "https://packages.microsoft.com/repos/edge-stable/dists/stable/InRelease",
+        "inrelease_sha256": "49ace42fb822f5c2c3394b0f03216f2033d8d028dc0a709b00c3382ae3ef9a62",
+        "packages_index_url": "https://packages.microsoft.com/repos/edge-stable/dists/stable/main/binary-amd64/Packages.gz",
+        "index_sha256_in_release_and_readback": "90c79e4235c8c3cddc354393f9a4ec2aac2248ca4edf22d66926a3087856b687",
+        "index_bytes": 69317,
+        "release_date": "2026-12-29T12:36:53Z",
+        "publisher_key_url": "https://packages.microsoft.com/keys/microsoft.asc",
+        "key_file_sha256_observed": "2fa9c05d591a1582a9aba276272478c262e95ad00acf60eaee1644d93941e3c6",
+        "official_key_fingerprint": "BC528686B50D79E339D3721CEB3E94ADBE1229CF",
+        "gpg_verification_this_task": false,
+        "versions": [
+          {
+            "version": "159.0.4402.72-1",
+            "url": "https://packages.microsoft.com/repos/edge-stable/pool/main/m/microsoft-edge-stable/microsoft-edge-stable_159.0.4402.72-1_amd64.deb",
+            "bytes": 206955994,
+            "sha256": "1cb6ff43d6bb9cb388353a1bc905a04c758bcb22a82aae6e7f1cef5ed8e159ea",
+            "architecture": "amd64"
+          },
+          {
+            "version": "159.0.4402.70-1",
+            "url": "https://packages.microsoft.com/repos/edge-stable/pool/main/m/microsoft-edge-stable/microsoft-edge-stable_159.0.4402.70-1_amd64.deb",
+            "bytes": 206959962,
+            "sha256": "959cac8989098f7b4c303189ffd3c5d43ee5b87b412979f7f5e3fc1af0e8a742",
+            "architecture": "amd64"
+          }
+        ],
+        "proof": "Read official InRelease and index, index SHA256 and length matched cleartext SHA256 section. InRelease GPG verification not available on host and required on isolated CI before treating package digests as authenticated. Package HEAD observed exact lengths unless otherwise recorded."
+      }
+    },
+    {
+      "app_id": "vscode",
+      "name": "Visual Studio Code",
+      "use_case": "日常代码、配置、脚本及文本编辑",
+      "publisher_sources": [
+        "https://code.visualstudio.com/docs/setup/linux",
+        "https://learn.microsoft.com/en-us/linux/packages"
+      ],
+      "existing_spark_packages": [
+        "code",
+        "code-insiders"
+      ],
+      "existing_c04_entries": [
+        "vendor-official/vscode"
+      ],
+      "formats": [
+        "deb"
+      ],
+      "status": "official-apt-two-versions",
+      "notes": "微软官方当前与前一稳定DEB，原微软key文档及签名索引尚待GPG验证。基础编辑无需账号；Copilot、市场扩展和远程服务单独授权。已有品牌。",
+      "new_application_count": 0,
+      "install_or_upgrade_verified_this_task": false,
+      "apt": {
+        "repo_root": "https://packages.microsoft.com/repos/code",
+        "inrelease_url": "https://packages.microsoft.com/repos/code/dists/stable/InRelease",
+        "inrelease_sha256": "1a731ed77358e794235f8dae138817520bba86503b64c597033fd38aab3d1605",
+        "packages_index_url": "https://packages.microsoft.com/repos/code/dists/stable/main/binary-amd64/Packages.gz",
+        "index_sha256_in_release_and_readback": "c2315661884f2e3679117a370c2db874226fc1750cd35379d5b00f3d388e2d26",
+        "index_bytes": 30192,
+        "release_date": "2026-12-28T16:23:37Z",
+        "publisher_key_url": "https://packages.microsoft.com/keys/microsoft.asc",
+        "key_file_sha256_observed": "2fa9c05d591a1582a9aba276272478c262e95ad00acf60eaee1644d93941e3c6",
+        "official_key_fingerprint": "BC528686B50D79E339D3721CEB3E94ADBE1229CF",
+        "gpg_verification_this_task": false,
+        "versions": [
+          {
+            "version": "1.151.1-1797643246",
+            "url": "https://packages.microsoft.com/repos/code/pool/main/c/code/code_1.151.1-1797643246_amd64.deb",
+            "bytes": 263101974,
+            "sha256": "a640c30d7111d6d0bddf9e8aa3ebec9a9a541a43d2299453eb75ad77123f7d93",
+            "architecture": "amd64"
+          },
+          {
+            "version": "1.151.0-1797318014",
+            "url": "https://packages.microsoft.com/repos/code/pool/main/c/code/code_1.151.0-1797318014_amd64.deb",
+            "bytes": 263091182,
+            "sha256": "052130651145c4e2d1fb95b56af56712cdba64059d3fba89025f3feb8b08cfd4",
+            "architecture": "amd64"
+          }
+        ],
+        "proof": "Read official InRelease and index, index SHA256 and length matched cleartext SHA256 section. InRelease GPG verification not available on host and required on isolated CI before treating package digests as authenticated. Package HEAD observed exact lengths unless otherwise recorded."
+      }
+    },
+    {
+      "app_id": "typora",
+      "name": "Typora",
+      "use_case": "Markdown 写作、软件文档和个人知识笔记",
+      "publisher_sources": [
+        "https://support.typora.io/Typora-on-Linux/",
+        "https://typora.io/releases/all"
+      ],
+      "existing_spark_packages": [
+        "typora"
+      ],
+      "existing_c04_entries": [
+        "featured/Typora"
+      ],
+      "formats": [
+        "deb"
+      ],
+      "status": "official-apt-two-versions",
+      "notes": "官方新安装指引使用 typora.gpg，明确废弃SHA1旧key；本次只取官方新key文件摘要，未找到独立公开的新key完整指纹，不能把旧短ID当证明。官方验证 Ubuntu，Debian实测待做。遵守商业授权/试用条件，不激活、不自动接受协议。",
+      "new_application_count": 0,
+      "install_or_upgrade_verified_this_task": false,
+      "apt": {
+        "repo_root": "https://downloads.typora.io",
+        "inrelease_url": "https://downloads.typora.io/linux/InRelease",
+        "inrelease_sha256": "f814162d48227a346d6fc98e83306fde67e592ce808193914f926537efe1b193",
+        "packages_index_url": "https://downloads.typora.io/linux/Packages.gz",
+        "index_sha256_in_release_and_readback": "ed4af8134a1ae229c4c732d6e65770de6683cb0edf100ca069e590cd78184ff1",
+        "index_bytes": 3353,
+        "release_date": "2026-08-05T08:48:11Z",
+        "publisher_key_url": "https://downloads.typora.io/typora.gpg",
+        "key_file_sha256_observed": "06bbbb3681896a3961dd8630594a92773e8f1aa750aa2e5398fe536e2529dd2e",
+        "official_key_fingerprint": null,
+        "gpg_verification_this_task": false,
+        "versions": [
+          {
+            "version": "1.14.9-1",
+            "url": "https://downloads.typora.io/linux/typora_1.14.9_amd64.deb",
+            "bytes": 113032806,
+            "sha256": "8885207cf9e2daeda2592fda9dcb05c12d6b5c4665a2a055a50e654800e633ea",
+            "architecture": "amd64"
+          },
+          {
+            "version": "1.14.8-1",
+            "url": "https://downloads.typora.io/linux/typora_1.14.8_amd64.deb",
+            "bytes": 113027122,
+            "sha256": "99f9c648095678babb6dab3a4902a058b2c95d8d7133d08803e8887f8eb8cf45",
+            "architecture": "amd64"
+          }
+        ],
+        "proof": "Read official InRelease and index, index SHA256 and length matched cleartext SHA256 section. InRelease GPG verification not available on host and required on isolated CI before treating package digests as authenticated. Package HEAD observed exact lengths unless otherwise recorded."
+      }
+    },
+    {
+      "app_id": "onlyoffice",
+      "name": "ONLYOFFICE Desktop Editors",
+      "use_case": "本地Office + PDF办公，针对国内文档往返兼容",
+      "publisher_sources": [
+        "https://helpcenter.onlyoffice.com/desktop/installation/linux-version/desktop-install-ubuntu",
+        "https://github.com/ONLYOFFICE/DesktopEditors/releases"
+      ],
+      "existing_spark_packages": [
+        "onlyoffice-desktopeditors"
+      ],
+      "existing_c04_entries": [
+        "Papyrus previous engine review; do not count this as another engine"
+      ],
+      "formats": [
+        "deb"
+      ],
+      "status": "official-apt-and-github-two-versions",
+      "notes": "项目官方GitHub amd64 DEB的两个SHA256与厂商APT索引精确一致。APT官方文档只有短ID CB2DE8E5，不将其当作完整独立公钥指纹。选GitHub固定版本+摘要路径优先，可避免不必要新增系统范围仓库。AGPL-3.0上游两个版本源码许可证路径已查询，重分发义务另审。",
+      "new_application_count": 0,
+      "install_or_upgrade_verified_this_task": false,
+      "apt": {
+        "repo_root": "https://download.onlyoffice.com/repo/debian",
+        "inrelease_url": "https://download.onlyoffice.com/repo/debian/dists/squeeze/InRelease",
+        "inrelease_sha256": "55313fe6c322814ab51df7fc6216d794bb876ba1a3a6f3f599737495ad0d5ad3",
+        "packages_index_url": "https://download.onlyoffice.com/repo/debian/dists/squeeze/main/binary-amd64/Packages.gz",
+        "index_sha256_in_release_and_readback": "3bbf38cf4a9cc68f1b95440f9d9974bc1fc2c0c2ed5a270d2cec31f66ff0dc75",
+        "index_bytes": 77729,
+        "release_date": "2026-12-14T13:15:42Z",
+        "publisher_key_url": null,
+        "key_file_sha256_observed": null,
+        "official_key_fingerprint": null,
+        "gpg_verification_this_task": false,
+        "versions": [
+          {
+            "version": "10.0.0-169",
+            "url": "https://download.onlyoffice.com/repo/debian/pool/main/o/onlyoffice-desktopeditors/onlyoffice-desktopeditors_10.0.0_amd64.deb",
+            "bytes": 279357060,
+            "sha256": "2190edb4022a2ac2f6eee0f78815520f0e4ece1e8a1097c645a6f9b225c8b59c",
+            "architecture": "amd64"
+          },
+          {
+            "version": "9.4.0-129",
+            "url": "https://download.onlyoffice.com/repo/debian/pool/main/o/onlyoffice-desktopeditors/onlyoffice-desktopeditors_9.4.0_amd64.deb",
+            "bytes": 364644136,
+            "sha256": "4271434e81be42b1559fd989d24bf6d413482f278dc6a5e328202a4fc1a18649",
+            "architecture": "amd64"
+          }
+        ],
+        "proof": "Read official InRelease and index, index SHA256 and length matched cleartext SHA256 section. InRelease GPG verification not available on host and required on isolated CI before treating package digests as authenticated. Package HEAD observed exact lengths unless otherwise recorded."
+      },
+      "github": [
+        {
+          "version": "v10.0.0",
+          "url": "https://github.com/ONLYOFFICE/DesktopEditors/releases/download/v10.0.0/onlyoffice-desktopeditors_amd64.deb",
+          "bytes": 279357060,
+          "sha256": "2190edb4022a2ac2f6eee0f78815520f0e4ece1e8a1097c645a6f9b225c8b59c",
+          "architecture": "amd64",
+          "asset_id": 636653419,
+          "published": "2026-10-13T10:18:58Z"
+        },
+        {
+          "version": "v9.4.0",
+          "url": "https://github.com/ONLYOFFICE/DesktopEditors/releases/download/v9.4.0/onlyoffice-desktopeditors_amd64.deb",
+          "bytes": 364644136,
+          "sha256": "4271434e81be42b1559fd989d24bf6d413482f278dc6a5e328202a4fc1a18649",
+          "architecture": "amd64",
+          "asset_id": 424077619,
+          "published": "2026-05-19T09:55:56Z"
+        }
+      ],
+      "publisher_license_reference": [
+        "https://github.com/ONLYOFFICE/DesktopEditors/blob/v10.0.0/LICENSE",
+        "https://github.com/ONLYOFFICE/DesktopEditors/blob/v9.4.0/LICENSE"
+      ]
+    },
+    {
+      "app_id": "idea",
+      "name": "IntelliJ IDEA",
+      "use_case": "Java/Kotlin 后端开发与工程管理",
+      "publisher_sources": [
+        "https://www.jetbrains.com/idea/download/?section=linux",
+        "https://support.jetbrains.com/hc/en-us/articles/40253784594962-How-to-download-older-versions-of-JetBrains-IDEs",
+        "https://data.services.jetbrains.com/products/releases?code=IIU&type=release",
+        "https://intellij-support.jetbrains.com/hc/en-us/community/posts/36028756549010-Scripted-Download-of-IntelliJ-IDEA-Linux?sort_by=votes"
+      ],
+      "existing_spark_packages": [
+        "jetbrains-idea-ultimate",
+        "jetbrains-idea-community"
+      ],
+      "existing_c04_entries": [
+        "featured/JetBrains Toolbox suite entry"
+      ],
+      "formats": [
+        "tar.gz"
+      ],
+      "status": "official-publisher-api-two-versions",
+      "notes": "厂商稳定release API逐项取得当前与前一版本Linux x64 tar包、大小、SHA256旁文件，未下整包。此类开发工具压缩本身1.3–1.8GB，需足够RAM和磁盘，不默认预装2GiB低配。IDE是不同业务用途，但同一产品的各许可/版本不增计。仅普通启动/离线编辑可作未来验收，需用户确认授权方案，不注册、激活、付费或联网AI。",
+      "new_application_count": 0,
+      "install_or_upgrade_verified_this_task": false,
+      "publisher_api": "https://data.services.jetbrains.com/products/releases?code=IIU&type=release",
+      "versions": [
+        {
+          "version": "2026.3.2",
+          "url": "https://download.jetbrains.com/idea/idea-2026.3.2.tar.gz",
+          "bytes": 1783122913,
+          "sha256": "c19461659dc07ec581cb4e43b8ad1849a4242bd90b574395187748cc1e879070",
+          "architecture": "amd64",
+          "build": "263.9005.84",
+          "published": "2026-12-17",
+          "sha256_source": "https://download.jetbrains.com/idea/idea-2026.3.2.tar.gz.sha256",
+          "format": "tar.gz"
+        },
+        {
+          "version": "2026.3.1",
+          "url": "https://download.jetbrains.com/idea/idea-2026.3.1.tar.gz",
+          "bytes": 1744396278,
+          "sha256": "4c7d26bd9241e188f6a419c22d22ce08510fd0a769489573626987bed15ea4f5",
+          "architecture": "amd64",
+          "build": "263.8311.190",
+          "published": "2026-12-03",
+          "sha256_source": "https://download.jetbrains.com/idea/idea-2026.3.1.tar.gz.sha256",
+          "format": "tar.gz"
+        }
+      ]
+    },
+    {
+      "app_id": "pycharm",
+      "name": "PyCharm",
+      "use_case": "Python脚本、应用开发与日常调试",
+      "publisher_sources": [
+        "https://www.jetbrains.com/pycharm/download/?section=linux",
+        "https://support.jetbrains.com/hc/en-us/articles/40253784594962-How-to-download-older-versions-of-JetBrains-IDEs",
+        "https://data.services.jetbrains.com/products/releases?code=PCP&type=release",
+        "https://intellij-support.jetbrains.com/hc/en-us/community/posts/36028756549010-Scripted-Download-of-IntelliJ-IDEA-Linux?sort_by=votes"
+      ],
+      "existing_spark_packages": [
+        "jetbrains-pycharm-community",
+        "jetbrains-pycharm-professional"
+      ],
+      "existing_c04_entries": [
+        "featured/JetBrains Toolbox suite entry"
+      ],
+      "formats": [
+        "tar.gz"
+      ],
+      "status": "official-publisher-api-two-versions",
+      "notes": "厂商稳定release API逐项取得当前与前一版本Linux x64 tar包、大小、SHA256旁文件，未下整包。此类开发工具压缩本身1.3–1.8GB，需足够RAM和磁盘，不默认预装2GiB低配。IDE是不同业务用途，但同一产品的各许可/版本不增计。仅普通启动/离线编辑可作未来验收，需用户确认授权方案，不注册、激活、付费或联网AI。",
+      "new_application_count": 0,
+      "install_or_upgrade_verified_this_task": false,
+      "publisher_api": "https://data.services.jetbrains.com/products/releases?code=PCP&type=release",
+      "versions": [
+        {
+          "version": "2026.3.2",
+          "url": "https://download.jetbrains.com/python/pycharm-2026.3.2.tar.gz",
+          "bytes": 1493135175,
+          "sha256": "966ab369e6426ec9e25c05586b3e85e306ee0281bf9e3b842fecd1a261594ffb",
+          "architecture": "amd64",
+          "build": "263.9005.85",
+          "published": "2026-12-17",
+          "sha256_source": "https://download.jetbrains.com/python/pycharm-2026.3.2.tar.gz.sha256",
+          "format": "tar.gz"
+        },
+        {
+          "version": "2026.3.1",
+          "url": "https://download.jetbrains.com/python/pycharm-2026.3.1.tar.gz",
+          "bytes": 1452713783,
+          "sha256": "7f752e01cb46f2d62849379ba297b59254defd13ed092ba038e30696c10a6fc4",
+          "architecture": "amd64",
+          "build": "263.8311.194",
+          "published": "2026-12-07",
+          "sha256_source": "https://download.jetbrains.com/python/pycharm-2026.3.1.tar.gz.sha256",
+          "format": "tar.gz"
+        }
+      ]
+    },
+    {
+      "app_id": "webstorm",
+      "name": "WebStorm",
+      "use_case": "Web前端 TypeScript/JavaScript开发",
+      "publisher_sources": [
+        "https://www.jetbrains.com/webstorm/download/?section=linux",
+        "https://support.jetbrains.com/hc/en-us/articles/40253784594962-How-to-download-older-versions-of-JetBrains-IDEs",
+        "https://data.services.jetbrains.com/products/releases?code=WS&type=release",
+        "https://intellij-support.jetbrains.com/hc/en-us/community/posts/36028756549010-Scripted-Download-of-IntelliJ-IDEA-Linux?sort_by=votes"
+      ],
+      "existing_spark_packages": [
+        "jetbrains-webstorm"
+      ],
+      "existing_c04_entries": [
+        "featured/JetBrains Toolbox suite entry"
+      ],
+      "formats": [
+        "tar.gz"
+      ],
+      "status": "official-publisher-api-two-versions",
+      "notes": "厂商稳定release API逐项取得当前与前一版本Linux x64 tar包、大小、SHA256旁文件，未下整包。此类开发工具压缩本身1.3–1.8GB，需足够RAM和磁盘，不默认预装2GiB低配。IDE是不同业务用途，但同一产品的各许可/版本不增计。仅普通启动/离线编辑可作未来验收，需用户确认授权方案，不注册、激活、付费或联网AI。",
+      "new_application_count": 0,
+      "install_or_upgrade_verified_this_task": false,
+      "publisher_api": "https://data.services.jetbrains.com/products/releases?code=WS&type=release",
+      "versions": [
+        {
+          "version": "2026.3.2",
+          "url": "https://download.jetbrains.com/webstorm/WebStorm-2026.3.2.tar.gz",
+          "bytes": 1346102275,
+          "sha256": "3ae3dd587adba8f1c40f234dec92c6014648ad5b6fda2edbbaf83b653e2c7e99",
+          "architecture": "amd64",
+          "build": "263.9005.87",
+          "published": "2026-12-17",
+          "sha256_source": "https://download.jetbrains.com/webstorm/WebStorm-2026.3.2.tar.gz.sha256",
+          "format": "tar.gz"
+        },
+        {
+          "version": "2026.3.1",
+          "url": "https://download.jetbrains.com/webstorm/WebStorm-2026.3.1.tar.gz",
+          "bytes": 1324943146,
+          "sha256": "5e71f928b8606196569fa94388dccc5e8b8ac0b61b534473b8ce17ef775e5db1",
+          "architecture": "amd64",
+          "build": "263.8311.213",
+          "published": "2026-12-08",
+          "sha256_source": "https://download.jetbrains.com/webstorm/WebStorm-2026.3.1.tar.gz.sha256",
+          "format": "tar.gz"
+        }
+      ]
+    },
+    {
+      "app_id": "obsidian",
+      "name": "Obsidian",
+      "use_case": "本地Markdown知识管理、任务与笔记",
+      "publisher_sources": [
+        "https://obsidian.md/download",
+        "https://obsidian.md/help/install",
+        "https://github.com/obsidianmd/obsidian-releases/releases"
+      ],
+      "existing_spark_packages": [
+        "obsidian"
+      ],
+      "existing_c04_entries": [
+        "vendor-official/obsidian"
+      ],
+      "formats": [
+        "deb"
+      ],
+      "status": "official-github-two-versions",
+      "notes": "只选官方amd64 DEB；官方AppImage帮助示例要求 --no-sandbox，不采用该路径，DEB实际沙盒功能待验。已有品牌，基础本地笔记可测试，不注册同步或激活付费。",
+      "new_application_count": 0,
+      "install_or_upgrade_verified_this_task": false,
+      "github": [
+        {
+          "version": "v1.16.2",
+          "url": "https://github.com/obsidianmd/obsidian-releases/releases/download/v1.16.2/obsidian_1.16.2_amd64.deb",
+          "bytes": 107992072,
+          "sha256": "e9423adc37eda5fd60abb335a4c3b5e008c204ec90dfb59b7ab68dc557bcaeaf",
+          "architecture": "amd64",
+          "asset_id": 922588970,
+          "published": "2026-12-22T21:52:36Z"
+        },
+        {
+          "version": "v1.15.1",
+          "url": "https://github.com/obsidianmd/obsidian-releases/releases/download/v1.15.1/obsidian_1.15.1_amd64.deb",
+          "bytes": 107976848,
+          "sha256": "f77b6dfc8c040214f2febad2b1b9b051b6a838a47b0f4fb90a31cfcb79b8fcec",
+          "architecture": "amd64",
+          "asset_id": 739936201,
+          "published": "2026-11-12T15:43:18Z"
+        }
+      ]
+    },
+    {
+      "app_id": "siyuan",
+      "name": "思源笔记",
+      "use_case": "中文本地双链、文档笔记和知识库",
+      "publisher_sources": [
+        "https://b3log.org/siyuan/download.html",
+        "https://github.com/siyuan-note/siyuan/releases"
+      ],
+      "existing_spark_packages": [
+        "siyuan"
+      ],
+      "existing_c04_entries": [],
+      "formats": [
+        "deb"
+      ],
+      "status": "official-github-two-versions",
+      "notes": "官网明确本地永久免费、无需注册、离线；云同步/备份另付费。官方GH筛选稳定发行3.9.1与3.9.0，跳过多个alpha/beta/RC；官网x86_64 DEB与资产文件名对应，真实control架构和沙盒待CI。已有星火品牌，源码AGPL-3.0 v3.9.1已核查，3.9.0许可读回失败，不能宣称已复核旧版完整许可。",
+      "new_application_count": 0,
+      "install_or_upgrade_verified_this_task": false,
+      "github": [
+        {
+          "version": "v3.9.1",
+          "url": "https://github.com/siyuan-note/siyuan/releases/download/v3.9.1/siyuan-3.9.1-linux.deb",
+          "bytes": 237902120,
+          "sha256": "10ccaef1e1365cae2eb3e4bba1ee456c986bff38163d689d004f488e53a9ef19",
+          "architecture": "amd64",
+          "asset_id": 935660675,
+          "published": "2026-12-24T16:55:38Z"
+        },
+        {
+          "version": "v3.9.0",
+          "url": "https://github.com/siyuan-note/siyuan/releases/download/v3.9.0/siyuan-3.9.0-linux.deb",
+          "bytes": 235215692,
+          "sha256": "c4ceb545583e829828568cdc3afe02cc49d0295b485aca0cc3b5b1cf8d2b32ef",
+          "architecture": "amd64",
+          "asset_id": 858248962,
+          "published": "2026-12-10T02:52:48Z"
+        }
+      ],
+      "publisher_license_reference": [
+        "https://github.com/siyuan-note/siyuan/blob/v3.9.1/LICENSE"
+      ]
+    },
+    {
+      "app_id": "android-studio",
+      "name": "Android Studio",
+      "use_case": "Android应用开发和Android SDK项目编辑",
+      "publisher_sources": [
+        "https://developer.android.com/studio",
+        "https://developer.android.com/studio/archive",
+        "https://developer.android.com/frame/studio/archive_9e9f4fd4fe67a0d2e39cae671ff47793465e18e7ce1c600f6c80bdca41248ec5.frame"
+      ],
+      "existing_spark_packages": [],
+      "existing_c04_entries": [],
+      "formats": [
+        "tar.gz"
+      ],
+      "status": "official-stable-two-version-metadata-license-gate",
+      "notes": "官网稳定Rabbit 3 2026.2.3 Patch1公开文件SHA256及大小约1.6GB；官方历史归档的公开iframe元数据也明确上一稳定Rabbit 3 2026.2.3 Linux tar.gz和独立SHA256，下载前明确要求用户接受SDK许可，本次仅元数据，无点击协议或二进制请求。Android SDK、模拟器与项目依赖空间和内存巨大，不能默认在2GiB设备上作为通用应用；不直接提供ChromeOS专用DEB给Debian。未见Spark匹配，需统一DEP-11去重且仍0安装计数。",
+      "new_application_count": 0,
+      "install_or_upgrade_verified_this_task": false,
+      "versions": [
+        {
+          "version": "2026.2.3.7",
+          "url": "https://edgedl.me.gvt1.com/android/studio/ide-zips/2026.2.3.7/android-studio-rabbit3-patch1-linux.tar.gz",
+          "bytes": null,
+          "sha256": "f2f7667e61226e0550d41f3382cd3da68774464b99146d5daa2e744bfda9cad9",
+          "architecture": "amd64",
+          "size_display": "1.6 GB",
+          "license_acceptance_required": true
+        },
+        {
+          "version": "2026.2.3.6",
+          "url": "https://edgedl.me.gvt1.com/android/studio/ide-zips/2026.2.3.6/android-studio-rabbit3-linux.tar.gz",
+          "bytes": null,
+          "sha256": "bf835cefceb7caaa38666d89b67b6b2502cd75e33f0d7e1c39a33b5f349f0889",
+          "architecture": "amd64",
+          "license_acceptance_required": true
+        }
+      ]
+    },
+    {
+      "app_id": "zotero",
+      "name": "Zotero",
+      "use_case": "学生/研究工作者文献与本地资料管理",
+      "publisher_sources": [
+        "https://www.zotero.org/download/",
+        "https://www.zotero.org/support/installation",
+        "https://www.zotero.org/support/kb/linux_packaging"
+      ],
+      "existing_spark_packages": [
+        "zotero"
+      ],
+      "existing_c04_entries": [],
+      "formats": [
+        "tar.xz"
+      ],
+      "status": "official-current-no-independent-digest",
+      "notes": "厂商仅官方tarball（另支持社区轻包装zotero-deb，但非官方原生DEB）。正式官网相同选择器HEAD实际200，固定当前11.0文件和大小读回，未见厂商公开独立SHA。前一版本不能靠猜路径、只用合法留存旧包。已有星火，仅普通本地测试文献条目，不获取保护出版物或登录。",
+      "new_application_count": 0,
+      "install_or_upgrade_verified_this_task": false,
+      "versions": [
+        {
+          "version": "11.0",
+          "url": "https://download.zotero.org/client/release/11.0/Zotero-11.0_linux-x86_64.tar.xz",
+          "bytes": 124519360,
+          "sha256": null,
+          "architecture": "amd64",
+          "selector": "https://www.zotero.org/download/client/dl?channel=release&platform=linux-x86_64",
+          "head_status": 200,
+          "last_modified": "2026-12-21T19:50:56Z"
+        }
+      ]
+    },
+    {
+      "app_id": "seewo",
+      "name": "希沃白板5",
+      "use_case": "教师课件制作、课堂白板及演示",
+      "publisher_sources": [
+        "https://easinote.seewo.com/linux",
+        "https://www.seewo.com/support/customer/download"
+      ],
+      "existing_spark_packages": [
+        "com.seewo.easinote.spark",
+        "com.seewo.easinote5",
+        "easinote5-installer",
+        "wed-seewo"
+      ],
+      "existing_c04_entries": [],
+      "formats": [
+        "deb"
+      ],
+      "status": "official-distro-specific-current",
+      "notes": "官网正常渲染Linux页面，只选择麒麟/UOS对应架构，公开页面加载的发行配置有两个不同发行版amd64对象但同一5.2.2.4.14307版本，不能算两个产品/连续版本，未证明通用Debian兼容。不使用星火免激活包，不执行付费功能。官方网页版已停运。",
+      "new_application_count": 0,
+      "install_or_upgrade_verified_this_task": false,
+      "versions": [
+        {
+          "version": "5.2.2.4.14307",
+          "url": "https://imlizhi-store-https.seewo.com/EasiNote_Kylin_amd64_5.2.2.4.14307(20261214161327).deb",
+          "bytes": 190976716,
+          "sha256": null,
+          "architecture": "amd64",
+          "target": "Kylin only",
+          "head_status": 200,
+          "range_0_15_deb_magic": true
+        },
+        {
+          "version": "5.2.2.4.14307",
+          "url": "https://imlizhi-store-https.seewo.com/EasiNote_UOS_amd64_5.2.2.4.14307(20261214160918).deb",
+          "bytes": 191327180,
+          "sha256": null,
+          "architecture": "amd64",
+          "target": "UOS only",
+          "head_status": 200,
+          "range_0_15_deb_magic": null
+        }
+      ],
+      "observed_public_selector": "https://easinote.seewo.com/com/softinfo"
+    },
+    {
+      "app_id": "wps365",
+      "name": "WPS 365",
+      "use_case": "组织文档协作、会议、企业办公",
+      "publisher_sources": [
+        "https://365.wps.cn/download",
+        "https://help.wps.cn/c/cjwt/2117097781098360834"
+      ],
+      "existing_spark_packages": [],
+      "existing_c04_entries": [
+        "vendor-official/wps same product ecosystem"
+      ],
+      "formats": [],
+      "status": "publisher-entry-enterprise-auth-dependent",
+      "notes": "官网给WPS Office与WPS协作入口，WPS365为企业套餐服务，需组织授权或可用体验权限，未确认当前独立Linux x64固定DEB/摘要。已有WPS品牌与个人版，不能把整合版、组织版按不同新增软件重复计数；不触碰学校/企业登录与激活。",
+      "new_application_count": 0,
+      "install_or_upgrade_verified_this_task": false
+    },
+    {
+      "app_id": "processon",
+      "name": "ProcessOn",
+      "use_case": "流程图、思维导图与工作任务整理",
+      "publisher_sources": [
+        "https://www.processon.com/download",
+        "https://www.processon.com/updatelog"
+      ],
+      "existing_spark_packages": [],
+      "existing_c04_entries": [],
+      "formats": [],
+      "status": "official-web-or-nonlinux-desktop",
+      "notes": "厂商下载页明确列Windows、macOS、iOS、iPadOS、Android，无Linux DEB。官网日志支持浏览器创建快捷应用，但仅网页入口，不能计作新增原生桌面应用。不登录或订阅。",
+      "new_application_count": 0,
+      "install_or_upgrade_verified_this_task": false,
+      "web": "https://www.processon.com/"
+    },
+    {
+      "app_id": "mubu",
+      "name": "幕布",
+      "use_case": "大纲、文档与思维导图学习整理",
+      "publisher_sources": [
+        "https://mubu.com/apps",
+        "https://mubu.com/help/50",
+        "https://open.mubu.com/agreement"
+      ],
+      "existing_spark_packages": [
+        "com.mubu.spark"
+      ],
+      "existing_c04_entries": [],
+      "formats": [],
+      "status": "official-web-or-nonlinux-desktop",
+      "notes": "官方帮助明确电脑客户端Mac/Windows，Linux仅官网网页的正常用户访问；星火Wine包装不是厂商原生。用户授权、付费和同步不由本次处理。",
+      "new_application_count": 0,
+      "install_or_upgrade_verified_this_task": false,
+      "web": "https://mubu.com/app"
+    },
+    {
+      "app_id": "baiduime",
+      "name": "百度输入法 Linux",
+      "use_case": "中文全拼、双拼和五笔输入",
+      "publisher_sources": [
+        "https://shurufa.baidu.com/default",
+        "https://srf.baidu.com/site/guanwang_linux/index.html"
+      ],
+      "existing_spark_packages": [
+        "fcitx-baidupinyin"
+      ],
+      "existing_c04_entries": [],
+      "formats": [],
+      "status": "official-linux-entry-artifact-unverified",
+      "notes": "公开官网产品站链接到百度Linux输入法，标题说明输入能力；当前网页只显示页眉/页脚未渲染可取的真实下载按钮。未获得固定版本、摘要或支持当前Fcitx5的证据。不得改系统默认输入法、导入私词、混用社区移植或闭源过期资料。",
+      "new_application_count": 0,
+      "install_or_upgrade_verified_this_task": false
+    },
+    {
+      "app_id": "iflyime",
+      "name": "讯飞输入法",
+      "use_case": "中文打字、语音输入辅助",
+      "publisher_sources": [
+        "https://srf.xunfei.cn/",
+        "https://static.cninfo.com.cn/finalpage/2025-04-22/1223191180.PDF"
+      ],
+      "existing_spark_packages": [
+        "com.iflytek.iflyime"
+      ],
+      "existing_c04_entries": [],
+      "formats": [],
+      "status": "official-linux-partner-channel-unverified",
+      "notes": "官方2024年度报告提及Linux信创输入法迭代；当前官网实际页面只显示Android/iOS/HarmonyOS/Windows/macOS版本。无通用Linux公开包，保留供厂商合法渠道核实。敏感输入、麦克风和联网语音不作无权限测试，保持默认Fcitx5。",
+      "new_application_count": 0,
+      "install_or_upgrade_verified_this_task": false
+    }
+  ]
+}

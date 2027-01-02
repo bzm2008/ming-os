@@ -1,0 +1,41 @@
+{
+  "historical_client_source": "840c035ac465630abb3e45ed395cd2292239c8bb",
+  "historical_target_source": "84ad76c9fafe1da13b44617e6963f26f17b89466",
+  "historical_artifact_run": 52710716424,
+  "historical": {
+    "client.payload": {
+      "source_path": "modules/06_ota_update.sh",
+      "sha256": "42d5566bcb280d8a5feaf701a7b27e92336a23d178c5194036e6e2b8ac8410f7",
+      "bytes": 119286
+    },
+    "mirrors.payload": {
+      "source_path": "assets/ming_ota_mirrors.py",
+      "sha256": "2fb540a858b1463f7872252d059f9b823fea8075cb08d71ea66be44bf1527683",
+      "bytes": 9278
+    },
+    "release.pub": {
+      "source_path": "assets/trusted-keys/ota-release.minisign.pub",
+      "sha256": "a6b66e6d1c7891479ac30e9ef79691a7b036f122421941b966c8295ddf91798a",
+      "bytes": 112
+    }
+  },
+  "current_product_source": "e3501aef77d875a821be303857087dfcc8965f16",
+  "current": {
+    "client.payload": {
+      "source_path": "modules/06_ota_update.sh",
+      "sha256": "17063a2a819af1716d37bf442107e64eefb8b7e9857be98df8bdda949a8d8a60",
+      "bytes": 120472
+    },
+    "mirrors.payload": {
+      "source_path": "assets/ming_ota_mirrors.py",
+      "sha256": "caf86aa24d8630cfe9da671ad9a6a67079889fcf18a45d5a103b98b0f87b6890",
+      "bytes": 24100
+    },
+    "release.pub": {
+      "source_path": "assets/trusted-keys/ota-release.minisign.pub",
+      "sha256": "a6b66e6d1c7891479ac30e9ef79691a7b036f122421941b966c8295ddf91798a",
+      "bytes": 112
+    }
+  },
+  "boundary": "Historical byte-preserving public source and release public key; current hashes are source receipts only, not a rerun or signing approval."
+}

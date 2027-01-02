@@ -1,0 +1,29 @@
+be.alexandervanhee.gradia	图形	给客服工单、作业和操作说明中的截图加标记。
+com.github.dynobo.normcap	办公	选取屏幕局部识别文字，方便录入图片资料。中文识别需另验语言包。
+com.github.finefindus.eyedropper	图形	网页和界面设计时拾取颜色并复制色值。
+com.github.flxzt.rnote	办公	手写课堂笔记、画草图及批注文档。
+com.github.huluti.Curtail	图形	批量压缩照片，满足报名系统或邮件附件的大小限制。
+com.github.qarmin.szyszka	工具	按规则批量整理照片和资料的文件名。
+com.toolstack.Folio	办公	用 Markdown 记录会议纪要和个人笔记。
+dev.geopjr.Collision	工具	核对软件下载或文件传递前后的校验和。
+io.github.JakubMelka.Pdf4qt	办公	阅读并批注 PDF 合同、讲义和扫描件。
+io.github.alainm23.planify	办公	按日期、项目和优先级整理待办事项。
+io.github.archisman_panigrahi.QuickBib	教育	为课程论文和研究资料整理文献引用。
+io.github.faridjaff.StickyNotesCanvas	办公	用便笺画布安排待办和讨论要点。
+io.github.ferraridamiano.ConverterNOW	工具	在日常生活和工程学习中换算长度、重量等单位。
+io.github.finefindus.Hieroglyphic	教育	查找 LaTeX 和 Typst 数学符号，辅助论文排版。
+io.github.gimletlove.imagecompare	图形	并排比对修改前后的照片、图纸和设计稿。
+io.github.mihnea_radulescu.quickpdfjoin	办公	将多份证明或分章节讲义合为一份 PDF。
+io.gitlab.adhami3310.Converter	图形	批量转换图片格式和尺寸，适应不同上传要求。
+io.gitlab.gjwu.pdf-tinkerer	办公	调整 PDF 页面并整理扫描资料。
+io.gitlab.news_flash.NewsFlash	阅读	订阅和分类阅读支持 RSS 的资讯与技术博客。
+me.broken_by.PdfMetadataEditor	办公	修订 PDF 的标题、作者等文件属性。
+net.ffkkinos.Wildcard	开发	在本地样本文本上检查正则表达式匹配结果。
+org.gaphor.Gaphor	开发	绘制 UML 模型，梳理软件设计和课程项目。
+org.gnome.World.Citations	教育	维护 BibTeX 参考文献库并查阅文献条目。
+org.gnome.design.Contrast	图形	检查文字和背景的颜色对比度，辅助无障碍设计。
+org.kde.qrca	工具	生成二维码并从图片识别二维码内容。
+org.qownnotes.QOwnNotes	办公	管理本地 Markdown 笔记和待办清单。
+org.scratchmark.Scratchmark	办公	专注撰写 Markdown 长文，整理文章和技术说明。
+org.triliumnotes.Trilium	办公	用树形结构和链接整理个人知识库。
+se.sjoerd.Graphs	教育	导入实验和统计数据，绘图并分析曲线。

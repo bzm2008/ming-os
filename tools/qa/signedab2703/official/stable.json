@@ -1,0 +1,107 @@
+{
+  "schema": "ming.update.discovery.v1",
+  "channel": "stable",
+  "prerelease": false,
+  "version": "27.0.2",
+  "build_id": "2702-release-9bf7a20f919e-20270101T161358Z",
+  "capability": "transactional-slot-v1",
+  "ready": true,
+  "available": true,
+  "has_update": true,
+  "delivery": "iso",
+  "update_type": "major",
+  "architecture": "amd64",
+  "filename": "ming-os-27.0.2-amd64.iso",
+  "size": 1898618880,
+  "checksum": "b01f488a1715594e844f2b81432f4d99cfb5bc642831d9a7ed99faac67dd5ffc",
+  "download_url": "https://downloads.sca-hub.cn/ota/b01f488a1715594e844f2b81432f4d99cfb5bc642831d9a7ed99faac67dd5ffc.iso",
+  "source_archive": {
+    "filename": "Ming-OS-27.0.2-9bf7a20f919e-source-and-notices.tar",
+    "size": 5847347200,
+    "checksum": "6c9b8a80d596e25da58531b609831eb18e8a04ff75f6dccf8a691532a7b247d1",
+    "download_url": "https://github.com/bzm2008/ming-os/releases/tag/ming-os-27.0.2-sources-9bf7a20f919e",
+    "parts": [
+      {
+        "filename": "Ming-OS-27.0.2-9bf7a20f919e-source-and-notices.tar.001",
+        "size": 500000000,
+        "checksum": "adba9307b2457a78e13b57a888dd72b9a720cdc86478823a1cdc398cec220d95",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.2-sources-9bf7a20f919e/Ming-OS-27.0.2-9bf7a20f919e-source-and-notices.tar.001"
+      },
+      {
+        "filename": "Ming-OS-27.0.2-9bf7a20f919e-source-and-notices.tar.002",
+        "size": 500000000,
+        "checksum": "1e76c64b3eeae9ff8281a251bdb82878fee7f84ace9b858127a7466cd55c5581",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.2-sources-9bf7a20f919e/Ming-OS-27.0.2-9bf7a20f919e-source-and-notices.tar.002"
+      },
+      {
+        "filename": "Ming-OS-27.0.2-9bf7a20f919e-source-and-notices.tar.003",
+        "size": 500000000,
+        "checksum": "36bc09af9e48d1fe5ae1c7b1f9d63041ada96f9395b8d50bb8d0e1b528d14dcf",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.2-sources-9bf7a20f919e/Ming-OS-27.0.2-9bf7a20f919e-source-and-notices.tar.003"
+      },
+      {
+        "filename": "Ming-OS-27.0.2-9bf7a20f919e-source-and-notices.tar.004",
+        "size": 500000000,
+        "checksum": "7e4913261021bb0dba1326e0f2fb0c289135c7181e9882b5b0f9a51c4e0cfbd6",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.2-sources-9bf7a20f919e/Ming-OS-27.0.2-9bf7a20f919e-source-and-notices.tar.004"
+      },
+      {
+        "filename": "Ming-OS-27.0.2-9bf7a20f919e-source-and-notices.tar.005",
+        "size": 500000000,
+        "checksum": "31591eb8d66631b444a198d79041798da96dcf9943cf9a2a6392778ab5c8c13a",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.2-sources-9bf7a20f919e/Ming-OS-27.0.2-9bf7a20f919e-source-and-notices.tar.005"
+      },
+      {
+        "filename": "Ming-OS-27.0.2-9bf7a20f919e-source-and-notices.tar.006",
+        "size": 500000000,
+        "checksum": "e68b9928a246a7a3909d4c77dcf4681ce194fbcc8d02b76a4c84bb0bb827b26c",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.2-sources-9bf7a20f919e/Ming-OS-27.0.2-9bf7a20f919e-source-and-notices.tar.006"
+      },
+      {
+        "filename": "Ming-OS-27.0.2-9bf7a20f919e-source-and-notices.tar.007",
+        "size": 500000000,
+        "checksum": "f9aaea1500c022b2edea96df0fc43a88ed0a15d9e11992061affef44db1f862f",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.2-sources-9bf7a20f919e/Ming-OS-27.0.2-9bf7a20f919e-source-and-notices.tar.007"
+      },
+      {
+        "filename": "Ming-OS-27.0.2-9bf7a20f919e-source-and-notices.tar.008",
+        "size": 500000000,
+        "checksum": "1c7fa60d5ae9e18bf385fd72bdb1c4ed21a162a54a336eaa865c1f678f30a648",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.2-sources-9bf7a20f919e/Ming-OS-27.0.2-9bf7a20f919e-source-and-notices.tar.008"
+      },
+      {
+        "filename": "Ming-OS-27.0.2-9bf7a20f919e-source-and-notices.tar.009",
+        "size": 500000000,
+        "checksum": "475edb34b5fea0c5ad7663b11d8af097820cd594ad85fb2c138aff910de9f5d0",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.2-sources-9bf7a20f919e/Ming-OS-27.0.2-9bf7a20f919e-source-and-notices.tar.009"
+      },
+      {
+        "filename": "Ming-OS-27.0.2-9bf7a20f919e-source-and-notices.tar.010",
+        "size": 500000000,
+        "checksum": "f606d002cdfa2210a936f60a17b3cac4bd451074dd1131ea4293abe92ce5dca7",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.2-sources-9bf7a20f919e/Ming-OS-27.0.2-9bf7a20f919e-source-and-notices.tar.010"
+      },
+      {
+        "filename": "Ming-OS-27.0.2-9bf7a20f919e-source-and-notices.tar.011",
+        "size": 500000000,
+        "checksum": "d70d596808f67aab81fb108386fdda5dd0de3ccc36c1645643e055056c96b8ae",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.2-sources-9bf7a20f919e/Ming-OS-27.0.2-9bf7a20f919e-source-and-notices.tar.011"
+      },
+      {
+        "filename": "Ming-OS-27.0.2-9bf7a20f919e-source-and-notices.tar.012",
+        "size": 347347200,
+        "checksum": "40cc01f914cdaad081a09d36d85beef740565c28cbe2f98b574103ec6e6ff5b9",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.2-sources-9bf7a20f919e/Ming-OS-27.0.2-9bf7a20f919e-source-and-notices.tar.012"
+      }
+    ]
+  },
+  "notices_archive": {
+    "filename": "ming-os-27.0.2-9bf7a20f919e-notices.zip",
+    "size": 8641597,
+    "checksum": "b8a62d2596156ce7f1c1be084cd07c98849cdf00e91aa8078c477cb87c738dd6",
+    "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.2-sources-9bf7a20f919e/ming-os-27.0.2-9bf7a20f919e-notices.zip"
+  },
+  "trusted_comment": "Ming OS OTA 27.0.2 formal stable",
+  "notes": "铭 OS 27「青岚流光」27.0.2 amd64 正式版。新增本机密码延期与离线恢复码、通知中心、任务栏悬停和触控改进。延期仅能遮屏，任何在场的人都能访问桌面。恢复码需提前保存，不解锁磁盘。升级前请备份重要资料。升级保留原账户和个人数据，自装的系统级软件可能需要重装。整盘新装至少 28 GiB，所选目标盘会被清空。请核对目标磁盘。Legacy BIOS 对 NVMe 启动的支持依机型而异，硬件兼容性请先用 Live 测试。",
+  "signature": "untrusted comment: signature from minisign secret key\nRURzZYmZS9i0ByHFU20ptQPLROzS6p2XaDGvYXDeN99FvL/v/RhnzXcP4NMBVHfaKr41qQR3L2zzxXME3ud1f1z6bqqZru28Vwg=\ntrusted comment: Ming OS OTA 27.0.2 formal stable\nuEpf0PF+sPiQh6wMt7GhisEl58VG40maZblgDNGKxJ9bMPI++UXNcGMdwUSFJeN8OEXoJsfzjuZY8l0FsrqrAw==\n"
+}

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="DB899EA1-956D-46A6-92BE-44B29DA50095" Name="Ming QA 27 Windows Sample"
+           Manufacturer="Ming QA" Version="1.0.0" Language="1033"
+           UpgradeCode="DBDE14E0-4DD8-43F8-8CE8-98762ADADDEA">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine"/>
+    <Media Id="1" Cabinet="MingSample.cab" EmbedCab="yes"/>
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLDIR" Name="Ming QATest">
+          <Component Id="SampleApp" Guid="F8C29023-86AA-4848-BB7E-83F14A90AB71" Win64="yes">
+            <File Id="MingProgram" Name="MingSample.exe" Source="MingSample.exe" KeyPath="yes"/>
+          </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+    <Feature Id="DefaultFeature" Title="Synthetic sample" Level="1">
+      <ComponentRef Id="SampleApp"/>
+    </Feature>
+  </Product>
+</Wix>

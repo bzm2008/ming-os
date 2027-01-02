@@ -298,8 +298,9 @@ class DiagnosticsAndRc4Contracts(unittest.TestCase):
             self.assertIn(marker, uploader)
         self.assertNotIn('tar -xzf "${archive}"', uploader)
 
-    def test_build_is_rc4_and_requires_verified_xiahai_asset(self):
-        self.assertIn('readonly MING_OS_BUILD_SUFFIX="rc4"', BUILD)
+    def test_preview_preserves_verified_xiahai_opt_in(self):
+        self.assertIn('readonly MING_OS_BUILD_SUFFIX="preview1"', BUILD)
+        self.assertIn('readonly MING_SKIP_XIAHAI="${MING_SKIP_XIAHAI:-1}"', BUILD)
         self.assertIn("MING_XIAHAI_DEB_SOURCE", BUILD)
         self.assertIn("xiahai-xiaoming_0.0.2-beta_amd64.deb", BUILD)
         self.assertIn("dpkg-deb --info", BUILD)

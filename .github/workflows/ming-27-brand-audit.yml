@@ -1,0 +1,82 @@
+name: Ming 27 official desktop brand review
+on:
+  push:
+    branches: [codex/ming-os-27-release]
+    paths: ['tools/qa/brands27/request.json']
+permissions:
+  contents: read
+jobs:
+  select:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      list: ${{ steps.review.outputs.list }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - id: review
+        run: |
+          set -euo pipefail
+          python3 -IB - <<'PY' >> "$GITHUB_OUTPUT"
+          from pathlib import Path
+          import json,runpy
+          source=Path('tools/qa/brands27')
+          approved=runpy.run_path(str(source/'sources.py'))['STATIC']
+          request=json.loads((source/'request.json').read_text())
+          names=request['brands']
+          assert type(names) is list and 0<len(names)<=14 and len(names)==len(set(names)) and all(n in approved for n in names)
+          print("list="+json.dumps(names))
+          PY
+  public:
+    needs: select
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      BRAND: ${{ matrix.brand }}
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        brand: ${{ fromJSON(needs.select.outputs.list) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Prepare isolated browser for the WPS website
+        if: matrix.brand == 'wps'
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/web/node_modules/playwright-core"
+          curl --proto '=https' -fsS --retry 2 --max-time 60 https://registry.npmjs.org/playwright-core/-/playwright-core-1.55.0.tgz > "$RUNNER_TEMP/core.tgz"
+          test "$(openssl dgst -sha512 -binary "$RUNNER_TEMP/core.tgz" | openssl base64 -A)" = 'GvZs4vU3U5ro2nZpeiwyb0zuFaqb9sUiAJuyrWpcGouD8y9/HLgGbNRjIph7zU9D3hnPaisMl9zG9CgFi/biIg=='
+          tar -xzf "$RUNNER_TEMP/core.tgz" --strip-components=1 -C "$RUNNER_TEMP/web/node_modules/playwright-core"
+      - name: Retrieve from the public publisher only
+        run: |
+          set -euo pipefail
+          folder="$RUNNER_TEMP/packet"
+          mkdir -m700 "$folder"
+          export NODE_PATH="$RUNNER_TEMP/web/node_modules"
+          timeout -k 5s 9m python3 -IB tools/qa/brands27/probe.py retrieve "$BRAND" "$folder"
+      - name: Inspect metadata and desktop files without installing or running the package
+        run: |
+          set -euo pipefail
+          docker build -t ming-deb-metadata - <<'DOCKER'
+          FROM debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f
+          RUN apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update -qq && \
+              DEBIAN_FRONTEND=noninteractive apt-get -yqq install --no-install-recommends python3
+          DOCKER
+          docker run --rm --network none --read-only --security-opt=no-new-privileges --cap-drop=ALL \
+            --user "$(id -u):$(id -g)" --memory=1536m --cpus=2 --pids-limit=100 \
+            --tmpfs /tmp:rw,noexec,nosuid,nodev,size=128m \
+            -v "$PWD/tools/qa/brands27:/qa:ro" -v "$RUNNER_TEMP/packet:/packet:rw" \
+            ming-deb-metadata python3 -IB /qa/probe.py inspect "$BRAND" /packet
+          jq -e '.metadata_read == true and .download_verified == true and .installed == false' "$RUNNER_TEMP/packet/report.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming27-brand-${{ matrix.brand }}
+          path: ${{ runner.temp }}/packet/report.json
+          if-no-files-found: warn
+          retention-days: 14

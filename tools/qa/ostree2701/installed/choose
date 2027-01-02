@@ -1,0 +1,14 @@
+#!/bin/sh
+[ "$1" != prereqs ] || exit 0
+case " $(cat /proc/cmdline) " in
+    *" ostree=/ostree/boot."*)
+        /usr/lib/ostree/ostree-prepare-root "${rootmnt}" || { echo MING_TREE_PREPARE_FAILED >/dev/ttyS0; exit 1; }
+        # The guest uses initramfs-tools and no ostree-boot systemd
+        # generator. Bind this stateroot's private var before PID 1 starts.
+        if ! grep -q " ${rootmnt}/var " /proc/mounts; then
+            mount --bind "${rootmnt}/sysroot/ostree/deploy/ming/var" "${rootmnt}/var" || exit 1
+            echo QA_VAR_BOUND >/dev/ttyS0
+        fi
+        echo MING_TREE_PREPARED >/dev/ttyS0
+        ;;
+esac

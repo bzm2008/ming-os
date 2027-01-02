@@ -1,0 +1,39 @@
+#!/bin/bash
+# Disposable Debian CI layer only. No maintainer scripts from the EFI or kernel packages.
+set -euo pipefail
+[[ $PWD == /control && ! -e /control/root && $(dpkg --print-architecture) == amd64 ]]
+mkdir -m755 root
+kernel=$(apt-cache depends linux-image-amd64 | awk '/Depends: linux-image-[0-9]/ {print $2}')
+[[ $kernel =~ ^linux-image-[0-9][a-z0-9.+-]*-amd64$ ]]
+install -d -o _apt -m755 downloads
+(cd downloads && apt-get -o Acquire::Retries=3 download shim-signed shim-unsigned grub-efi-amd64-signed "$kernel")
+for package in downloads/*.deb; do
+    dpkg-deb -f "$package" Package Version Architecture Source >> packages.txt
+    sha256sum "$package" >> packages.txt
+    dpkg-deb -x "$package" root
+done
+test "$(find downloads -maxdepth 1 -name '*.deb' | wc -l)" == 4
+test -s root/usr/share/shim/debian-uefi-ca.der
+# Keep the original signed binaries in the container only.
+
+# The Debian amd64 kernel may package efivarfs as a signed module. Keep its
+# internal signature intact and only load it under the guest's lockdown policy.
+release=${kernel#linux-image-}
+echo "kernel-release $release" >> packages.txt
+if grep -qx CONFIG_EFIVAR_FS=m "root/boot/config-$release"; then
+    mapfile -t modules < <(find root -type f -path "*/modules/$release/kernel/fs/efivarfs/efivarfs.ko*")
+    [[ ${#modules[@]} == 1 ]]
+    case "${modules[0]}" in
+        *.ko.xz) xz -dc "${modules[0]}" > efivarfs.ko ;;
+        *.ko.zst) zstd -dc "${modules[0]}" > efivarfs.ko ;;
+        *.ko) cp "${modules[0]}" efivarfs.ko ;;
+        *) exit 1 ;;
+    esac
+    [[ $(modinfo -F vermagic ./efivarfs.ko) == "$release "* && -n $(modinfo -F signer ./efivarfs.ko) ]]
+    modinfo -F signer ./efivarfs.ko >> packages.txt
+    sha256sum ./efivarfs.ko >> packages.txt
+    busybox --list | grep -Fx insmod
+else
+    grep -x CONFIG_EFIVAR_FS=y "root/boot/config-$release"
+fi
+[[ $(printf '\007\000\000\000\001' | busybox hexdump -v -e '1/1 "%02x"') == 0700000001 ]]

@@ -1,0 +1,2133 @@
+{
+  "schema": "ming.catalog.extra-release-review.v1",
+  "review_date": "2026-12-29",
+  "scope": "Distinct desktop scenarios, screened before official publisher metadata. No complete binary acquisition, application execution, account login, license acceptance, installation or runtime claims.",
+  "screen_scope_sha256": "693a16359bdcef3817ecfe8352b7de28af866dd562ef77a6f9b2086904f2a48b",
+  "deduplication": {
+    "c04_commit": "840c035ac465630abb3e45ed395cd2292239c8bb",
+    "current_release_commit": "092539f6a3904f67ba675ebd07f9fc729505e098",
+    "prior_catalog_results_count": 188,
+    "spark_lists": [
+      {
+        "category": "chat",
+        "source": "https://cdn.d.store.deepinos.org.cn/store/chat/applist.json",
+        "entries": 32,
+        "canonical_sha256": "ec3de480286c89f8d079823413dcfdfef961d01f1bf57ecddbeeefede2f7fe83"
+      },
+      {
+        "category": "development",
+        "source": "https://cdn.d.store.deepinos.org.cn/store/development/applist.json",
+        "entries": 116,
+        "canonical_sha256": "0c5d96e70071352d6a74da9caab323a72c994bf3993456a46f5a5340f3527456"
+      },
+      {
+        "category": "games",
+        "source": "https://cdn.d.store.deepinos.org.cn/store/games/applist.json",
+        "entries": 109,
+        "canonical_sha256": "2a6aa5d569027a00df220d1a0895a194401ba053050d768b72d4a0eef15ab945"
+      },
+      {
+        "category": "image_graphics",
+        "source": "https://cdn.d.store.deepinos.org.cn/store/image_graphics/applist.json",
+        "entries": 45,
+        "canonical_sha256": "bc7ca2197cd1c4f83ac4c37fffe300f82236ff27ac78e6b55f1ab37e743d8d20"
+      },
+      {
+        "category": "music",
+        "source": "https://cdn.d.store.deepinos.org.cn/store/music/applist.json",
+        "entries": 45,
+        "canonical_sha256": "decbd8050e6237bc29e50e0a50cc3f767bebb578b490affe8158383737421616"
+      },
+      {
+        "category": "network",
+        "source": "https://cdn.d.store.deepinos.org.cn/store/network/applist.json",
+        "entries": 121,
+        "canonical_sha256": "5a89d4f7961be5b899bac95dc88e3ddc36a8414b08bda96c079fd46cb30aa60d"
+      },
+      {
+        "category": "office",
+        "source": "https://cdn.d.store.deepinos.org.cn/store/office/applist.json",
+        "entries": 143,
+        "canonical_sha256": "255493a73351457d9aa2818e0b3c93d0de1dd83468d5fec2685f0cae52afff0c"
+      },
+      {
+        "category": "others",
+        "source": "https://cdn.d.store.deepinos.org.cn/store/others/applist.json",
+        "entries": 24,
+        "canonical_sha256": "afef00877cd2b5604fa9c9817ea6900e9ad45425472783c4eb8bf5459e004701"
+      },
+      {
+        "category": "reading",
+        "source": "https://cdn.d.store.deepinos.org.cn/store/reading/applist.json",
+        "entries": 35,
+        "canonical_sha256": "26c6d70a270920ba3133397d6f06b395cc996d0378c515ae669c6fcb437308d9"
+      },
+      {
+        "category": "themes",
+        "source": "https://cdn.d.store.deepinos.org.cn/store/themes/applist.json",
+        "entries": 50,
+        "canonical_sha256": "b31794a78bfb49d6974ee713f05498e331979b948f11ba215dcf5ad37cda8421"
+      },
+      {
+        "category": "tools",
+        "source": "https://cdn.d.store.deepinos.org.cn/store/tools/applist.json",
+        "entries": 220,
+        "canonical_sha256": "06635be99dc8f249892493b38601a95894db03537ef3f3d6d1b2264065f5e9e8"
+      },
+      {
+        "category": "video",
+        "source": "https://cdn.d.store.deepinos.org.cn/store/video/applist.json",
+        "entries": 59,
+        "canonical_sha256": "5c56c225efd78cacf2cd798ac86a76b66f518cda991eb5572b32daa3b2edfae1"
+      }
+    ],
+    "spark_total_entries": 999,
+    "spark_review_complete": true,
+    "prior_extra_review_inventories": {
+      "community_source_review_commit": "2141dcd0",
+      "community_source_review_count": 46,
+      "desktop_pair_lock_count": 16,
+      "portable_pair_lock_count": 3
+    }
+  },
+  "screened_count": 40,
+  "excluded_existing_count": 13,
+  "applications": [
+    {
+      "app_id": "ente-photos",
+      "name": "Ente Photos",
+      "repository": "ente/photos-desktop",
+      "scenario": "家庭相册、照片导入和资料整理",
+      "zh_search": "照片 相册 本地导入",
+      "pinyin_search": "zhao pian xiang ce",
+      "publisher_docs": [
+        "https://ente.com/photos/download/desktop/",
+        "https://github.com/ente/ente/tree/main/desktop",
+        "https://help-content.ente.io/help/photos/getting-started/installation",
+        "https://github.com/ente/photos-desktop",
+        "https://github.com/ente/ente/blob/main/.github/docs/app-release.md"
+      ],
+      "locale_evidence_type": "two-tagged-mainland-chinese-ui-resource-files",
+      "architecture_evidence": "filename-explicit",
+      "priority": "conditional",
+      "qa_scope": "只用合成照片和隔离授权环境，不上传用户相册、不接真实云账户。",
+      "format": "deb",
+      "release_assets": [
+        {
+          "tag": "v2.0.1",
+          "release_page": "https://github.com/ente/photos-desktop/releases/tag/v2.0.1",
+          "release_id": 492387886,
+          "published_at": "2026-12-28T10:50:31Z",
+          "release_draft": false,
+          "release_prerelease": false,
+          "release_author": "ente-ci[bot]",
+          "release_api": "https://api.github.com/repos/ente/photos-desktop/releases/tags/v2.0.1",
+          "asset_id": 957726499,
+          "name": "ente-2.0.1-amd64.deb",
+          "filename": "ente-2.0.1-amd64.deb",
+          "asset_state": "uploaded",
+          "bytes": 147110368,
+          "digest": "sha256:2d61d78a1b11a36bf10721ca817d0aeeea5ca263cded705b155fa03188d1fd94",
+          "sha256": "2d61d78a1b11a36bf10721ca817d0aeeea5ca263cded705b155fa03188d1fd94",
+          "url": "https://github.com/ente/photos-desktop/releases/download/v2.0.1/ente-2.0.1-amd64.deb",
+          "format": "deb"
+        },
+        {
+          "tag": "v2.0.0",
+          "release_page": "https://github.com/ente/photos-desktop/releases/tag/v2.0.0",
+          "release_id": 456879018,
+          "published_at": "2026-11-30T11:51:09Z",
+          "release_draft": false,
+          "release_prerelease": false,
+          "release_author": "ente-ci[bot]",
+          "release_api": "https://api.github.com/repos/ente/photos-desktop/releases/tags/v2.0.0",
+          "asset_id": 811689452,
+          "name": "ente-2.0.0-amd64.deb",
+          "filename": "ente-2.0.0-amd64.deb",
+          "asset_state": "uploaded",
+          "bytes": 145994544,
+          "digest": "sha256:0c25b54eb668aea5b52cdaf81b88ff32df9568156a62c3c00c109e30645e9ba1",
+          "sha256": "0c25b54eb668aea5b52cdaf81b88ff32df9568156a62c3c00c109e30645e9ba1",
+          "url": "https://github.com/ente/photos-desktop/releases/download/v2.0.0/ente-2.0.0-amd64.deb",
+          "format": "deb"
+        }
+      ],
+      "source_licenses": [
+        {
+          "tag": "v2.0.1",
+          "source_license_spdx": "AGPL-3.0",
+          "source_license_sha256": "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0",
+          "bytes": 34523,
+          "source_license_page": "https://github.com/ente/photos-desktop/blob/v2.0.1/LICENSE",
+          "document_title": "GNU AFFERO GENERAL PUBLIC LICENSE",
+          "binary_and_third_party_license_reviewed": false
+        },
+        {
+          "tag": "v2.0.0",
+          "source_license_spdx": "AGPL-3.0",
+          "source_license_sha256": "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0",
+          "bytes": 34523,
+          "source_license_page": "https://github.com/ente/photos-desktop/blob/v2.0.0/LICENSE",
+          "document_title": "GNU AFFERO GENERAL PUBLIC LICENSE",
+          "binary_and_third_party_license_reviewed": false
+        }
+      ],
+      "issues": [],
+      "complete_binary_license_clearance": false,
+      "installation_verified": false,
+      "application_runtime_verified": false,
+      "new_application_count": 0,
+      "project": {
+        "repository_url": "https://github.com/ente/photos-desktop",
+        "homepage": "https://github.com/ente/ente",
+        "description": "📦 Binary releases of the Ente Photos desktop app",
+        "owner": "ente",
+        "repo_spdx": "AGPL-3.0",
+        "archived": false,
+        "fork": false,
+        "repository_default_readme": "https://github.com/ente/photos-desktop/blob/main/README.md",
+        "readme_sha256": "8342e8c57bde5c5fbc969c95871a8a4824bc66fc059919c71c2608a51447b1a9",
+        "readme_contains_chinese_language_reference": false
+      },
+      "existing_brand_matches": [],
+      "deduplication_status": "no-match-in-reviewed-public-inventories",
+      "source_license_scope_review": {
+        "status": "publisher-split-repository-paired-source-tags-reviewed",
+        "publication_process": "https://github.com/ente/ente/blob/main/.github/docs/app-release.md",
+        "source_project": "https://github.com/ente/ente",
+        "source_license_documents": [
+          {
+            "release_tag": "v2.0.1",
+            "source_tag": "photos-desktop-v2.0.1",
+            "source_license_page": "https://github.com/ente/ente/blob/photos-desktop-v2.0.1/LICENSE",
+            "source_license_spdx": "AGPL-3.0",
+            "source_license_sha256": "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0",
+            "bytes": 34523
+          },
+          {
+            "release_tag": "v2.0.0",
+            "source_tag": "photos-desktop-v2.0.0",
+            "source_license_page": "https://github.com/ente/ente/blob/photos-desktop-v2.0.0/LICENSE",
+            "source_license_spdx": "AGPL-3.0",
+            "source_license_sha256": "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0",
+            "bytes": 34523
+          }
+        ],
+        "details": "发布仓与源码仓精确对应版本的许可均为 AGPL-3.0；完整依赖、商标、发行包与源码构建可复现性仍待独立检查。"
+      },
+      "candidate_status": "conditional-official-deb-pair",
+      "locale_source_evidence": {
+        "details": "官方发布文档指明桌面稳定版独立仓；两个同版本 monorepo source tag 均实际存在共享界面 zh-CN locale。实际桌面运行语言、离线与服务端连接待验。",
+        "source_paths": [
+          {
+            "tag": "v2.0.1",
+            "source_tag": "photos-desktop-v2.0.1",
+            "source_repository": "ente/ente",
+            "url": "https://github.com/ente/ente/blob/photos-desktop-v2.0.1/web/packages/base/locales/zh-CN/translation.json"
+          },
+          {
+            "tag": "v2.0.0",
+            "source_tag": "photos-desktop-v2.0.0",
+            "source_repository": "ente/ente",
+            "url": "https://github.com/ente/ente/blob/photos-desktop-v2.0.0/web/packages/base/locales/zh-CN/translation.json"
+          }
+        ],
+        "binary_runtime_locale_verified": false
+      }
+    },
+    {
+      "app_id": "caesium",
+      "name": "Caesium Image Compressor",
+      "repository": "Lymphatus/caesium-image-compressor",
+      "scenario": "照片压缩、批量缩图和上传前处理",
+      "zh_search": "图片压缩 照片 压缩 批量",
+      "pinyin_search": "tu pian ya suo",
+      "publisher_docs": [
+        "https://saerasoft.com/caesium",
+        "https://github.com/Lymphatus/caesium-image-compressor"
+      ],
+      "locale_evidence_type": "publisher-localization-to-review",
+      "architecture_evidence": "filename-explicit",
+      "priority": "conditional",
+      "qa_scope": "只处理合成照片副本、核查格式/尺寸和保留原图；不运行来历不明的外部插件。",
+      "format": "appimage",
+      "release_assets": [],
+      "source_licenses": [],
+      "issues": [
+        {
+          "tag": "v2.8.5",
+          "reason": "missing-or-ambiguous-amd64-asset"
+        },
+        {
+          "tag": "v2.8.4",
+          "reason": "missing-or-ambiguous-amd64-asset"
+        }
+      ],
+      "complete_binary_license_clearance": false,
+      "installation_verified": false,
+      "application_runtime_verified": false,
+      "new_application_count": 0,
+      "project": {
+        "repository_url": "https://github.com/Lymphatus/caesium-image-compressor",
+        "homepage": "https://saerasoft.com/caesium",
+        "description": "Caesium is an image compression software that helps you store, send and share digital pictures, supporting JPG, PNG, WebP and TIFF formats.   You can quickly reduce the file size (and resolution, if you want) by preserving the overall quality of the ",
+        "owner": "Lymphatus",
+        "repo_spdx": "GPL-3.0",
+        "archived": false,
+        "fork": false,
+        "repository_default_readme": "https://github.com/Lymphatus/caesium-image-compressor/blob/main/README.md",
+        "readme_sha256": "a5a5997c9aad53100197513f9cbd807da7ea34b6ccc6b207498e2dbb3adc0260",
+        "readme_contains_chinese_language_reference": true
+      },
+      "existing_brand_matches": [],
+      "deduplication_status": "no-match-in-reviewed-public-inventories",
+      "candidate_status": "two-stable-assets-unverified"
+    },
+    {
+      "app_id": "picview",
+      "name": "PicView",
+      "repository": "Ruben2776/PicView",
+      "scenario": "本地图片查看、照片浏览与基础编辑",
+      "zh_search": "看图 图片 照片 浏览器",
+      "pinyin_search": "kan tu zhao pian",
+      "publisher_docs": [
+        "https://picview.org/",
+        "https://github.com/Ruben2776/PicView"
+      ],
+      "locale_evidence_type": "publisher-localization-to-review",
+      "architecture_evidence": "filename-explicit",
+      "priority": "conditional",
+      "qa_scope": "仅本地合成图片并核查格式与缩放。",
+      "format": "deb",
+      "release_assets": [],
+      "source_licenses": [],
+      "issues": [
+        {
+          "tag": "5.3.1",
+          "reason": "missing-or-ambiguous-amd64-asset"
+        },
+        {
+          "tag": "5.3.0",
+          "reason": "missing-or-ambiguous-amd64-asset"
+        }
+      ],
+      "complete_binary_license_clearance": false,
+      "installation_verified": false,
+      "application_runtime_verified": false,
+      "new_application_count": 0,
+      "project": {
+        "repository_url": "https://github.com/Ruben2776/PicView",
+        "homepage": "https://picview.org",
+        "description": "Fast, free and customizable picture viewer",
+        "owner": "Ruben2776",
+        "repo_spdx": "NOASSERTION",
+        "archived": false,
+        "fork": false,
+        "repository_default_readme": "https://github.com/Ruben2776/PicView/blob/dev/.github/README.md",
+        "readme_sha256": "640ee7110a2143be93c06aeb51d92a7d733d0f6f037a46923d80c32471cf2968",
+        "readme_contains_chinese_language_reference": true
+      },
+      "existing_brand_matches": [],
+      "deduplication_status": "no-match-in-reviewed-public-inventories",
+      "candidate_status": "two-stable-assets-unverified"
+    },
+    {
+      "app_id": "nomacs",
+      "name": "nomacs",
+      "repository": "nomacs/nomacs",
+      "scenario": "本地照片浏览和基本图像编辑",
+      "zh_search": "图片 查看 照片 相册",
+      "pinyin_search": "tu pian cha kan",
+      "publisher_docs": [
+        "https://nomacs.org/",
+        "https://github.com/nomacs/nomacs"
+      ],
+      "locale_evidence_type": "two-tagged-mainland-chinese-ui-resource-files",
+      "architecture_evidence": "filename-explicit",
+      "priority": "conditional",
+      "qa_scope": "只处理合成或授权图片，不扫描真实相册。",
+      "format": "appimage",
+      "release_assets": [
+        {
+          "tag": "3.22.6",
+          "release_page": "https://github.com/nomacs/nomacs/releases/tag/3.22.6",
+          "release_id": 488996328,
+          "published_at": "2026-12-19T13:00:43Z",
+          "release_draft": false,
+          "release_prerelease": false,
+          "release_author": "scrubbbbs",
+          "release_api": "https://api.github.com/repos/nomacs/nomacs/releases/tags/3.22.6",
+          "asset_id": 905929528,
+          "name": "nomacs-linux-x86_64.AppImage",
+          "filename": "nomacs-linux-x86_64.AppImage",
+          "asset_state": "uploaded",
+          "bytes": 65047032,
+          "digest": "sha256:7afe05cd7eb7f2fc6666f059d00cf31c1eb27e0289db965f44e3902fb586e65e",
+          "sha256": "7afe05cd7eb7f2fc6666f059d00cf31c1eb27e0289db965f44e3902fb586e65e",
+          "url": "https://github.com/nomacs/nomacs/releases/download/3.22.6/nomacs-linux-x86_64.AppImage",
+          "format": "appimage"
+        },
+        {
+          "tag": "3.22.5",
+          "release_page": "https://github.com/nomacs/nomacs/releases/tag/3.22.5",
+          "release_id": 435050787,
+          "published_at": "2026-11-05T10:44:15Z",
+          "release_draft": false,
+          "release_prerelease": false,
+          "release_author": "novomesk",
+          "release_api": "https://api.github.com/repos/nomacs/nomacs/releases/tags/3.22.5",
+          "asset_id": 723753145,
+          "name": "nomacs-linux-x86_64.AppImage",
+          "filename": "nomacs-linux-x86_64.AppImage",
+          "asset_state": "uploaded",
+          "bytes": 64735736,
+          "digest": "sha256:427fab54df8a8372ca6ec85060ec78390bf0b9386ae844c72e5c801a9f168878",
+          "sha256": "427fab54df8a8372ca6ec85060ec78390bf0b9386ae844c72e5c801a9f168878",
+          "url": "https://github.com/nomacs/nomacs/releases/download/3.22.5/nomacs-linux-x86_64.AppImage",
+          "format": "appimage"
+        }
+      ],
+      "source_licenses": [
+        {
+          "tag": "3.22.6",
+          "source_license_spdx": "GPL-3.0",
+          "source_license_sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+          "bytes": 35149,
+          "source_license_page": "https://github.com/nomacs/nomacs/blob/3.22.6/LICENSE",
+          "document_title": "GNU GENERAL PUBLIC LICENSE",
+          "binary_and_third_party_license_reviewed": false
+        },
+        {
+          "tag": "3.22.5",
+          "source_license_spdx": "GPL-3.0",
+          "source_license_sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+          "bytes": 35149,
+          "source_license_page": "https://github.com/nomacs/nomacs/blob/3.22.5/LICENSE",
+          "document_title": "GNU GENERAL PUBLIC LICENSE",
+          "binary_and_third_party_license_reviewed": false
+        }
+      ],
+      "issues": [],
+      "complete_binary_license_clearance": false,
+      "installation_verified": false,
+      "application_runtime_verified": false,
+      "new_application_count": 0,
+      "project": {
+        "repository_url": "https://github.com/nomacs/nomacs",
+        "homepage": "https://nomacs.org/",
+        "description": "nomacs is a free image viewer for windows, linux, and mac systems.",
+        "owner": "nomacs",
+        "repo_spdx": "GPL-3.0",
+        "archived": false,
+        "fork": false,
+        "repository_default_readme": "https://github.com/nomacs/nomacs/blob/main/README.md",
+        "readme_sha256": "ee0bca3ae357db529fefa2488520c5fae11d7b69362c6560781ecc9a91b050d1",
+        "readme_contains_chinese_language_reference": false
+      },
+      "existing_brand_matches": [],
+      "deduplication_status": "no-match-in-reviewed-public-inventories",
+      "candidate_status": "appimage-static-pair-runtime-safety-pending",
+      "locale_source_evidence": {
+        "details": "Qt 中文界面翻译",
+        "source_paths": [
+          {
+            "tag": "3.22.6",
+            "url": "https://github.com/nomacs/nomacs/blob/3.22.6/ImageLounge/translations/nomacs_zh_CN.ts"
+          },
+          {
+            "tag": "3.22.5",
+            "url": "https://github.com/nomacs/nomacs/blob/3.22.5/ImageLounge/translations/nomacs_zh_CN.ts"
+          }
+        ],
+        "binary_runtime_locale_verified": false
+      }
+    },
+    {
+      "app_id": "vokoscreenng",
+      "name": "vokoscreenNG",
+      "repository": "vkohaupt/vokoscreenNG",
+      "scenario": "用户主动录制本地操作示范、教学视频",
+      "zh_search": "屏幕录制 录屏 教学",
+      "pinyin_search": "ping mu lu zhi",
+      "publisher_docs": [
+        "https://linuxecke.volkoh.de/vokoscreen/vokoscreen.html",
+        "https://github.com/vkohaupt/vokoscreenNG"
+      ],
+      "locale_evidence_type": "publisher-localization-to-review",
+      "architecture_evidence": "filename-explicit",
+      "priority": "conditional",
+      "qa_scope": "测试仅虚拟合成桌面，必须实际授权录屏和拒绝；不录真实屏幕、摄像头或语音。",
+      "format": "appimage",
+      "release_assets": [],
+      "source_licenses": [],
+      "issues": [
+        {
+          "tag": "4.11.0",
+          "reason": "missing-or-ambiguous-amd64-asset"
+        },
+        {
+          "tag": "4.10.0",
+          "reason": "missing-or-ambiguous-amd64-asset"
+        }
+      ],
+      "complete_binary_license_clearance": false,
+      "installation_verified": false,
+      "application_runtime_verified": false,
+      "new_application_count": 0,
+      "project": {
+        "repository_url": "https://github.com/vkohaupt/vokoscreenNG",
+        "homepage": "https://linuxecke.volkoh.de/vokoscreen/vokoscreen.html",
+        "description": "vokoscreenNG is a powerful screencast creator in many languages to record the screen, an area or a window. Recording of audio from multiple sources is supported. With the built-in camera support, you can make your video more personal. Other tools suc",
+        "owner": "vkohaupt",
+        "repo_spdx": "GPL-2.0",
+        "archived": false,
+        "fork": false,
+        "repository_default_readme": "https://github.com/vkohaupt/vokoscreenNG/blob/3.0/.github/README.md",
+        "readme_sha256": "be53721a098f8daf62a24ed47c9c51dec283ff4ace506fda73e06e3d0a3f9ad4",
+        "readme_contains_chinese_language_reference": false
+      },
+      "existing_brand_matches": [],
+      "deduplication_status": "no-match-in-reviewed-public-inventories",
+      "candidate_status": "two-stable-assets-unverified"
+    },
+    {
+      "app_id": "webcamoid",
+      "name": "Webcamoid",
+      "repository": "webcamoid/webcamoid",
+      "scenario": "相机录制、照片与虚拟摄像头素材",
+      "zh_search": "相机 摄像头 照片 录制",
+      "pinyin_search": "xiang ji lu zhi",
+      "publisher_docs": [
+        "https://webcamoid.github.io/",
+        "https://github.com/webcamoid/webcamoid"
+      ],
+      "locale_evidence_type": "publisher-localization-to-review",
+      "architecture_evidence": "filename-explicit",
+      "priority": "conditional",
+      "qa_scope": "只用虚拟合成设备，真实相机/麦克风不触碰，权限拒绝及撤回另验；不加载驱动。",
+      "format": "appimage",
+      "release_assets": [],
+      "source_licenses": [],
+      "issues": [
+        {
+          "tag": "10.0.0",
+          "reason": "missing-or-ambiguous-amd64-asset"
+        },
+        {
+          "tag": "9.4.0",
+          "reason": "missing-or-ambiguous-amd64-asset"
+        }
+      ],
+      "complete_binary_license_clearance": false,
+      "installation_verified": false,
+      "application_runtime_verified": false,
+      "new_application_count": 0,
+      "project": {
+        "repository_url": "https://github.com/webcamoid/webcamoid",
+        "homepage": "https://webcamoid.github.io/",
+        "description": "Webcamoid is a full featured and multiplatform camera suite.",
+        "owner": "webcamoid",
+        "repo_spdx": "GPL-3.0",
+        "archived": false,
+        "fork": false,
+        "repository_default_readme": "https://github.com/webcamoid/webcamoid/blob/master/README.md",
+        "readme_sha256": "7e94989d35e372819cd1e755f99f4d3f15aeaf9c6a5af8060e500b78569a94a2",
+        "readme_contains_chinese_language_reference": false
+      },
+      "existing_brand_matches": [],
+      "deduplication_status": "no-match-in-reviewed-public-inventories",
+      "candidate_status": "two-stable-assets-unverified"
+    },
+    {
+      "app_id": "stirling-pdf",
+      "name": "Stirling PDF Desktop",
+      "repository": "Stirling-Tools/Stirling-PDF",
+      "scenario": "本地 PDF 压缩、转换、拆合与资料管理",
+      "zh_search": "PDF 合并 转换 压缩",
+      "pinyin_search": "PDF zhuan huan chai he",
+      "publisher_docs": [
+        "https://www.stirlingpdf.com/",
+        "https://github.com/Stirling-Tools/Stirling-PDF",
+        "https://docs.stirlingpdf.com/Desktop/Install/"
+      ],
+      "locale_evidence_type": "two-tagged-mainland-chinese-ui-resource-files",
+      "architecture_evidence": "filename-explicit",
+      "priority": "conditional",
+      "qa_scope": "只接受正式桌面端资产，不将服务端容器当桌面，合成本地PDF、不上传。",
+      "format": "deb",
+      "release_assets": [
+        {
+          "tag": "v3.6.3",
+          "release_page": "https://github.com/Stirling-Tools/Stirling-PDF/releases/tag/v3.6.3",
+          "release_id": 496363536,
+          "published_at": "2026-12-24T16:37:52Z",
+          "release_draft": false,
+          "release_prerelease": false,
+          "release_author": "ConnorYoh",
+          "release_api": "https://api.github.com/repos/Stirling-Tools/Stirling-PDF/releases/tags/v3.6.3",
+          "asset_id": 935941075,
+          "name": "Stirling-PDF-linux-x86_64.deb",
+          "filename": "Stirling-PDF-linux-x86_64.deb",
+          "asset_state": "uploaded",
+          "bytes": 258700854,
+          "digest": "sha256:3b4eee6c2a655c1f418c8b23dce95d57067ff12b7d4cee42b79099075768e561",
+          "sha256": "3b4eee6c2a655c1f418c8b23dce95d57067ff12b7d4cee42b79099075768e561",
+          "url": "https://github.com/Stirling-Tools/Stirling-PDF/releases/download/v3.6.3/Stirling-PDF-linux-x86_64.deb",
+          "format": "deb"
+        },
+        {
+          "tag": "v3.6.2",
+          "release_page": "https://github.com/Stirling-Tools/Stirling-PDF/releases/tag/v3.6.2",
+          "release_id": 487229274,
+          "published_at": "2026-12-18T00:43:35Z",
+          "release_draft": false,
+          "release_prerelease": false,
+          "release_author": "Frooodle",
+          "release_api": "https://api.github.com/repos/Stirling-Tools/Stirling-PDF/releases/tags/v3.6.2",
+          "asset_id": 898787319,
+          "name": "Stirling-PDF-linux-x86_64.deb",
+          "filename": "Stirling-PDF-linux-x86_64.deb",
+          "asset_state": "uploaded",
+          "bytes": 240122318,
+          "digest": "sha256:3a8e4f0a134916666c4856b9828b070bb420ee1ef2e8235d8c22e0bd0304a2ee",
+          "sha256": "3a8e4f0a134916666c4856b9828b070bb420ee1ef2e8235d8c22e0bd0304a2ee",
+          "url": "https://github.com/Stirling-Tools/Stirling-PDF/releases/download/v3.6.2/Stirling-PDF-linux-x86_64.deb",
+          "format": "deb"
+        }
+      ],
+      "source_licenses": [
+        {
+          "tag": "v3.6.3",
+          "source_license_spdx": "NOASSERTION",
+          "source_license_sha256": "e37c7ec776906aebe25e48288da4305afd45dee92f0231ddec68af59cbd7736b",
+          "bytes": 2771,
+          "source_license_page": "https://github.com/Stirling-Tools/Stirling-PDF/blob/v3.6.3/LICENSE",
+          "document_title": "MIT License",
+          "binary_and_third_party_license_reviewed": false
+        },
+        {
+          "tag": "v3.6.2",
+          "source_license_spdx": "NOASSERTION",
+          "source_license_sha256": "e37c7ec776906aebe25e48288da4305afd45dee92f0231ddec68af59cbd7736b",
+          "bytes": 2771,
+          "source_license_page": "https://github.com/Stirling-Tools/Stirling-PDF/blob/v3.6.2/LICENSE",
+          "document_title": "MIT License",
+          "binary_and_third_party_license_reviewed": false
+        }
+      ],
+      "issues": [],
+      "complete_binary_license_clearance": false,
+      "installation_verified": false,
+      "application_runtime_verified": false,
+      "new_application_count": 0,
+      "project": {
+        "repository_url": "https://github.com/Stirling-Tools/Stirling-PDF",
+        "homepage": "https://stirling.com",
+        "description": "#1 PDF Application on GitHub that lets you edit PDFs on any device anywhere",
+        "owner": "Stirling-Tools",
+        "repo_spdx": "NOASSERTION",
+        "archived": false,
+        "fork": false,
+        "repository_default_readme": "https://github.com/Stirling-Tools/Stirling-PDF/blob/main/README.md",
+        "readme_sha256": "0539da44759af7d1c3da8d76b00b892d9ebda4c82f9e161f01658f188a66ed86",
+        "readme_contains_chinese_language_reference": false
+      },
+      "existing_brand_matches": [],
+      "deduplication_status": "no-match-in-reviewed-public-inventories",
+      "candidate_status": "custom-license-needs-review",
+      "locale_source_evidence": {
+        "details": "桌面 Tauri 共享前端中文资源，实际桌面本地模式切换待验",
+        "source_paths": [
+          {
+            "tag": "v3.6.3",
+            "url": "https://github.com/Stirling-Tools/Stirling-PDF/blob/v3.6.3/frontend/public/locales/zh-CN/translation.toml"
+          },
+          {
+            "tag": "v3.6.2",
+            "url": "https://github.com/Stirling-Tools/Stirling-PDF/blob/v3.6.2/frontend/public/locales/zh-CN/translation.toml"
+          }
+        ],
+        "binary_runtime_locale_verified": false
+      },
+      "source_license_scope_review": {
+        "status": "open-core-license-hold",
+        "publisher_docs": [
+          "https://docs.stirlingpdf.com/Contribute/",
+          "https://docs.stirlingpdf.com/Desktop/Install/",
+          "https://docs.stirlingpdf.com/Tools/FAQ/"
+        ],
+        "details": "两个发行标签的根 license 文本以 MIT License 为题，但 API 为 NOASSERTION，项目官方文档明确 open-core。不要推定桌面包全 MIT；需检查 proprietary 子树、付费功能、第三方许可证、品牌条款以及本地工具边界。"
+      }
+    },
+    {
+      "app_id": "pdfarranger",
+      "name": "PDF Arranger",
+      "repository": "pdfarranger/pdfarranger",
+      "scenario": "讲义、证明、扫描附件页面调整",
+      "zh_search": "PDF 页序 合并 裁切",
+      "pinyin_search": "PDF ye xu",
+      "publisher_docs": [
+        "https://github.com/pdfarranger/pdfarranger"
+      ],
+      "locale_evidence_type": "publisher-localization-to-review",
+      "architecture_evidence": "filename-explicit",
+      "priority": "conditional",
+      "qa_scope": "只测合成PDF与另存重开，不覆盖真实文件。",
+      "format": "appimage",
+      "release_assets": [],
+      "source_licenses": [],
+      "issues": [
+        {
+          "tag": "1.14.0",
+          "reason": "missing-or-ambiguous-amd64-asset"
+        },
+        {
+          "tag": "1.13.0",
+          "reason": "missing-or-ambiguous-amd64-asset"
+        }
+      ],
+      "complete_binary_license_clearance": false,
+      "installation_verified": false,
+      "application_runtime_verified": false,
+      "new_application_count": 0,
+      "project": {
+        "repository_url": "https://github.com/pdfarranger/pdfarranger",
+        "homepage": null,
+        "description": "Small python-gtk application, which helps the user to merge or split PDF documents and rotate, crop and rearrange their pages using an interactive and intuitive graphical interface.",
+        "owner": "pdfarranger",
+        "repo_spdx": "GPL-3.0",
+        "archived": false,
+        "fork": false,
+        "repository_default_readme": "https://github.com/pdfarranger/pdfarranger/blob/main/README.md",
+        "readme_sha256": "959aa13c4ab22ff7c96bc9d4c97b1eb4b17f6f357b39780595ca7624492d51b6",
+        "readme_contains_chinese_language_reference": false
+      },
+      "existing_brand_matches": [],
+      "deduplication_status": "no-match-in-reviewed-public-inventories",
+      "candidate_status": "two-stable-assets-unverified"
+    },
+    {
+      "app_id": "syncthing-tray",
+      "name": "Syncthing Tray",
+      "repository": "Martchus/syncthingtray",
+      "scenario": "可控设备间同步文件、查看同步状态",
+      "zh_search": "文件同步 局域网 托盘",
+      "pinyin_search": "wen jian tong bu",
+      "publisher_docs": [
+        "https://github.com/Martchus/syncthingtray"
+      ],
+      "locale_evidence_type": "publisher-localization-to-review",
+      "architecture_evidence": "filename-explicit",
+      "priority": "conditional",
+      "qa_scope": "只测隔离合成目录；如依赖 Syncthing 后端须真实匹配，禁止读取真实用户目录。",
+      "format": "appimage",
+      "release_assets": [],
+      "source_licenses": [],
+      "issues": [
+        {
+          "tag": "v2.1.10",
+          "reason": "missing-or-ambiguous-amd64-asset"
+        },
+        {
+          "tag": "v2.1.9",
+          "reason": "missing-or-ambiguous-amd64-asset"
+        }
+      ],
+      "complete_binary_license_clearance": false,
+      "installation_verified": false,
+      "application_runtime_verified": false,
+      "new_application_count": 0,
+      "project": {
+        "repository_url": "https://github.com/Martchus/syncthingtray",
+        "homepage": "https://martchus.github.io/syncthingtray/",
+        "description": "Tray application and Dolphin/Plasma integration for Syncthing",
+        "owner": "Martchus",
+        "repo_spdx": "NOASSERTION",
+        "archived": false,
+        "fork": false,
+        "repository_default_readme": "https://github.com/Martchus/syncthingtray/blob/master/README.md",
+        "readme_sha256": "e6f168b1fede07577cdf3bf064f8ec7cc7feef7d8214b2b10ec4305509e94add",
+        "readme_contains_chinese_language_reference": false
+      },
+      "existing_brand_matches": [],
+      "deduplication_status": "no-match-in-reviewed-public-inventories",
+      "candidate_status": "two-stable-assets-unverified"
+    },
+    {
+      "app_id": "landrop",
+      "name": "LANDrop",
+      "repository": "LANDrop/LANDrop",
+      "scenario": "局域网跨平台传递普通文件",
+      "zh_search": "局域网 文件互传 跨设备",
+      "pinyin_search": "ju yu wang hu chuan",
+      "publisher_docs": [
+        "https://landrop.app/",
+        "https://github.com/LANDrop/LANDrop"
+      ],
+      "locale_evidence_type": "publisher-localization-to-review",
+      "architecture_evidence": "filename-explicit",
+      "priority": "conditional",
+      "qa_scope": "只允许隔离网络测试设备和合成文件；审查公开源与当前官方版许可区别。",
+      "format": "appimage",
+      "release_assets": [],
+      "source_licenses": [],
+      "issues": [
+        {
+          "reason": "second-stable-desktop-release-unavailable",
+          "stable_tags_seen": [
+            "v0.4.0"
+          ]
+        }
+      ],
+      "complete_binary_license_clearance": false,
+      "installation_verified": false,
+      "application_runtime_verified": false,
+      "new_application_count": 0,
+      "project": {
+        "repository_url": "https://github.com/LANDrop/LANDrop",
+        "homepage": "https://landrop.app/",
+        "description": "Drop any files to any devices on your LAN.",
+        "owner": "LANDrop",
+        "repo_spdx": "BSD-3-Clause",
+        "archived": false,
+        "fork": false,
+        "repository_default_readme": "https://github.com/LANDrop/LANDrop/blob/master/README.md",
+        "readme_sha256": "7f9208ac7413d145b5d9f18ad2420410fc904ab2535e963a7436ad1ec86732b7",
+        "readme_contains_chinese_language_reference": false
+      },
+      "existing_brand_matches": [],
+      "deduplication_status": "no-match-in-reviewed-public-inventories",
+      "candidate_status": "two-stable-assets-unverified"
+    },
+    {
+      "app_id": "translatelocally",
+      "name": "TranslateLocally",
+      "repository": "XapaJIaMnu/translateLocally",
+      "scenario": "离线本地文本翻译及语言学习",
+      "zh_search": "离线 翻译 文本 多语言",
+      "pinyin_search": "li xian fan yi",
+      "publisher_docs": [
+        "https://translatelocally.com/downloads/",
+        "https://github.com/XapaJIaMnu/translateLocally"
+      ],
+      "locale_evidence_type": "publisher-localization-to-review",
+      "architecture_evidence": "filename-explicit",
+      "priority": "conditional",
+      "qa_scope": "仅用户合成文本；模型数据的语言支持和许可另审，不自动获取模型/外部语料。",
+      "format": "appimage",
+      "release_assets": [],
+      "source_licenses": [],
+      "issues": [
+        {
+          "reason": "second-stable-desktop-release-unavailable",
+          "stable_tags_seen": []
+        }
+      ],
+      "complete_binary_license_clearance": false,
+      "installation_verified": false,
+      "application_runtime_verified": false,
+      "new_application_count": 0,
+      "project": {
+        "repository_url": "https://github.com/XapaJIaMnu/translateLocally",
+        "homepage": null,
+        "description": "Fast and secure translation on your local machine, powered by marian and Bergamot.",
+        "owner": "XapaJIaMnu",
+        "repo_spdx": "MIT",
+        "archived": false,
+        "fork": false,
+        "repository_default_readme": "https://github.com/XapaJIaMnu/translateLocally/blob/master/README.md",
+        "readme_sha256": "c8686b25e22a5376f0f808ead62f1273fc98e0a6d29ba2e56a75b6a518209a43",
+        "readme_contains_chinese_language_reference": false
+      },
+      "existing_brand_matches": [],
+      "deduplication_status": "no-match-in-reviewed-public-inventories",
+      "candidate_status": "two-stable-assets-unverified"
+    },
+    {
+      "app_id": "crow-translate",
+      "name": "Crow Translate",
+      "repository": "crow-translate/crow-translate",
+      "scenario": "主动选取文字翻译与语言学习",
+      "zh_search": "翻译 划词 文本",
+      "pinyin_search": "fan yi hua ci",
+      "publisher_docs": [
+        "https://crow-translate.github.io/",
+        "https://invent.kde.org/office/crow-translate"
+      ],
+      "locale_evidence_type": "publisher-localization-to-review",
+      "architecture_evidence": "filename-explicit",
+      "priority": "conditional",
+      "qa_scope": "核实官方维护仓库迁移，只用用户授权文本与服务，不触碰私密剪贴板/付费服务。",
+      "format": "appimage",
+      "release_assets": [],
+      "source_licenses": [],
+      "issues": [
+        {
+          "reason": "repository-identity"
+        }
+      ],
+      "complete_binary_license_clearance": false,
+      "installation_verified": false,
+      "application_runtime_verified": false,
+      "new_application_count": 0,
+      "existing_brand_matches": [],
+      "deduplication_status": "no-match-in-reviewed-public-inventories",
+      "candidate_status": "two-stable-assets-unverified"
+    },
+    {
+      "app_id": "bitwarden",
+      "name": "Bitwarden",
+      "repository": "bitwarden/clients",
+      "scenario": "开源密码管理客户端官方分发渠道",
+      "zh_search": "密码管理器 本地 客户端",
+      "pinyin_search": "mi ma guan li qi",
+      "publisher_docs": [
+        "https://bitwarden.com/download/",
+        "https://github.com/bitwarden/clients"
+      ],
+      "locale_evidence_type": "two-tagged-mainland-chinese-ui-resource-files",
+      "architecture_evidence": "filename-explicit",
+      "priority": "conditional",
+      "qa_scope": "只查官方 OSS 桌面发布和许可元数据；不研究、读取或测试任何密码、密钥或账户，区分其他商业资产。",
+      "format": "deb",
+      "release_assets": [
+        {
+          "tag": "desktop-v2026.11.2",
+          "release_page": "https://github.com/bitwarden/clients/releases/tag/desktop-v2026.11.2",
+          "release_id": 487055708,
+          "published_at": "2026-12-17T21:42:55Z",
+          "release_draft": false,
+          "release_prerelease": false,
+          "release_author": "bre-deploy[bot]",
+          "release_api": "https://api.github.com/repos/bitwarden/clients/releases/tags/desktop-v2026.11.2",
+          "asset_id": 897927130,
+          "name": "oss-Bitwarden-2026.11.2-amd64.deb",
+          "filename": "oss-Bitwarden-2026.11.2-amd64.deb",
+          "asset_state": "uploaded",
+          "bytes": 130131380,
+          "digest": "sha256:5fa48713d33cf6e7f70c278db67a0db05b07b8c46d80220a546841dffb39f519",
+          "sha256": "5fa48713d33cf6e7f70c278db67a0db05b07b8c46d80220a546841dffb39f519",
+          "url": "https://github.com/bitwarden/clients/releases/download/desktop-v2026.11.2/oss-Bitwarden-2026.11.2-amd64.deb",
+          "format": "deb"
+        },
+        {
+          "tag": "desktop-v2026.11.1",
+          "release_page": "https://github.com/bitwarden/clients/releases/tag/desktop-v2026.11.1",
+          "release_id": 477311068,
+          "published_at": "2026-12-10T22:52:09Z",
+          "release_draft": false,
+          "release_prerelease": false,
+          "release_author": "bwvgrassia",
+          "release_api": "https://api.github.com/repos/bitwarden/clients/releases/tags/desktop-v2026.11.1",
+          "asset_id": 862578163,
+          "name": "oss-Bitwarden-2026.11.1-amd64.deb",
+          "filename": "oss-Bitwarden-2026.11.1-amd64.deb",
+          "asset_state": "uploaded",
+          "bytes": 130167776,
+          "digest": "sha256:88702df2638fd9f2c63790f54a257cec3e28ce12896f3803a4321837fb1a024e",
+          "sha256": "88702df2638fd9f2c63790f54a257cec3e28ce12896f3803a4321837fb1a024e",
+          "url": "https://github.com/bitwarden/clients/releases/download/desktop-v2026.11.1/oss-Bitwarden-2026.11.1-amd64.deb",
+          "format": "deb"
+        }
+      ],
+      "source_licenses": [
+        {
+          "tag": "desktop-v2026.11.2",
+          "source_license_spdx": "NOASSERTION",
+          "source_license_sha256": "01fe7fd5a624e6a81557ff4b76c4a7b9a3d89c6a1b58083b74aff7bce843bb41",
+          "bytes": 820,
+          "source_license_page": "https://github.com/bitwarden/clients/blob/desktop-v2026.11.2/LICENSE.txt",
+          "document_title": "Source code in this repository is covered by one of two licenses: (i) the",
+          "binary_and_third_party_license_reviewed": false
+        },
+        {
+          "tag": "desktop-v2026.11.1",
+          "source_license_spdx": "NOASSERTION",
+          "source_license_sha256": "01fe7fd5a624e6a81557ff4b76c4a7b9a3d89c6a1b58083b74aff7bce843bb41",
+          "bytes": 820,
+          "source_license_page": "https://github.com/bitwarden/clients/blob/desktop-v2026.11.1/LICENSE.txt",
+          "document_title": "Source code in this repository is covered by one of two licenses: (i) the",
+          "binary_and_third_party_license_reviewed": false
+        }
+      ],
+      "issues": [],
+      "complete_binary_license_clearance": false,
+      "installation_verified": false,
+      "application_runtime_verified": false,
+      "new_application_count": 0,
+      "project": {
+        "repository_url": "https://github.com/bitwarden/clients",
+        "homepage": "https://bitwarden.com",
+        "description": "Bitwarden client apps (web, browser extension, desktop, and cli).",
+        "owner": "bitwarden",
+        "repo_spdx": "NOASSERTION",
+        "archived": false,
+        "fork": false,
+        "repository_default_readme": "https://github.com/bitwarden/clients/blob/main/README.md",
+        "readme_sha256": "c5ea2d6804adf6756a7960464af86cfcbcbf4e0218377a86797dcd9cf1fa6db8",
+        "readme_contains_chinese_language_reference": false
+      },
+      "existing_brand_matches": [],
+      "deduplication_status": "no-match-in-reviewed-public-inventories",
+      "candidate_status": "custom-license-needs-review",
+      "locale_source_evidence": {
+        "details": "仅官方桌面发行与语言资源路径元数据核验，不阅读密码管理数据",
+        "source_paths": [
+          {
+            "tag": "desktop-v2026.11.2",
+            "url": "https://github.com/bitwarden/clients/blob/desktop-v2026.11.2/apps/desktop/src/locales/zh_CN/messages.json"
+          },
+          {
+            "tag": "desktop-v2026.11.1",
+            "url": "https://github.com/bitwarden/clients/blob/desktop-v2026.11.1/apps/desktop/src/locales/zh_CN/messages.json"
+          }
+        ],
+        "binary_runtime_locale_verified": false
+      },
+      "source_license_scope_review": {
+        "status": "mixed-standard-and-publisher-license-hold",
+        "details": "发行标签根 LICENSE 明确 GPLv3 默认许可与 Bitwarden License v1.0 两层；仅记录官方 oss- asset，仍需核对实际公开 OSS 包构成、品牌使用与分发范围。"
+      }
+    },
+    {
+      "app_id": "authpass",
+      "name": "AuthPass",
+      "repository": "authpass/authpass",
+      "scenario": "开源密码管理客户端官方分发渠道",
+      "zh_search": "密码管理器 开源",
+      "pinyin_search": "mi ma guan li qi",
+      "publisher_docs": [
+        "https://authpass.app/",
+        "https://github.com/authpass/authpass"
+      ],
+      "locale_evidence_type": "publisher-localization-to-review",
+      "architecture_evidence": "filename-explicit",
+      "priority": "conditional",
+      "qa_scope": "只查公开发行版与许可，不涉及密码/密钥/账户内容。",
+      "format": "appimage",
+      "release_assets": [],
+      "source_licenses": [],
+      "issues": [
+        {
+          "tag": "v1.9.14",
+          "reason": "missing-or-ambiguous-amd64-asset"
+        },
+        {
+          "tag": "v1.9.11",
+          "reason": "missing-or-ambiguous-amd64-asset"
+        }
+      ],
+      "complete_binary_license_clearance": false,
+      "installation_verified": false,
+      "application_runtime_verified": false,
+      "new_application_count": 0,
+      "project": {
+        "repository_url": "https://github.com/authpass/authpass",
+        "homepage": "https://authpass.app/",
+        "description": "AuthPass - Password Manager based on Flutter for all platforms. Keepass 2.x (KDBX 3 and KDBX 4) compatible.",
+        "owner": "authpass",
+        "repo_spdx": "GPL-3.0",
+        "archived": false,
+        "fork": false,
+        "repository_default_readme": "https://github.com/authpass/authpass/blob/main/README.md",
+        "readme_sha256": "eaaeffea3286fd66c9e95827529bc9e459002d565cdf24b13421cbc424475270",
+        "readme_contains_chinese_language_reference": false
+      },
+      "existing_brand_matches": [],
+      "deduplication_status": "no-match-in-reviewed-public-inventories",
+      "candidate_status": "two-stable-assets-unverified"
+    },
+    {
+      "app_id": "buttercup",
+      "name": "Buttercup",
+      "repository": "buttercup/buttercup-desktop",
+      "scenario": "开源密码管理客户端官方分发渠道",
+      "zh_search": "密码管理器 开源",
+      "pinyin_search": "mi ma guan li qi",
+      "publisher_docs": [
+        "https://buttercup.pw/",
+        "https://github.com/buttercup/buttercup-desktop"
+      ],
+      "locale_evidence_type": "publisher-localization-to-review",
+      "architecture_evidence": "filename-explicit",
+      "priority": "conditional",
+      "qa_scope": "只查公开发行版与许可，不研究密码/密钥或用户数据。",
+      "format": "appimage",
+      "release_assets": [],
+      "source_licenses": [],
+      "issues": [
+        {
+          "reason": "repository-identity"
+        }
+      ],
+      "complete_binary_license_clearance": false,
+      "installation_verified": false,
+      "application_runtime_verified": false,
+      "new_application_count": 0,
+      "existing_brand_matches": [],
+      "deduplication_status": "no-match-in-reviewed-public-inventories",
+      "candidate_status": "two-stable-assets-unverified"
+    },
+    {
+      "app_id": "kando",
+      "name": "Kando",
+      "repository": "kando-menu/kando",
+      "scenario": "桌面快捷菜单、常见操作路径和启动器",
+      "zh_search": "环形菜单 桌面 快捷启动",
+      "pinyin_search": "huan xing cai dan",
+      "publisher_docs": [
+        "https://kando.menu/",
+        "https://github.com/kando-menu/kando"
+      ],
+      "locale_evidence_type": "two-tagged-mainland-chinese-ui-resource-files",
+      "architecture_evidence": "filename-explicit",
+      "priority": "conditional",
+      "qa_scope": "只用合成桌面与明示快捷指令；不运行任意系统命令、不自动替换Ming默认桌面。",
+      "format": "deb",
+      "release_assets": [
+        {
+          "tag": "v3.0.1",
+          "release_page": "https://github.com/kando-menu/kando/releases/tag/v3.0.1",
+          "release_id": 423160237,
+          "published_at": "2026-10-25T05:07:33Z",
+          "release_draft": false,
+          "release_prerelease": false,
+          "release_author": "github-actions[bot]",
+          "release_api": "https://api.github.com/repos/kando-menu/kando/releases/tags/v3.0.1",
+          "asset_id": 674154202,
+          "name": "kando_3.0.1_amd64.deb",
+          "filename": "kando_3.0.1_amd64.deb",
+          "asset_state": "uploaded",
+          "bytes": 126818162,
+          "digest": "sha256:1bed566b2d3d02bba649f44f070dbef65a19f06973cba2d99e1fb4430b42a976",
+          "sha256": "1bed566b2d3d02bba649f44f070dbef65a19f06973cba2d99e1fb4430b42a976",
+          "url": "https://github.com/kando-menu/kando/releases/download/v3.0.1/kando_3.0.1_amd64.deb",
+          "format": "deb"
+        },
+        {
+          "tag": "v3.0.0",
+          "release_page": "https://github.com/kando-menu/kando/releases/tag/v3.0.0",
+          "release_id": 394915110,
+          "published_at": "2026-09-23T17:49:10Z",
+          "release_draft": false,
+          "release_prerelease": false,
+          "release_author": "github-actions[bot]",
+          "release_api": "https://api.github.com/repos/kando-menu/kando/releases/tags/v3.0.0",
+          "asset_id": 584299507,
+          "name": "kando_3.0.0_amd64.deb",
+          "filename": "kando_3.0.0_amd64.deb",
+          "asset_state": "uploaded",
+          "bytes": 126813282,
+          "digest": "sha256:78110cf103b307dab86404e03e6118f348fb5f413b20eae7522fa86dd392886e",
+          "sha256": "78110cf103b307dab86404e03e6118f348fb5f413b20eae7522fa86dd392886e",
+          "url": "https://github.com/kando-menu/kando/releases/download/v3.0.0/kando_3.0.0_amd64.deb",
+          "format": "deb"
+        }
+      ],
+      "source_licenses": [
+        {
+          "tag": "v3.0.1",
+          "source_license_spdx": "NOASSERTION",
+          "source_license_sha256": "fd6cb731b549de5452efacb0833cda7a328eb5263537d29ca18de9d7938f7bab",
+          "bytes": 568,
+          "source_license_page": "https://github.com/kando-menu/kando/blob/v3.0.1/LICENSE.md",
+          "document_title": "# License of Kando",
+          "binary_and_third_party_license_reviewed": false
+        },
+        {
+          "tag": "v3.0.0",
+          "source_license_spdx": "NOASSERTION",
+          "source_license_sha256": "fd6cb731b549de5452efacb0833cda7a328eb5263537d29ca18de9d7938f7bab",
+          "bytes": 568,
+          "source_license_page": "https://github.com/kando-menu/kando/blob/v3.0.0/LICENSE.md",
+          "document_title": "# License of Kando",
+          "binary_and_third_party_license_reviewed": false
+        }
+      ],
+      "issues": [],
+      "complete_binary_license_clearance": false,
+      "installation_verified": false,
+      "application_runtime_verified": false,
+      "new_application_count": 0,
+      "project": {
+        "repository_url": "https://github.com/kando-menu/kando",
+        "homepage": "https://kando.menu",
+        "description": "🌸 Do things with utmost efficiency.",
+        "owner": "kando-menu",
+        "repo_spdx": "NOASSERTION",
+        "archived": false,
+        "fork": false,
+        "repository_default_readme": "https://github.com/kando-menu/kando/blob/main/README.md",
+        "readme_sha256": "65d104f1ed4417422596a0d1162febcc8b004589c664834fe5c47b8f144f84ac",
+        "readme_contains_chinese_language_reference": false
+      },
+      "existing_brand_matches": [],
+      "deduplication_status": "no-match-in-reviewed-public-inventories",
+      "candidate_status": "custom-license-needs-review",
+      "locale_source_evidence": {
+        "details": "两个标签均有桌面界面简体中文 translation.json。",
+        "source_paths": [
+          {
+            "tag": "v3.0.1",
+            "url": "https://github.com/kando-menu/kando/blob/v3.0.1/locales/zh-Hans/translation.json"
+          },
+          {
+            "tag": "v3.0.0",
+            "url": "https://github.com/kando-menu/kando/blob/v3.0.0/locales/zh-Hans/translation.json"
+          }
+        ],
+        "binary_runtime_locale_verified": false
+      },
+      "source_license_scope_review": {
+        "status": "file-level-licensing-review-pending",
+        "details": "当前标签 LICENSE.md 明文源码 MIT，文档、配置、素材可各有许可证，REUSE 规则记录在 LICENSES；不推定完整二进制 MIT。"
+      }
+    },
+    {
+      "app_id": "ulauncher",
+      "name": "Ulauncher",
+      "repository": "Ulauncher/Ulauncher",
+      "scenario": "桌面应用和本地资料快速查找",
+      "zh_search": "启动器 快捷 搜索",
+      "pinyin_search": "qi dong qi",
+      "publisher_docs": [
+        "https://ulauncher.io/",
+        "https://github.com/Ulauncher/Ulauncher"
+      ],
+      "locale_evidence_type": "publisher-localization-to-review",
+      "architecture_evidence": "architecture-independent-deb-not-explicit-amd64",
+      "priority": "conditional",
+      "qa_scope": "合成本地索引和启动器；不接真实账户、个人历史或在线扩展，不改系统默认。",
+      "format": "deb",
+      "release_assets": [
+        {
+          "tag": "5.16.3",
+          "release_page": "https://github.com/Ulauncher/Ulauncher/releases/tag/5.16.3",
+          "release_id": 433633615,
+          "published_at": "2026-11-04T07:51:43Z",
+          "release_draft": false,
+          "release_prerelease": false,
+          "release_author": "github-actions[bot]",
+          "release_api": "https://api.github.com/repos/Ulauncher/Ulauncher/releases/tags/5.16.3",
+          "asset_id": 708680946,
+          "name": "ulauncher_5.16.3_all.deb",
+          "filename": "ulauncher_5.16.3_all.deb",
+          "asset_state": "uploaded",
+          "bytes": 1862096,
+          "digest": "sha256:f56f16e3e435d043d562c8fa5cd8bc9d5210bedcd5b01271d546c77e4465a143",
+          "sha256": "f56f16e3e435d043d562c8fa5cd8bc9d5210bedcd5b01271d546c77e4465a143",
+          "url": "https://github.com/Ulauncher/Ulauncher/releases/download/5.16.3/ulauncher_5.16.3_all.deb",
+          "format": "deb"
+        },
+        {
+          "tag": "5.16.2",
+          "release_page": "https://github.com/Ulauncher/Ulauncher/releases/tag/5.16.2",
+          "release_id": 390331946,
+          "published_at": "2026-09-17T06:28:42Z",
+          "release_draft": false,
+          "release_prerelease": false,
+          "release_author": "github-actions[bot]",
+          "release_api": "https://api.github.com/repos/Ulauncher/Ulauncher/releases/tags/5.16.2",
+          "asset_id": 568990077,
+          "name": "ulauncher_5.16.2_all.deb",
+          "filename": "ulauncher_5.16.2_all.deb",
+          "asset_state": "uploaded",
+          "bytes": 1862190,
+          "digest": "sha256:e6bd4f55a71daf4d3f5bd1a0f8d11d04c80c536938dde4ba3ccc8849049fe788",
+          "sha256": "e6bd4f55a71daf4d3f5bd1a0f8d11d04c80c536938dde4ba3ccc8849049fe788",
+          "url": "https://github.com/Ulauncher/Ulauncher/releases/download/5.16.2/ulauncher_5.16.2_all.deb",
+          "format": "deb"
+        }
+      ],
+      "source_licenses": [
+        {
+          "tag": "5.16.3",
+          "source_license_spdx": "NOASSERTION",
+          "source_license_sha256": "56fd58ffc51829acc771fe68e6b863987ed54dfb28244101d7be481a47d38664",
+          "bytes": 32885,
+          "source_license_page": "https://github.com/Ulauncher/Ulauncher/blob/5.16.3/LICENSE",
+          "document_title": "Copyright (C) 2015  Aleksandr Gornostal",
+          "binary_and_third_party_license_reviewed": false
+        },
+        {
+          "tag": "5.16.2",
+          "source_license_spdx": "NOASSERTION",
+          "source_license_sha256": "56fd58ffc51829acc771fe68e6b863987ed54dfb28244101d7be481a47d38664",
+          "bytes": 32885,
+          "source_license_page": "https://github.com/Ulauncher/Ulauncher/blob/5.16.2/LICENSE",
+          "document_title": "Copyright (C) 2015  Aleksandr Gornostal",
+          "binary_and_third_party_license_reviewed": false
+        }
+      ],
+      "issues": [],
+      "complete_binary_license_clearance": false,
+      "installation_verified": false,
+      "application_runtime_verified": false,
+      "new_application_count": 0,
+      "project": {
+        "repository_url": "https://github.com/Ulauncher/Ulauncher",
+        "homepage": "https://ulauncher.io",
+        "description": "Feature rich application Launcher for Linux",
+        "owner": "Ulauncher",
+        "repo_spdx": "NOASSERTION",
+        "archived": false,
+        "fork": false,
+        "repository_default_readme": "https://github.com/Ulauncher/Ulauncher/blob/main/README.md",
+        "readme_sha256": "9efe5e9c62c5906bb68606044d326824adf3d9725363fdd854da73d45c77fe3a",
+        "readme_contains_chinese_language_reference": false
+      },
+      "existing_brand_matches": [],
+      "deduplication_status": "no-match-in-reviewed-public-inventories",
+      "candidate_status": "architecture-evidence-incomplete",
+      "source_license_scope_review": {
+        "status": "architecture-and-license-review-hold",
+        "details": "现版 LICENSE 明文 GPLv3 或更新版；GitHub API 为 NOASSERTION，连续资产 filename all，需核对实际包架构与依赖，不能按 amd64 原生入数。"
+      }
+    },
+    {
+      "app_id": "stretchly",
+      "name": "Stretchly",
+      "repository": "hovancik/stretchly",
+      "scenario": "日常专注休息提醒与长时间桌面工作",
+      "zh_search": "休息提醒 桌面 定时",
+      "pinyin_search": "xiu xi ti xing",
+      "publisher_docs": [
+        "https://stretchly.net/",
+        "https://github.com/hovancik/stretchly"
+      ],
+      "locale_evidence_type": "two-tagged-mainland-chinese-ui-resource-files",
+      "architecture_evidence": "filename-explicit",
+      "priority": "conditional",
+      "qa_scope": "只验证普通提醒/暂停/关闭；非医疗用途，用户可控，不默认常驻。 只在安全配置不变时验证。",
+      "format": "deb",
+      "release_assets": [
+        {
+          "tag": "v1.23.0",
+          "release_page": "https://github.com/hovancik/stretchly/releases/tag/v1.23.0",
+          "release_id": 495100780,
+          "published_at": "2026-12-23T19:36:33Z",
+          "release_draft": false,
+          "release_prerelease": false,
+          "release_author": "hovancik",
+          "release_api": "https://api.github.com/repos/hovancik/stretchly/releases/tags/v1.23.0",
+          "asset_id": 929941498,
+          "name": "Stretchly_1.23.0_amd64.deb",
+          "filename": "Stretchly_1.23.0_amd64.deb",
+          "asset_state": "uploaded",
+          "bytes": 158380800,
+          "digest": "sha256:bf4187aad0c2df5fd33632fe7a87cde57d8c01ad857214304562eef76af7c38d",
+          "sha256": "bf4187aad0c2df5fd33632fe7a87cde57d8c01ad857214304562eef76af7c38d",
+          "url": "https://github.com/hovancik/stretchly/releases/download/v1.23.0/Stretchly_1.23.0_amd64.deb",
+          "format": "deb"
+        },
+        {
+          "tag": "v1.22.1",
+          "release_page": "https://github.com/hovancik/stretchly/releases/tag/v1.22.1",
+          "release_id": 369719868,
+          "published_at": "2026-08-13T07:20:12Z",
+          "release_draft": false,
+          "release_prerelease": false,
+          "release_author": "hovancik",
+          "release_api": "https://api.github.com/repos/hovancik/stretchly/releases/tags/v1.22.1",
+          "asset_id": 512633503,
+          "name": "Stretchly_1.22.1_amd64.deb",
+          "filename": "Stretchly_1.22.1_amd64.deb",
+          "asset_state": "uploaded",
+          "bytes": 154720712,
+          "digest": "sha256:67d2e988ccab7a56d308d4bed7e5e8ee162a082c6197ca5e57c46fd371b8c64e",
+          "sha256": "67d2e988ccab7a56d308d4bed7e5e8ee162a082c6197ca5e57c46fd371b8c64e",
+          "url": "https://github.com/hovancik/stretchly/releases/download/v1.22.1/Stretchly_1.22.1_amd64.deb",
+          "format": "deb"
+        }
+      ],
+      "source_licenses": [
+        {
+          "tag": "v1.23.0",
+          "source_license_spdx": "BSD-2-Clause",
+          "source_license_sha256": "1cda17a79c97f5103711cc8f96470e6dce93cf7b15b22d1a5985e33be0d8f593",
+          "bytes": 1296,
+          "source_license_page": "https://github.com/hovancik/stretchly/blob/v1.23.0/LICENSE",
+          "document_title": "Copyright (c) 2016-, Jan Hovancik",
+          "binary_and_third_party_license_reviewed": false
+        },
+        {
+          "tag": "v1.22.1",
+          "source_license_spdx": "BSD-2-Clause",
+          "source_license_sha256": "1cda17a79c97f5103711cc8f96470e6dce93cf7b15b22d1a5985e33be0d8f593",
+          "bytes": 1296,
+          "source_license_page": "https://github.com/hovancik/stretchly/blob/v1.22.1/LICENSE",
+          "document_title": "Copyright (c) 2016-, Jan Hovancik",
+          "binary_and_third_party_license_reviewed": false
+        }
+      ],
+      "issues": [],
+      "complete_binary_license_clearance": false,
+      "installation_verified": false,
+      "application_runtime_verified": false,
+      "new_application_count": 0,
+      "project": {
+        "repository_url": "https://github.com/hovancik/stretchly",
+        "homepage": "https://hovancik.net/stretchly",
+        "description": "The break time reminder app",
+        "owner": "hovancik",
+        "repo_spdx": "BSD-2-Clause",
+        "archived": false,
+        "fork": false,
+        "repository_default_readme": "https://github.com/hovancik/stretchly/blob/trunk/README.md",
+        "readme_sha256": "7a5ce94dd7933cfd4da65763507884aabe5ad0d8ae7790b19ac575ac8d06542c",
+        "readme_contains_chinese_language_reference": false
+      },
+      "existing_brand_matches": [],
+      "deduplication_status": "no-match-in-reviewed-public-inventories",
+      "candidate_status": "sandbox-runtime-review-hold",
+      "known_security_evidence": {
+        "review_status": "sandbox-runtime-review",
+        "url": "https://github.com/hovancik/stretchly",
+        "details": "官方 README 对部分 Linux 发行版建议降低 AppArmor userns 限制，不能照做；Ming 默认安全环境启动待验证，禁止禁用 AppArmor/沙盒或全局调整 sysctl。"
+      },
+      "locale_source_evidence": {
+        "details": "休息提醒界面简体中文",
+        "source_paths": [
+          {
+            "tag": "v1.23.0",
+            "url": "https://github.com/hovancik/stretchly/blob/v1.23.0/app/locales/zh-CN.json"
+          },
+          {
+            "tag": "v1.22.1",
+            "url": "https://github.com/hovancik/stretchly/blob/v1.22.1/app/locales/zh-CN.json"
+          }
+        ],
+        "binary_runtime_locale_verified": false
+      }
+    },
+    {
+      "app_id": "mattermost",
+      "name": "Mattermost Desktop",
+      "repository": "mattermost/desktop",
+      "scenario": "小组团队沟通和协作聊天",
+      "zh_search": "团队协作 消息 聊天",
+      "pinyin_search": "tuan dui xie zuo",
+      "publisher_docs": [
+        "https://mattermost.com/download/",
+        "https://github.com/mattermost/desktop"
+      ],
+      "locale_evidence_type": "two-tagged-mainland-chinese-ui-resource-files",
+      "architecture_evidence": "filename-explicit",
+      "priority": "conditional",
+      "qa_scope": "需自建或授权测试团队环境，禁止登录真实组织及发送消息。 使用本地隔离合成组织/会话；可达到登录页仅证启动，不声称真实云服务或跨网络通信已可用。",
+      "format": "deb",
+      "release_assets": [
+        {
+          "tag": "v6.4.3",
+          "release_page": "https://github.com/mattermost/desktop/releases/tag/v6.4.3",
+          "release_id": 484509977,
+          "published_at": "2026-12-16T10:25:49Z",
+          "release_draft": false,
+          "release_prerelease": false,
+          "release_author": "mattermost-build",
+          "release_api": "https://api.github.com/repos/mattermost/desktop/releases/tags/v6.4.3",
+          "asset_id": 889584133,
+          "name": "mattermost-desktop_6.4.3-1_amd64.deb",
+          "filename": "mattermost-desktop_6.4.3-1_amd64.deb",
+          "asset_state": "uploaded",
+          "bytes": 107154392,
+          "digest": "sha256:99d29665837a879df8de26017dabf5e0c35e9087bf559fb6a234272945614bc5",
+          "sha256": "99d29665837a879df8de26017dabf5e0c35e9087bf559fb6a234272945614bc5",
+          "url": "https://github.com/mattermost/desktop/releases/download/v6.4.3/mattermost-desktop_6.4.3-1_amd64.deb",
+          "format": "deb"
+        },
+        {
+          "tag": "v6.4.2",
+          "release_page": "https://github.com/mattermost/desktop/releases/tag/v6.4.2",
+          "release_id": 481224375,
+          "published_at": "2026-12-14T07:43:18Z",
+          "release_draft": false,
+          "release_prerelease": false,
+          "release_author": "mattermost-build",
+          "release_api": "https://api.github.com/repos/mattermost/desktop/releases/tags/v6.4.2",
+          "asset_id": 878313152,
+          "name": "mattermost-desktop_6.4.2-1_amd64.deb",
+          "filename": "mattermost-desktop_6.4.2-1_amd64.deb",
+          "asset_state": "uploaded",
+          "bytes": 107154452,
+          "digest": "sha256:a151ad4a6f12b519077190023de5573b22ff51079e5f93a225cdb91242a7e47b",
+          "sha256": "a151ad4a6f12b519077190023de5573b22ff51079e5f93a225cdb91242a7e47b",
+          "url": "https://github.com/mattermost/desktop/releases/download/v6.4.2/mattermost-desktop_6.4.2-1_amd64.deb",
+          "format": "deb"
+        }
+      ],
+      "source_licenses": [
+        {
+          "tag": "v6.4.3",
+          "source_license_spdx": "Apache-2.0",
+          "source_license_sha256": "4d93ac3d52a176c37a82bd8366410c42e4af3e8ebd3f7386fb08c1cfbd926cb1",
+          "bytes": 11459,
+          "source_license_page": "https://github.com/mattermost/desktop/blob/v6.4.3/LICENSE.txt",
+          "document_title": "Copyright (c) 2015-2016 Yuya Ochiai",
+          "binary_and_third_party_license_reviewed": false
+        },
+        {
+          "tag": "v6.4.2",
+          "source_license_spdx": "Apache-2.0",
+          "source_license_sha256": "4d93ac3d52a176c37a82bd8366410c42e4af3e8ebd3f7386fb08c1cfbd926cb1",
+          "bytes": 11459,
+          "source_license_page": "https://github.com/mattermost/desktop/blob/v6.4.2/LICENSE.txt",
+          "document_title": "Copyright (c) 2015-2016 Yuya Ochiai",
+          "binary_and_third_party_license_reviewed": false
+        }
+      ],
+      "issues": [],
+      "complete_binary_license_clearance": false,
+      "installation_verified": false,
+      "application_runtime_verified": false,
+      "new_application_count": 0,
+      "project": {
+        "repository_url": "https://github.com/mattermost/desktop",
+        "homepage": null,
+        "description": "Mattermost Desktop application for Windows, Mac and Linux",
+        "owner": "mattermost",
+        "repo_spdx": "Apache-2.0",
+        "archived": false,
+        "fork": false,
+        "repository_default_readme": "https://github.com/mattermost/desktop/blob/master/README.md",
+        "readme_sha256": "2a9d9cd77c964bdf5d7767153f53b77ce86a40203e3bd405070e05b6012f7bf0",
+        "readme_contains_chinese_language_reference": false
+      },
+      "existing_brand_matches": [],
+      "deduplication_status": "no-match-in-reviewed-public-inventories",
+      "candidate_status": "conditional-official-deb-pair",
+      "locale_source_evidence": {
+        "details": "桌面壳独立简体中文资源，服务端本身还需单独核验",
+        "source_paths": [
+          {
+            "tag": "v6.4.3",
+            "url": "https://github.com/mattermost/desktop/blob/v6.4.3/i18n/zh-CN.json"
+          },
+          {
+            "tag": "v6.4.2",
+            "url": "https://github.com/mattermost/desktop/blob/v6.4.2/i18n/zh-CN.json"
+          }
+        ],
+        "binary_runtime_locale_verified": false
+      }
+    },
+    {
+      "app_id": "rocketchat",
+      "name": "Rocket.Chat Desktop",
+      "repository": "RocketChat/Rocket.Chat.Electron",
+      "scenario": "小组团队协作通讯",
+      "zh_search": "团队聊天 协同办公",
+      "pinyin_search": "tuan dui liao tian",
+      "publisher_docs": [
+        "https://www.rocket.chat/install",
+        "https://github.com/RocketChat/Rocket.Chat.Electron"
+      ],
+      "locale_evidence_type": "two-tagged-mainland-chinese-ui-resource-files",
+      "architecture_evidence": "filename-explicit",
+      "priority": "conditional",
+      "qa_scope": "只可合成/授权隔离聊天服务器，不登陆现实企业账号。 使用本地隔离合成组织/会话；可达到登录页仅证启动，不声称真实云服务或跨网络通信已可用。",
+      "format": "deb",
+      "release_assets": [
+        {
+          "tag": "4.20.0",
+          "release_page": "https://github.com/RocketChat/Rocket.Chat.Electron/releases/tag/4.20.0",
+          "release_id": 480836450,
+          "published_at": "2026-12-14T02:02:38Z",
+          "release_draft": false,
+          "release_prerelease": false,
+          "release_author": "jeanfbrito",
+          "release_api": "https://api.github.com/repos/RocketChat/Rocket.Chat.Electron/releases/tags/4.20.0",
+          "asset_id": 876566212,
+          "name": "rocketchat-4.20.0-linux-amd64.deb",
+          "filename": "rocketchat-4.20.0-linux-amd64.deb",
+          "asset_state": "uploaded",
+          "bytes": 98079098,
+          "digest": "sha256:05c0b0a77a33efe7f43bf8cd7616a78eaaa80e1af2ca92043e05dd16b471b5e4",
+          "sha256": "05c0b0a77a33efe7f43bf8cd7616a78eaaa80e1af2ca92043e05dd16b471b5e4",
+          "url": "https://github.com/RocketChat/Rocket.Chat.Electron/releases/download/4.20.0/rocketchat-4.20.0-linux-amd64.deb",
+          "format": "deb"
+        },
+        {
+          "tag": "4.19.5",
+          "release_page": "https://github.com/RocketChat/Rocket.Chat.Electron/releases/tag/4.19.5",
+          "release_id": 468331625,
+          "published_at": "2026-12-03T21:41:45Z",
+          "release_draft": false,
+          "release_prerelease": false,
+          "release_author": "jeanfbrito",
+          "release_api": "https://api.github.com/repos/RocketChat/Rocket.Chat.Electron/releases/tags/4.19.5",
+          "asset_id": 829038883,
+          "name": "rocketchat-4.19.5-linux-amd64.deb",
+          "filename": "rocketchat-4.19.5-linux-amd64.deb",
+          "asset_state": "uploaded",
+          "bytes": 97911686,
+          "digest": "sha256:0ea31001c87051d3404be61b37657fb2b2aa2fa74e4a78c0cbb8eb7dabd1518e",
+          "sha256": "0ea31001c87051d3404be61b37657fb2b2aa2fa74e4a78c0cbb8eb7dabd1518e",
+          "url": "https://github.com/RocketChat/Rocket.Chat.Electron/releases/download/4.19.5/rocketchat-4.19.5-linux-amd64.deb",
+          "format": "deb"
+        }
+      ],
+      "source_licenses": [
+        {
+          "tag": "4.20.0",
+          "source_license_spdx": "MIT",
+          "source_license_sha256": "820e6543a7ce02fc4d05aa1f2744e1210312e7c5dca5875ee65efdcad6948ce6",
+          "bytes": 1102,
+          "source_license_page": "https://github.com/RocketChat/Rocket.Chat.Electron/blob/4.20.0/LICENSE",
+          "document_title": "The MIT License (MIT)",
+          "binary_and_third_party_license_reviewed": false
+        },
+        {
+          "tag": "4.19.5",
+          "source_license_spdx": "MIT",
+          "source_license_sha256": "820e6543a7ce02fc4d05aa1f2744e1210312e7c5dca5875ee65efdcad6948ce6",
+          "bytes": 1102,
+          "source_license_page": "https://github.com/RocketChat/Rocket.Chat.Electron/blob/4.19.5/LICENSE",
+          "document_title": "The MIT License (MIT)",
+          "binary_and_third_party_license_reviewed": false
+        }
+      ],
+      "issues": [],
+      "complete_binary_license_clearance": false,
+      "installation_verified": false,
+      "application_runtime_verified": false,
+      "new_application_count": 0,
+      "project": {
+        "repository_url": "https://github.com/RocketChat/Rocket.Chat.Electron",
+        "homepage": "https://www.rocket.chat/download-apps",
+        "description": "Official Rocket.Chat desktop app for Windows, macOS, and Linux. Connect to multiple workspaces, get native notifications, and deploy at scale with silent installs and centrally managed settings. Built with Electron and TypeScript.",
+        "owner": "RocketChat",
+        "repo_spdx": "MIT",
+        "archived": false,
+        "fork": false,
+        "repository_default_readme": "https://github.com/RocketChat/Rocket.Chat.Electron/blob/dev/README.md",
+        "readme_sha256": "0e4474d8b5a888b1076644fb924336a9cbad55728c801acc52c7d398607637fa",
+        "readme_contains_chinese_language_reference": false
+      },
+      "existing_brand_matches": [],
+      "deduplication_status": "no-match-in-reviewed-public-inventories",
+      "candidate_status": "conditional-official-deb-pair",
+      "locale_source_evidence": {
+        "details": "桌面壳独立简体中文资源",
+        "source_paths": [
+          {
+            "tag": "4.20.0",
+            "url": "https://github.com/RocketChat/Rocket.Chat.Electron/blob/4.20.0/src/i18n/zh-CN.i18n.json"
+          },
+          {
+            "tag": "4.19.5",
+            "url": "https://github.com/RocketChat/Rocket.Chat.Electron/blob/4.19.5/src/i18n/zh-CN.i18n.json"
+          }
+        ],
+        "binary_runtime_locale_verified": false
+      }
+    },
+    {
+      "app_id": "zulip",
+      "name": "Zulip Desktop",
+      "repository": "zulip/zulip-desktop",
+      "scenario": "学业/技术团队主题式即时讨论",
+      "zh_search": "团队聊天 主题 讨论",
+      "pinyin_search": "tuan dui tao lun",
+      "publisher_docs": [
+        "https://zulip.com/apps/",
+        "https://github.com/zulip/zulip-desktop"
+      ],
+      "locale_evidence_type": "two-tagged-mainland-chinese-ui-resource-files",
+      "architecture_evidence": "filename-explicit",
+      "priority": "conditional",
+      "qa_scope": "仅合成授权测试组织，不发送真实消息或接入个人邮箱。 使用本地隔离合成组织/会话；可达到登录页仅证启动，不声称真实云服务或跨网络通信已可用。",
+      "format": "deb",
+      "release_assets": [
+        {
+          "tag": "v5.14.3",
+          "release_page": "https://github.com/zulip/zulip-desktop/releases/tag/v5.14.3",
+          "release_id": 458360087,
+          "published_at": "2026-11-25T16:50:02Z",
+          "release_draft": false,
+          "release_prerelease": false,
+          "release_author": "github-actions[bot]",
+          "release_api": "https://api.github.com/repos/zulip/zulip-desktop/releases/tags/v5.14.3",
+          "asset_id": 792299679,
+          "name": "Zulip-5.14.3-amd64.deb",
+          "filename": "Zulip-5.14.3-amd64.deb",
+          "asset_state": "uploaded",
+          "bytes": 103263264,
+          "digest": "sha256:dd479af721ee38936695a7b09c19d9a37612ce97bf644df05d383b029d9d5a98",
+          "sha256": "dd479af721ee38936695a7b09c19d9a37612ce97bf644df05d383b029d9d5a98",
+          "url": "https://github.com/zulip/zulip-desktop/releases/download/v5.14.3/Zulip-5.14.3-amd64.deb",
+          "format": "deb"
+        },
+        {
+          "tag": "v5.14.2",
+          "release_page": "https://github.com/zulip/zulip-desktop/releases/tag/v5.14.2",
+          "release_id": 429676610,
+          "published_at": "2026-10-31T02:54:17Z",
+          "release_draft": false,
+          "release_prerelease": false,
+          "release_author": "github-actions[bot]",
+          "release_api": "https://api.github.com/repos/zulip/zulip-desktop/releases/tags/v5.14.2",
+          "asset_id": 694163711,
+          "name": "Zulip-5.14.2-amd64.deb",
+          "filename": "Zulip-5.14.2-amd64.deb",
+          "asset_state": "uploaded",
+          "bytes": 102844780,
+          "digest": "sha256:d33d43e8208bf69c718c425ab9d18e4d49db749a5e4c13245caa00bbe8fc6052",
+          "sha256": "d33d43e8208bf69c718c425ab9d18e4d49db749a5e4c13245caa00bbe8fc6052",
+          "url": "https://github.com/zulip/zulip-desktop/releases/download/v5.14.2/Zulip-5.14.2-amd64.deb",
+          "format": "deb"
+        }
+      ],
+      "source_licenses": [
+        {
+          "tag": "v5.14.3",
+          "source_license_spdx": "Apache-2.0",
+          "source_license_sha256": "b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1",
+          "bytes": 11357,
+          "source_license_page": "https://github.com/zulip/zulip-desktop/blob/v5.14.3/LICENSE",
+          "document_title": "Apache License",
+          "binary_and_third_party_license_reviewed": false
+        },
+        {
+          "tag": "v5.14.2",
+          "source_license_spdx": "Apache-2.0",
+          "source_license_sha256": "b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1",
+          "bytes": 11357,
+          "source_license_page": "https://github.com/zulip/zulip-desktop/blob/v5.14.2/LICENSE",
+          "document_title": "Apache License",
+          "binary_and_third_party_license_reviewed": false
+        }
+      ],
+      "issues": [],
+      "complete_binary_license_clearance": false,
+      "installation_verified": false,
+      "application_runtime_verified": false,
+      "new_application_count": 0,
+      "project": {
+        "repository_url": "https://github.com/zulip/zulip-desktop",
+        "homepage": "https://zulip.com/apps",
+        "description": "Zulip Desktop client for Mac, Windows and Linux.",
+        "owner": "zulip",
+        "repo_spdx": "Apache-2.0",
+        "archived": false,
+        "fork": false,
+        "repository_default_readme": "https://github.com/zulip/zulip-desktop/blob/main/README.md",
+        "readme_sha256": "d91c8e5c90d233c729fbff496de6688adb930627217fb7f9a0dfcc756ade3f16",
+        "readme_contains_chinese_language_reference": false
+      },
+      "existing_brand_matches": [],
+      "deduplication_status": "no-match-in-reviewed-public-inventories",
+      "candidate_status": "conditional-official-deb-pair",
+      "locale_source_evidence": {
+        "details": "桌面端简体中文翻译资源",
+        "source_paths": [
+          {
+            "tag": "v5.14.3",
+            "url": "https://github.com/zulip/zulip-desktop/blob/v5.14.3/public/translations/zh-Hans.json"
+          },
+          {
+            "tag": "v5.14.2",
+            "url": "https://github.com/zulip/zulip-desktop/blob/v5.14.2/public/translations/zh-Hans.json"
+          }
+        ],
+        "binary_runtime_locale_verified": false
+      }
+    },
+    {
+      "app_id": "nextcloud-talk",
+      "name": "Nextcloud Talk Desktop",
+      "repository": "nextcloud/talk-desktop",
+      "scenario": "私有小组聊天、会议和教学协作",
+      "zh_search": "团队 会议 教学 语音",
+      "pinyin_search": "tuan dui hui yi",
+      "publisher_docs": [
+        "https://nextcloud.com/talk/",
+        "https://github.com/nextcloud/talk-desktop"
+      ],
+      "locale_evidence_type": "publisher-localization-to-review",
+      "architecture_evidence": "filename-explicit",
+      "priority": "conditional",
+      "qa_scope": "基于授权自建/隔离Nextcloud测试服务，不触碰真实组、屏幕、麦克风或摄像头。",
+      "format": "deb",
+      "release_assets": [],
+      "source_licenses": [],
+      "issues": [
+        {
+          "tag": "v2.3.7",
+          "reason": "missing-or-ambiguous-amd64-asset"
+        },
+        {
+          "tag": "v2.3.6",
+          "reason": "missing-or-ambiguous-amd64-asset"
+        }
+      ],
+      "complete_binary_license_clearance": false,
+      "installation_verified": false,
+      "application_runtime_verified": false,
+      "new_application_count": 0,
+      "project": {
+        "repository_url": "https://github.com/nextcloud/talk-desktop",
+        "homepage": "https://nextcloud.com/talk",
+        "description": "Nextcloud Talk Desktop client",
+        "owner": "nextcloud",
+        "repo_spdx": "AGPL-3.0",
+        "archived": false,
+        "fork": false,
+        "repository_default_readme": "https://github.com/nextcloud/talk-desktop/blob/main/README.md",
+        "readme_sha256": "706fae4351c58458bc3b016e5453935db3aa992565a90da035aa9a98eb87bc49",
+        "readme_contains_chinese_language_reference": false
+      },
+      "existing_brand_matches": [],
+      "deduplication_status": "no-match-in-reviewed-public-inventories",
+      "candidate_status": "two-stable-assets-unverified"
+    },
+    {
+      "app_id": "deltachat",
+      "name": "Delta Chat",
+      "repository": "deltachat/deltachat-desktop",
+      "scenario": "邮件传输方式的小组消息和个人沟通",
+      "zh_search": "邮件 聊天 消息",
+      "pinyin_search": "you jian liao tian",
+      "publisher_docs": [
+        "https://delta.chat/",
+        "https://github.com/deltachat/deltachat-desktop"
+      ],
+      "locale_evidence_type": "two-tagged-mainland-chinese-ui-resource-files",
+      "architecture_evidence": "filename-explicit",
+      "priority": "conditional",
+      "qa_scope": "只查官方原包；不使用真实邮箱、密码、通讯录或发送消息，未来须隔离账号流程。 使用本地隔离合成组织/会话；可达到登录页仅证启动，不声称真实云服务或跨网络通信已可用。",
+      "format": "deb",
+      "release_assets": [
+        {
+          "tag": "v2.73.1",
+          "release_page": "https://github.com/deltachat/deltachat-desktop/releases/tag/v2.73.1",
+          "release_id": 494527138,
+          "published_at": "2026-12-23T13:21:59Z",
+          "release_draft": false,
+          "release_prerelease": false,
+          "release_author": "nicodh",
+          "release_api": "https://api.github.com/repos/deltachat/deltachat-desktop/releases/tags/v2.73.1",
+          "asset_id": 927895643,
+          "name": "deltachat-desktop_2.73.1_amd64.deb",
+          "filename": "deltachat-desktop_2.73.1_amd64.deb",
+          "asset_state": "uploaded",
+          "bytes": 126079940,
+          "digest": "sha256:c703234059b343483ea12eda277cedea6e663edd97e9c85a12b61a74d90b96df",
+          "sha256": "c703234059b343483ea12eda277cedea6e663edd97e9c85a12b61a74d90b96df",
+          "url": "https://github.com/deltachat/deltachat-desktop/releases/download/v2.73.1/deltachat-desktop_2.73.1_amd64.deb",
+          "format": "deb"
+        },
+        {
+          "tag": "v2.73.0",
+          "release_page": "https://github.com/deltachat/deltachat-desktop/releases/tag/v2.73.0",
+          "release_id": 493297831,
+          "published_at": "2026-12-23T13:21:39Z",
+          "release_draft": false,
+          "release_prerelease": false,
+          "release_author": "nicodh",
+          "release_api": "https://api.github.com/repos/deltachat/deltachat-desktop/releases/tags/v2.73.0",
+          "asset_id": 923206593,
+          "name": "deltachat-desktop_2.73.0_amd64.deb",
+          "filename": "deltachat-desktop_2.73.0_amd64.deb",
+          "asset_state": "uploaded",
+          "bytes": 126079228,
+          "digest": "sha256:aad1e330dd31cfcacd3fb4cf4bc99dbb8942321e3e60c485b0485b0e51a262ff",
+          "sha256": "aad1e330dd31cfcacd3fb4cf4bc99dbb8942321e3e60c485b0485b0e51a262ff",
+          "url": "https://github.com/deltachat/deltachat-desktop/releases/download/v2.73.0/deltachat-desktop_2.73.0_amd64.deb",
+          "format": "deb"
+        }
+      ],
+      "source_licenses": [
+        {
+          "tag": "v2.73.1",
+          "source_license_spdx": "GPL-3.0",
+          "source_license_sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
+          "bytes": 35147,
+          "source_license_page": "https://github.com/deltachat/deltachat-desktop/blob/v2.73.1/LICENSE",
+          "document_title": "GNU GENERAL PUBLIC LICENSE",
+          "binary_and_third_party_license_reviewed": false
+        },
+        {
+          "tag": "v2.73.0",
+          "source_license_spdx": "GPL-3.0",
+          "source_license_sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
+          "bytes": 35147,
+          "source_license_page": "https://github.com/deltachat/deltachat-desktop/blob/v2.73.0/LICENSE",
+          "document_title": "GNU GENERAL PUBLIC LICENSE",
+          "binary_and_third_party_license_reviewed": false
+        }
+      ],
+      "issues": [],
+      "complete_binary_license_clearance": false,
+      "installation_verified": false,
+      "application_runtime_verified": false,
+      "new_application_count": 0,
+      "project": {
+        "repository_url": "https://github.com/deltachat/deltachat-desktop",
+        "homepage": null,
+        "description": "Decentralized private messenger with chat-shared tools and games for Desktop",
+        "owner": "deltachat",
+        "repo_spdx": "GPL-3.0",
+        "archived": false,
+        "fork": false,
+        "repository_default_readme": "https://github.com/deltachat/deltachat-desktop/blob/main/README.md",
+        "readme_sha256": "e7e956d8e3f2f408a822feb11ea63d38750e728eccbf78aa5c45d0af117a880e",
+        "readme_contains_chinese_language_reference": false
+      },
+      "existing_brand_matches": [],
+      "deduplication_status": "no-match-in-reviewed-public-inventories",
+      "candidate_status": "conditional-official-deb-pair",
+      "locale_source_evidence": {
+        "details": "桌面壳简体中文资源",
+        "source_paths": [
+          {
+            "tag": "v2.73.1",
+            "url": "https://github.com/deltachat/deltachat-desktop/blob/v2.73.1/_locales/zh_CN.xml"
+          },
+          {
+            "tag": "v2.73.0",
+            "url": "https://github.com/deltachat/deltachat-desktop/blob/v2.73.0/_locales/zh_CN.xml"
+          }
+        ],
+        "binary_runtime_locale_verified": false
+      }
+    },
+    {
+      "app_id": "mumble",
+      "name": "Mumble",
+      "repository": "mumble-voip/mumble",
+      "scenario": "小组语音协作与远程沟通",
+      "zh_search": "语音聊天 语音 协作",
+      "pinyin_search": "yu yin xie zuo",
+      "publisher_docs": [
+        "https://www.mumble.info/",
+        "https://github.com/mumble-voip/mumble"
+      ],
+      "locale_evidence_type": "publisher-localization-to-review",
+      "architecture_evidence": "filename-explicit",
+      "priority": "conditional",
+      "qa_scope": "仅隔离语音服务和授权虚拟音源，不做游戏渠道或真实通话。",
+      "format": "appimage",
+      "release_assets": [],
+      "source_licenses": [],
+      "issues": [
+        {
+          "tag": "v1.5.939",
+          "reason": "missing-or-ambiguous-amd64-asset"
+        },
+        {
+          "tag": "v1.5.915",
+          "reason": "missing-or-ambiguous-amd64-asset"
+        }
+      ],
+      "complete_binary_license_clearance": false,
+      "installation_verified": false,
+      "application_runtime_verified": false,
+      "new_application_count": 0,
+      "project": {
+        "repository_url": "https://github.com/mumble-voip/mumble",
+        "homepage": "https://www.mumble.info",
+        "description": "Mumble is an open-source, low-latency, high quality voice chat software.",
+        "owner": "mumble-voip",
+        "repo_spdx": "NOASSERTION",
+        "archived": false,
+        "fork": false,
+        "repository_default_readme": "https://github.com/mumble-voip/mumble/blob/master/README.md",
+        "readme_sha256": "aedbf73521f57339c94fc70a91eac8be4a4be86581a585b611b3f8a4ba4911ca",
+        "readme_contains_chinese_language_reference": false
+      },
+      "existing_brand_matches": [],
+      "deduplication_status": "no-match-in-reviewed-public-inventories",
+      "candidate_status": "two-stable-assets-unverified"
+    },
+    {
+      "app_id": "classin",
+      "name": "ClassIn",
+      "repository": "",
+      "scenario": "互动远程教学与在线课堂",
+      "zh_search": "ClassIn 教学 远程课堂",
+      "pinyin_search": "yuan cheng ke tang",
+      "publisher_docs": [
+        "https://www.classin.com/",
+        "https://www.eeo.cn/cn/m/download.html",
+        "https://www.classin.com/agreement/classin-user-agreement/"
+      ],
+      "locale_evidence_type": "publisher-localization-to-review",
+      "format": "vendor",
+      "priority": "conditional",
+      "qa_scope": "仅核实官方个人客户端Linux公开入口与支持边界，不访问学生课程/账号。",
+      "release_assets": [],
+      "source_licenses": [],
+      "issues": [
+        {
+          "reason": "official-source-sha256-unavailable"
+        },
+        {
+          "reason": "previous-stable-amd64-package-unavailable"
+        },
+        {
+          "reason": "proprietary-service-user-terms-not-accepted"
+        },
+        {
+          "reason": "app-launch-and-login-unverified"
+        }
+      ],
+      "candidate_status": "official-current-deb-second-version-and-independent-sha256-unverified",
+      "complete_binary_license_clearance": false,
+      "installation_verified": false,
+      "application_runtime_verified": false,
+      "new_application_count": 0,
+      "existing_brand_matches": [],
+      "publisher_name": "北京翼鸥教育科技有限公司 / EEO",
+      "publisher_objects": [
+        {
+          "version": "6.0.11.2387",
+          "arch": "amd64",
+          "filename": "classin_6.0.11.2387_amd64.deb",
+          "format": "deb",
+          "url": "https://www.eeo.cn/download/client/classin_6.0.11.2387_amd64.deb",
+          "bytes": 490006784,
+          "sha256": null,
+          "selector_pages": [
+            "https://www.classin.com/download/",
+            "https://www.eeo.cn/cn/m/download.html"
+          ],
+          "selector_configs": [
+            "https://www.classin.com/sysshare/custom/download_conf.json",
+            "https://www.eeo.cn/sysshare/custom/download_conf.json"
+          ],
+          "selector_version_key": "eeocn_linux_amd64_version",
+          "selector_download_key": "eeocn_linux_amd64",
+          "selector_ui_platform": "Linux x86_64",
+          "observed_public_response": {
+            "HEAD": 200,
+            "range_0_15": 206,
+            "content_type": "application/x-debian-package",
+            "file_prefix": "Debian ar archive magic",
+            "last_modified_date": "2026-12-09"
+          },
+          "publisher_sha256_status": "not-found-in-official-selector-or-public-response",
+          "distribution_scope": "official end-user download only; vendor redistribution authorization and complete binary license not established"
+        }
+      ],
+      "previous_version_status": "not-verified-via-public-official-linux-amd64-selector",
+      "previous_version_note": "中国站通用页面显示客户端 6.0.9.94（2026-11-03），同站实际 Linux amd64 下载配置仍返回 6.0.11.2387；通用展示不证明前一个 x86-64 对象。ARM64 6.0.11.2388 是另一架构。",
+      "locale_evidence": "官方简体中文客户端选择器和教学文档。Linux 客户端真实中文界面待隔离启动验证。",
+      "license_terms": [
+        "https://www.classin.com/agreement/classin-user-agreement/",
+        "https://www.classin.com/pricing/",
+        "https://share.classin.com/s/agreement/?lang=en&type=privacy"
+      ],
+      "locale_docs": [
+        "https://www.eeo.cn/cn/m/download.html",
+        "https://docs.eeo.cn/product/zh-hans/function/APPClassIn/wode.html"
+      ],
+      "deduplication_status": "no-match-in-reviewed-public-inventories",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "huawei-welink",
+      "name": "华为 WeLink/会议",
+      "repository": "",
+      "scenario": "企业协作与小组远程会议",
+      "zh_search": "华为 WeLink 华为云会议",
+      "pinyin_search": "hua wei hui yi",
+      "publisher_docs": [
+        "https://www.huaweicloud.com/product/welink.html",
+        "https://www.huaweicloud.com/product/meeting.html"
+      ],
+      "locale_evidence_type": "publisher-localization-to-review",
+      "format": "vendor",
+      "priority": "conditional",
+      "qa_scope": "仅公开发行与适用平台审查，企业授权/会议账户不可代办。",
+      "release_assets": [],
+      "source_licenses": [],
+      "issues": [
+        {
+          "reason": "no-official-linux-amd64-fixed-artifact"
+        },
+        {
+          "reason": "no-official-sha256-or-upgrade-pair"
+        },
+        {
+          "reason": "web-meeting-not-counted"
+        }
+      ],
+      "candidate_status": "no-current-public-official-linux-desktop-channel-established",
+      "complete_binary_license_clearance": false,
+      "installation_verified": false,
+      "application_runtime_verified": false,
+      "new_application_count": 0,
+      "existing_brand_matches": [],
+      "publisher_name": "华为云",
+      "publisher_objects": [],
+      "publisher_channel_evidence": [
+        "https://support.huaweicloud.com/faq-admin-welink/admin_meeting_101.html",
+        "https://support.huaweicloud.com/meeting_faq/app_huawei.html",
+        "https://www.huaweicloud.com/product/meeting/download.html",
+        "https://www.huaweicloud.com/notice/20260629151848638.html"
+      ],
+      "publisher_channel_note": "WeLink 已查的官方 PC 终端文档提供 Windows；华为云会议公开桌面下载提供 Windows/macOS，不能把其 Web 或其他平台版算 Linux 客户端。华为云会议公告从北京时间 2026-12-30 00:00 起停止面向新用户销售。",
+      "deduplication_status": "no-match-in-reviewed-public-inventories",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "360-cloud",
+      "name": "360安全云盘",
+      "repository": "",
+      "scenario": "个人/团队文件同步和备份",
+      "zh_search": "360安全云盘 文件同步",
+      "pinyin_search": "360 yun pan",
+      "publisher_docs": [
+        "https://yunpan.360.cn/"
+      ],
+      "locale_evidence_type": "publisher-localization-to-review",
+      "format": "vendor",
+      "priority": "conditional",
+      "qa_scope": "不进入企业/个人账户，官方Linux当前渠道未核实。",
+      "release_assets": [],
+      "source_licenses": [],
+      "issues": [
+        {
+          "reason": "historical-test-channel-not-current-production-client"
+        },
+        {
+          "reason": "no-official-current-and-previous-amd64-object"
+        },
+        {
+          "reason": "no-official-sha256"
+        }
+      ],
+      "candidate_status": "historical-vendor-linux-test-not-current-official-download-pair",
+      "complete_binary_license_clearance": false,
+      "installation_verified": false,
+      "application_runtime_verified": false,
+      "new_application_count": 0,
+      "existing_brand_matches": [],
+      "publisher_name": "360安全云盘",
+      "publisher_objects": [],
+      "publisher_channel_evidence": [
+        "https://yunpan.360.cn/",
+        "https://bbs.360.cn/thread-15756758-1-1.html",
+        "https://weishi.360.cn/pcsoft/360anquanyunpan/"
+      ],
+      "publisher_channel_note": "2019 年官方论坛曾有 Linux x86 适配测试公告，历史分享资源不等于今日公开授信软件包；未访问任何分享链接、未使用提取码，当前官网未建立公开 Linux 固定对象与连续更新链。",
+      "deduplication_status": "no-match-in-reviewed-public-inventories",
+      "architecture_evidence": "filename-explicit"
+    }
+  ],
+  "summary": {
+    "reviewed_projects": 27,
+    "two_official_release_tag_asset_records": 11,
+    "two_tagged_source_license_documents": 11,
+    "existing_brand_matches": 0,
+    "no_match_in_reviewed_public_inventories": 27,
+    "unmatched_preferred_deb_static_review": 0,
+    "unmatched_conditional_deb_static_review": 5,
+    "unmatched_appimage_runtime_review_pending": 1,
+    "unmatched_explicit_holds": 21,
+    "installed_or_runtime_validated_this_review": 0,
+    "new_software_identity_install_verified_count": 0
+  },
+  "new_application_count": 0
+}

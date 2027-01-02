@@ -2,10 +2,12 @@
 Type=Application
 Name=Papyrus
 Name[zh_CN]=Papyrus 文档工作台
-Comment=Create and manage editable document drafts
-Comment[zh_CN]=创建和管理文字、表格、演示与 PDF 草稿
-Exec=papyrus-workbench
-Icon=x-office-document
+Comment=Open local Office documents and PDFs or create editable drafts
+Comment[zh_CN]=编辑办公文件、批注 PDF、管理本地草稿和备份
+Exec=papyrus-workbench ui %f
+MimeType=application/vnd.openxmlformats-officedocument.wordprocessingml.document;application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;application/vnd.openxmlformats-officedocument.presentationml.presentation;application/vnd.oasis.opendocument.text;application/vnd.oasis.opendocument.spreadsheet;application/vnd.oasis.opendocument.presentation;application/pdf;
+Icon=papyrus-workbench
 Terminal=false
 Categories=Office;
 StartupNotify=true
+StartupWMClass=papyrus-workbench

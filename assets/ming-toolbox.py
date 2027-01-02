@@ -2,7 +2,9 @@
 """Ming Toolbox: official software, stable tools, and per-app experiments."""
 
 import argparse
+from contextlib import contextmanager
 import importlib.util
+import importlib.machinery
 import json
 import os
 import pathlib
@@ -11,6 +13,33 @@ import stat
 import subprocess
 import sys
 import threading
+
+
+@contextmanager
+def wine_cache(home, app_id):
+    """Relocate verified installer downloads only, never a Wine prefix."""
+    base = pathlib.Path("/usr/local/lib/ming-os")
+    if (base / "ming_storage_routes.py").is_file() and home == pathlib.Path.home() and os.geteuid():
+        if str(base) not in sys.path:
+            sys.path.insert(0, str(base))
+        from ming_storage_routes import lease, MIB
+        with lease(home, "cache", 128 * MIB) as item:
+            if item:
+                if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,80}", app_id):
+                    raise ValueError("安装包标识无效。")
+                with item.child(home, "wine-" + app_id) as private:
+                    yield private.pinned, private
+                return
+    cache = home / ".cache" / "ming-os" / "wine-downloads" / app_id
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,80}", app_id):
+        raise ValueError("安装包标识无效。")
+    for folder in (home, home / ".cache", home / ".cache/ming-os", cache.parent, cache):
+        folder.mkdir(mode=0o700, exist_ok=True)
+        info = folder.lstat()
+        if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
+                or info.st_mode & 0o022 or (folder == cache and info.st_mode & 0o077)):
+            raise ValueError("软件包缓存目录不安全。")
+    yield cache, None
 
 
 def _load_ui_tokens():
@@ -145,7 +174,9 @@ def _load_wine_module():
     for path in candidates:
         if not path.is_file():
             continue
-        spec = importlib.util.spec_from_file_location("ming_wine_installer_for_toolbox", path)
+        module_name = "ming_wine_installer_for_toolbox"
+        loader = importlib.machinery.SourceFileLoader(module_name, str(path))
+        spec = importlib.util.spec_from_file_location(module_name, path, loader=loader)
         if spec is None or spec.loader is None:
             continue
         module = importlib.util.module_from_spec(spec)
@@ -463,25 +494,27 @@ class ToolboxController:
                         "error": "Wine 交接请求版本与受信目录不一致。",
                     })
             artifact = item["artifact"]
-            cache = self.home / ".cache" / "ming-os" / "wine-downloads" / str(app_id)
-            cache.mkdir(parents=True, exist_ok=True, mode=0o700)
-            cache.chmod(0o700)
-            destination = cache / artifact["filename"]
-            if destination.is_symlink():
-                destination.unlink()
-            downloader = self.downloader or core.SecureDownloader()
-            download = downloader.download(
-                artifact["url"], destination, artifact["sha256"])
-            if not download.get("ok"):
-                return finish({"ok": False, "state": "download_failed", "error": "Wine 安装包下载或校验失败。"})
-            result = _load_wine_module().WineInstaller(home=self.home).install_managed(
-                destination,
-                item["wine_app_id"],
-                item["artifact"]["executable"],
-                item.get("name") or app_id,
-                version=item.get("version"),
-                artifact_sha256=artifact["sha256"],
-            )
+            with wine_cache(self.home, str(app_id)) as (cache, managed):
+                destination = cache / artifact["filename"]
+                if destination.is_symlink():
+                    raise ValueError("安装包不能是符号链接。")
+                reserve = managed.target.root.available - managed.target.budget if managed else 0
+                downloader = self.downloader or core.SecureDownloader(
+                    reserve_bytes=reserve, pinned_fd=managed.directory if managed else None)
+                download = downloader.download(
+                    artifact["url"], destination, artifact["sha256"])
+                if not download.get("ok"):
+                    return finish({"ok": False, "state": "download_failed", "error": "Wine 安装包下载或校验失败。"})
+                if managed:
+                    managed.verify(self.home)
+                result = _load_wine_module().WineInstaller(home=self.home).install_managed(
+                    destination,
+                    item["wine_app_id"],
+                    item["artifact"]["executable"],
+                    item.get("name") or app_id,
+                    version=item.get("version"),
+                    artifact_sha256=artifact["sha256"],
+                )
             if not result.get("ok"):
                 result.setdefault("state", "install_failed")
                 result.setdefault("source", str(item.get("name") or app_id))
@@ -520,20 +553,11 @@ class ToolboxController:
         return result
 
     def launch_windows_app(self, item):
-        desktop = pathlib.Path(str(item.get("desktop_file") or ""))
-        allowed = self.home / ".local/share/applications"
+        app_id = str(item.get("app_id") or "")
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", app_id):
+            return {"ok": False, "state": "launcher_invalid", "error": "应用 ID 无效。"}
         try:
-            resolved = desktop.resolve(strict=True)
-            allowed = allowed.resolve(strict=True)
-        except OSError as exc:
-            return {"ok": False, "state": "launcher_missing", "error": str(exc)}
-        if resolved.parent != allowed:
-            return {"ok": False, "state": "launcher_invalid", "error": "应用入口不在受信任目录中。"}
-        try:
-            subprocess.Popen(
-                ["/usr/local/bin/ming-launch", "--desktop-file", str(resolved), "--source", "settings"],
-                shell=False,
-            )
+            subprocess.Popen(["/usr/local/bin/ming-wine-installer", "run", app_id], shell=False)
         except OSError as exc:
             return {"ok": False, "state": "launch_failed", "error": str(exc)}
         return {"ok": True, "state": "launch_requested"}
@@ -726,6 +750,14 @@ def _gtk_main(section="toolbox", install_file="", wine_app_id="", wine_request_i
             switcher = Adw.ViewSwitcher()
             switcher.set_stack(tabs)
             header = Adw.HeaderBar()
+            try:
+                spec = importlib.util.spec_from_file_location(
+                    "ming_window_controls", "/usr/local/lib/ming-os/ming-cursors27/window_controls.py")
+                csd = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(csd)
+                csd.attach(self, header)
+            except (ImportError, OSError, AttributeError, TypeError):
+                pass
             header.set_title_widget(switcher)
             toolbar = Adw.ToolbarView()
             toolbar.add_top_bar(header)
@@ -753,7 +785,7 @@ def _gtk_main(section="toolbox", install_file="", wine_app_id="", wine_request_i
             if requested_section in ALL_SECTIONS:
                 self.tabs.set_visible_child_name(requested_section)
             if requested_file:
-                self._queue_install("windows", requested_file)
+                self._install_file(requested_file)
             if requested_wine:
                 self._queue_install("wine", requested_wine, requested_wine_request_id)
             self.present()
@@ -1042,7 +1074,23 @@ def _gtk_main(section="toolbox", install_file="", wine_app_id="", wine_request_i
             dialog.destroy()
 
         def _install_file(self, path):
-            self._queue_install("windows", path)
+            # An external file-open event must never imply consent to run it.
+            if not path:
+                return
+            if os.access("/usr/local/bin/ming-compat", os.X_OK):
+                try:
+                    subprocess.Popen(["/usr/local/bin/ming-compat", str(path)], shell=False)
+                except OSError:
+                    _show_dialog("Windows 兼容助手", "无法打开兼容助手。", error=True)
+                return
+            confirm = Adw.MessageDialog.new(self, "运行 Windows 安装程序？",
+                                            "仅运行来源可信的文件。Wine 程序仍能访问个人文件。")
+            confirm.add_response("cancel", "取消")
+            confirm.add_response("run", "确认运行")
+            confirm.set_default_response("cancel")
+            confirm.set_close_response("cancel")
+            confirm.connect("response", lambda _, key: self._queue_install("windows", path) if key == "run" else None)
+            confirm.present()
 
         def _install_wine_manifest(self, app_id, request_id=""):
             self._queue_install("wine", app_id, request_id)
@@ -1082,7 +1130,7 @@ def _gtk_main(section="toolbox", install_file="", wine_app_id="", wine_request_i
             try:
                 confirmed = subprocess.run(
                     ["zenity", "--question", "--title", "卸载 Windows 应用",
-                     "--text", "确定卸载 %s？只会删除它自己的 Wine 环境。" % name,
+                     "--text", "确定卸载 %s？请按卸载程序提示操作。残余环境会转到本机恢复目录。" % name,
                      "--ok-label", "卸载", "--cancel-label", "取消", "--width", "460"],
                     timeout=60, check=False, shell=False,
                 ).returncode == 0
@@ -1178,6 +1226,17 @@ def main(argv=None):
         return 0
     if args.store_request and not re.fullmatch(r"[a-f0-9]{32}", args.store_request):
         parser.error("--store-request 无效")
+    if args.install_windows and os.access("/usr/local/bin/ming-compat", os.X_OK):
+        # File handoff does not depend on optional Toolbox modules. The
+        # Windows UI owns the review, identity token and explicit consent.
+        if args.install_wine or args.store_request:
+            parser.error("Windows 本地文件不能与商店请求混用。")
+        path = pathlib.Path(args.install_windows).absolute()
+        try:
+            subprocess.Popen(["/usr/local/bin/ming-compat", str(path)], shell=False)
+        except OSError:
+            return 1
+        return 0
     return _gtk_main(
         args.section, args.install_windows or "", args.install_wine or "",
         args.store_request or "",

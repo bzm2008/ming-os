@@ -402,9 +402,7 @@ class TestDiscoverySchema(OtaClientIntegration):
                                     "manifest missing %s was accepted" % field)
 
     def test_mock_fault_bad_signature_fails_full_client_check(self):
-        """classify says system_manifest (schema ok) but verify must reject:
-        a bad_signature body has valid SHAPE but invalid signature.  The real
-        check_update path runs both gates; assert the second gate fires."""
+        """The body passes the schema check but fails signature verification."""
         self.start_server(fault="bad_signature")
         r = self.curl("%s/check?version=26.4.0&channel=stable" % API_ENDPOINT)
         body_file = self.tmp / "bad_sig_response.json"
@@ -414,7 +412,7 @@ class TestDiscoverySchema(OtaClientIntegration):
         script = self.tmp / "sig_verify.sh"
         script.write_text(
             prefix
-            + "\nclassify_ota_response \"$(cat \"$1\")\"\n"
+            + "\nvalidate_ota_discovery_schema \"$1\" && echo system_manifest\n"
             + "verify_signed_ota_manifest \"$1\"\n",
             encoding="utf-8", newline="\n")
         c = subprocess.run(["bash", str(script), str(body_file)],

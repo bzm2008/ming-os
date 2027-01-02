@@ -1,0 +1,7 @@
+#!/bin/sh
+# No waits in NetworkManager's activation path.
+case "${2:-}" in
+    up|dhcp4-change|dhcp6-change|connectivity-change|vpn-up)
+        /usr/bin/systemctl --no-block start ming-clock-check.service ;;
+esac
+exit 0

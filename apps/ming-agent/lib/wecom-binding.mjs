@@ -28,7 +28,7 @@ export function createWecomBinding({db, transport = createWecomTransport(), now 
   const sockets = new Map();
   const jobs = new Set();
   const requests = new Map();
-  let draining = false;
+  let draining;
   let previousOwner;
   const time = () => new Date(now()).toISOString();
   const statement = sql => db.prepare(sql);
@@ -252,7 +252,7 @@ export function createWecomBinding({db, transport = createWecomTransport(), now 
           } finally { requests.delete(row.id + ':reply'); }
         }
       }
-    }).finally(() => { draining = false; });
+    }).finally(() => { draining = undefined; });
     return draining;
   }
 

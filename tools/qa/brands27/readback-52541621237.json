@@ -1,0 +1,30 @@
+{
+  "run": 52541621237,
+  "image": "52533652684",
+  "image_sha256": "3251d6d0bbd55bb543e6fe45442a131e152cf1d148424929fdb504330f86e094",
+  "manifest_sha256": "403184f3c39988278288b5ec4fb5353c8021e088a9983f72e0c483fe417c95c1",
+  "baseline_packages": 1406,
+  "baseline_sha256": "958c329ba60879aec3bc3b23bc16de7ca68122610c7f41050cafa56207b95f1c",
+  "cases": {
+    "uuyc": {
+      "report_sha256": "0b6df0967ee24a734f7c1552c5858d870d422b447f8ea3199b238f741d3e715a",
+      "reviewed_object_sha256": "1a12441fc115fd023840990afc94afdc2feeb28a211a4f9d624685f4cb4b215c",
+      "planned_target_sha256": "4c7b0a5e977e39f7d216dca2b94c23abad38b3de5ff4ded05f6d72aa170afaba",
+      "actual_set_sha256": "4c7b0a5e977e39f7d216dca2b94c23abad38b3de5ff4ded05f6d72aa170afaba",
+      "planned_new_packages": 9,
+      "transaction_marked": false,
+      "store_journal": true,
+      "original_passed": false
+    },
+    "workbuddy": {
+      "report_sha256": "2d13b6153029d495dd8a2bad5a606de0a4cf9eb8dd19af80c0474583a9cb4733",
+      "reviewed_object_sha256": "916d1a8e08f33b0b6376d6fe99d30fe3e15ba680a03f7ebe50237ee8d7576a22",
+      "planned_target_sha256": "9df270db197191f1c36998695f374da6dcaddccb7e354e7c74f0f211fb3e18f9",
+      "actual_set_sha256": "9df270db197191f1c36998695f374da6dcaddccb7e354e7c74f0f211fb3e18f9",
+      "planned_new_packages": 1,
+      "transaction_marked": true,
+      "store_journal": true,
+      "original_passed": false
+    }
+  }
+}

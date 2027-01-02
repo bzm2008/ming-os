@@ -138,12 +138,13 @@ class DesktopEntry:
     __slots__ = ("app_id", "desktop_file", "name", "generic_name", "icon",
                  "exec_argv", "startup_wm_class", "no_display", "terminal",
                  "type", "missing_name", "missing_icon", "hidden",
-                 "keywords", "only_show_in", "not_show_in")
+                 "keywords", "only_show_in", "not_show_in", "categories", "try_exec",
+                 "source_digest", "declared_type")
 
     def __init__(self, app_id=None, desktop_file=None, name="", generic_name="",
                  icon="", exec_argv=None, startup_wm_class="", no_display=False,
                  terminal=False, type_="Application", hidden=False,
-                 keywords=None, only_show_in=None, not_show_in=None):
+                 keywords=None, only_show_in=None, not_show_in=None, categories=None, try_exec=""):
         self.app_id = app_id or ""
         self.desktop_file = desktop_file or ""
         self.name = name
@@ -170,6 +171,10 @@ class DesktopEntry:
         # 过滤，但**必须解析出来**，否则呈现层会自己 split，两处规则就分叉了。
         self.only_show_in = list(only_show_in or [])
         self.not_show_in = list(not_show_in or [])
+        self.categories = list(categories or [])
+        self.try_exec = try_exec
+        self.source_digest = None
+        self.declared_type = type_
 
     @property
     def display_name(self):
@@ -269,11 +274,12 @@ def parse_desktop(text, app_id=None, desktop_file=None):
         # 组合），让上层按"已失效"处理，而不是让调用方处理 None。
         return DesktopEntry(app_id=app_id, desktop_file=desktop_file)
 
-    return DesktopEntry(
+    entry = DesktopEntry(
         app_id=app_id or desktop_stem(desktop_file),
         desktop_file=desktop_file or "",
         name=fields.get("name", ""),
-        generic_name=fields.get("genericname", ""),
+        generic_name=fields.get("genericname[zh_cn]") or fields.get("genericname[zh]")
+                     or fields.get("genericname", ""),
         icon=fields.get("icon", ""),
         exec_argv=parse_exec(fields.get("exec", "")),
         startup_wm_class=fields.get("startupwmclass", ""),
@@ -281,10 +287,15 @@ def parse_desktop(text, app_id=None, desktop_file=None):
         terminal=_as_bool(fields.get("terminal", "")),
         type_=fields.get("type", "Application") or "Application",
         hidden=_as_bool(fields.get("hidden", "")),
-        keywords=parse_list(fields.get("keywords", "")),
+        keywords=parse_list(fields.get("keywords", "")) + parse_list(
+            fields.get("keywords[zh_cn]") or fields.get("keywords[zh]", "")),
+        categories=parse_list(fields.get("categories", "")),
+        try_exec=fields.get("tryexec", ""),
         only_show_in=parse_list(fields.get("onlyshowin", "")),
         not_show_in=parse_list(fields.get("notshowin", "")),
     )
+    entry.declared_type = fields.get("type", "")
+    return entry
 
 
 def parse_list(text):
@@ -381,6 +392,10 @@ def _entry_match_keys(entry):
       1 = .desktop 文件名（去 .desktop）
       2 = app_id 尾段（如 os.ming.app.files → files）
     """
+    # 六个工具只能经 _tool_app 认领窗口。共享类、文件名和 photos 等
+    # 通用短名都不能单独证明某个页面正在运行。
+    if entry.startup_wm_class == "ming-tools" and entry.app_id in _TOOL_IDS:
+        return []
     keys = []
     if entry.startup_wm_class:
         keys.append((0, entry.startup_wm_class))
@@ -391,6 +406,40 @@ def _entry_match_keys(entry):
     if tail:
         keys.append((2, tail))
     return keys
+
+
+# 六个入口共用一个 GTK 窗口。只识别 ui.py 的固定页面名，不根据文件名、
+# 标题片段、固定顺序或启动先后推测当前页面。
+MING_TOOL_PAGES = {
+    "便签与待办 · 铭笺": "notes",
+    "日历提醒 · 铭记": "calendar",
+    "照片 · 铭览": "photos",
+    "视频 · 铭影": "video",
+    "压缩解压 · 铭解": "archive",
+    "打印扫描 · 铭印": "print",
+}
+_TOOL_IDS = frozenset("os.ming.app." + page for page in MING_TOOL_PAGES.values())
+
+
+def is_ming_tools(instance, klass):
+    return instance == "ming-tools" and klass in ("ming-tools", "Ming-tools", "os.ming.Tools")
+
+
+def _tool_app(title, entries):
+    page = MING_TOOL_PAGES.get(title)
+    if page:
+        app_id = "os.ming.app." + page
+        argv = ["/usr/local/bin/ming-tools", "--page", page]
+        if page in ("photos", "video", "archive"):
+            argv.append("--")
+        for entry in _ordered_entries(entries):
+            if (entry.app_id == app_id and entry.name == title
+                    and os.path.basename(entry.desktop_file) == "ming-" + page + ".desktop"
+                    and entry.startup_wm_class == "ming-tools" and entry.exec_argv == argv
+                    and entry.type == "Application" and not entry.hidden and not entry.no_display):
+                return app_id
+    # 入口未安装、不可用或标题未知时仍然可切回窗口，不能命中字典序首项。
+    return "wmclass:ming-tools"
 
 
 def resolve_app(instance, klass, entries):
@@ -461,12 +510,14 @@ class WindowInfo:
     （依据 window type 与 SKIP_TASKBAR），所以过滤在模型里做，不在 WM 里做。
     """
 
-    __slots__ = ("xid", "wm_instance", "wm_class", "title", "skip_taskbar",
+    __slots__ = ("xid", "wm_instance", "wm_class", "ming_tools", "title", "skip_taskbar",
                  "window_type", "has_icon")
 
     def __init__(self, xid, wm_instance="", wm_class="", title="",
                  skip_taskbar=False, window_type="", has_icon=False):
         self.xid = int(xid)
+        # 单串会被 normalize_wm_class 补成双串，故必须先核实原始字段。
+        self.ming_tools = is_ming_tools(wm_instance, wm_class)
         instance, klass = normalize_wm_class(wm_instance, wm_class)
         self.wm_instance = instance
         self.wm_class = klass
@@ -597,6 +648,13 @@ def badge_text(count):
     return str(count)
 
 
+def resolve_window_app(window, entries):
+    """Keep Dock and overview icons in agreement for one multi-page window."""
+    if window.ming_tools:
+        return _tool_app(window.title, entries)
+    return resolve_app(window.wm_instance, window.wm_class, entries)
+
+
 def group_windows(windows, entries, *, show_running=True):
     """把窗口按应用分组 → (key → [WindowInfo]) 且保持**首次出现顺序**。
 
@@ -615,7 +673,7 @@ def group_windows(windows, entries, *, show_running=True):
     for index, window in enumerate(windows or []):
         if not is_dockable(window):
             continue
-        key = resolve_app(window.wm_instance, window.wm_class, entries)
+        key = resolve_window_app(window, entries)
         if not key:
             continue
         if key not in groups:
@@ -1332,3 +1390,28 @@ def strut_values(position, screen_width, screen_height, thickness,
             ry0, ry1,                  # right 的 y 区间
             tx0, tx1,                  # top 的 x 区间
             bx0, bx1)                  # bottom 的 x 区间
+
+
+def sync_dock_focus(previous, fresh):
+    """Reuse click targets only when all non-focus state is identical.
+
+    GTK holds the original model objects in its signal handlers. Updating
+    those objects in place keeps cycling, right-click actions and folded
+    entries consistent. Never mutate a prefix when a later item changed.
+    """
+    if previous is None or len(previous) != len(fresh):
+        return False
+    pairs = list(zip(previous, fresh))
+    for old, new in pairs:
+        if (type(old) is not DockItem or type(new) is not DockItem
+                or len(old.folded) != len(new.folded)
+                or any(getattr(old, field) != getattr(new, field) for field in _STABLE_FIELDS)):
+            return False
+        if old.folded:
+            pairs.extend(zip(old.folded, new.folded))
+    for old, new in pairs:
+        old.active = new.active
+    return True
+
+
+_STABLE_FIELDS = tuple(name for name in DockItem.__slots__ if name not in ("active", "folded"))

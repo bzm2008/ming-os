@@ -1,0 +1,260 @@
+#!/bin/bash
+set -Eeuo pipefail
+[[ -f /tmp/ming-build/iso27/.building ]]
+cd /etc/calamares
+install -d branding/ming modules
+if [[ ! -e qml ]]; then ln -s /usr/share/calamares/qml qml; fi
+cp /usr/lib/ming-os/ming_shell/art27/app-mark.svg branding/ming/icon.svg
+cp /usr/share/backgrounds/ming/terrace.png branding/ming/welcome.png
+cat >branding/ming/branding.desc <<'EOF'
+---
+componentName: ming
+windowExpanding: normal
+windowSize: 900px,590px
+windowPlacement: center
+strings:
+    productName: "Ming OS"
+    shortProductName: "Ming OS"
+    version: "__MING_DISPLAY_VERSION__"
+    shortVersion: "__MING_SHORT_VERSION__"
+    versionedName: "Ming OS __MING_DISPLAY_VERSION__ · 青岚流光"
+    shortVersionedName: "Ming OS 27 · 青岚流光"
+    bootloaderEntryName: "Ming OS"
+    productUrl: "https://ming.sca-hub.cn/ming-os"
+    supportUrl: "https://github.com/bzm2008/ming-os/issues"
+    knownIssuesUrl: "https://github.com/bzm2008/ming-os/issues"
+    releaseNotesUrl: "https://github.com/bzm2008/ming-os"
+sidebar: widget
+navigation: widget
+images:
+    productLogo: "icon.svg"
+    productIcon: "icon.svg"
+    productWelcome: "welcome.png"
+slideshow: "show.qml"
+slideshowAPI: 2
+style:
+    SidebarBackground: "#e2f3ec"
+    SidebarText: "#193b32"
+    SidebarTextCurrent: "#ffffff"
+    SidebarBackgroundCurrent: "#087358"
+EOF
+display_version=${MING_OS_VERSION%%-*}
+if [[ $MING_OS_VERSION != "$display_version" ]]; then
+    channel=${MING_OS_VERSION#27.0.0-}
+    channel=${channel/./ }
+    channel=${channel/rc /RC }
+    display_version+=" ${channel^}"
+fi
+sed -i "s|__MING_SHORT_VERSION__|${MING_OS_VERSION%%-*}|g;s|__MING_DISPLAY_VERSION__|$display_version|g" branding/ming/branding.desc
+cat >branding/ming/stylesheet.qss <<'QSS'
+#sidebarApp {background:#e2f3ec; color:#193b32}
+/* Debian's 3.3.14 users widget only reads doAutologin. Make its static
+   checkbox an explanation; the pre-partition job enforces the same rule. */
+QCheckBox#checkBoxDoAutoLogin {
+    qproperty-enabled: false;
+    qproperty-checkable: false;
+    qproperty-text: "登录和锁屏都使用上方的本机密码，请妥善保管。";
+    color: #326052; background: #e2f3ec; padding: 7px 12px;
+    border-radius: 8px; spacing: 0px;
+}
+QCheckBox#checkBoxDoAutoLogin::indicator { width:0px; height:0px; border:none }
+#view-button-next, #view-button-back, #view-button-cancel {
+    min-height:24px; min-width:68px; padding:4px 8px;
+    font-size:14px; font-weight:500; border:1px solid #c3d9d2;
+    border-radius:8px; background:#ffffff; color:#214c43;
+}
+#view-button-next {background:#087358; color:white; border-color:#087358}
+#view-button-next:hover {background:#08664f}
+#view-button-back:hover,#view-button-cancel:hover {background:#ecf7f1}
+#view-button-next:focus, #view-button-back:focus, #view-button-cancel:focus {border-color:#29b898}
+#view-button-next:disabled, #view-button-back:disabled, #view-button-cancel:disabled {
+    background:#e7edea; color:#788b85; border-color:#e7edea
+}
+QSS
+cat >branding/ming/show.qml <<'EOF'
+import QtQuick 2.0
+Rectangle {
+    color: "#ecf7f1"
+    Image { anchors.fill: parent; source: "welcome.png"; fillMode: Image.PreserveAspectCrop; clip: true }
+    Text { anchors.centerIn: parent; text: "Ming OS 27 · 青岚流光"; font.pixelSize: 32; font.bold: true; color: "#153932" }
+}
+EOF
+cat >settings.conf <<'EOF'
+---
+modules-search: [ /usr/local/lib/ming-os/calamares, local, /usr/lib/calamares/modules ]
+instances:
+- id: ming-login
+  module: ming-login-preflight
+  config: ming-login.conf
+- id: ming-boot-check
+  module: ming-boot-preflight
+  config: ming-boot-check.conf
+- id: ming-boot-finish
+  module: ming-boot-preflight
+  config: ming-boot-finish.conf
+- id: ming-verify
+  module: ming-installer-target-receipt
+  config: ming-verify.conf
+- id: ming-types
+  module: shellprocess
+  config: ming-types.conf
+- id: ming-first
+  module: shellprocess
+  config: ming-first.conf
+- id: ming-owner
+  module: shellprocess
+  config: ming-owner.conf
+- id: ming-target
+  module: shellprocess
+  config: ming-target.conf
+branding: ming
+disable-cancel-during-exec: true
+prompt-install: false
+oem-setup: false
+quit-at-end: false
+dont-chroot: false
+sequence:
+- show:
+  - partition
+  - users
+  - summary
+- exec:
+  - ming-login-preflight@ming-login
+  - partition
+  - shellprocess@ming-types
+  - mount
+  - ming-installer-target-receipt@ming-verify
+  - unpackfs
+  - machineid
+  - fstab
+  - shellprocess@ming-first
+  - users
+  - displaymanager
+  - networkcfg
+  - hwclock
+  - initramfs
+  - shellprocess@ming-target
+  - ming-boot-preflight@ming-boot-check
+  - bootloader
+  - ming-boot-preflight@ming-boot-finish
+  - umount
+- show:
+  - finished
+EOF
+# Keep the manual installer intact. A fresh erase uses its own locked
+# account job after the existing empty-home witness, with no users page.
+install -m644 settings.conf /usr/lib/ming-os/calamares-manual.conf
+awk '
+  /^  - users$/ { if (++count == 2) print "  - shellprocess@ming-owner"; next }
+  { print }
+  END { if (count != 2) exit 1 }
+' settings.conf > /usr/lib/ming-os/calamares-guided.conf
+printf '%s\n' '---' 'dontChroot: true' 'timeout: 60' 'script:' '  - "/usr/libexec/ming-owner-install"' > modules/ming-owner.conf
+cat > modules/displaymanager.conf <<'DM'
+---
+displaymanagers: [ lightdm ]
+basicSetup: false
+sysconfigSetup: false
+lightdm:
+    preferred_greeters: [ ming-lightdm-greeter.desktop ]
+DM
+echo '---' > modules/ming-verify.conf
+echo '---' > modules/ming-login.conf
+printf '%s\n' '---' 'stage: before' > modules/ming-boot-check.conf
+printf '%s\n' '---' 'stage: after' > modules/ming-boot-finish.conf
+if [[ ${MING_ISO_PROFILE:-vm-test} == release-candidate ]]; then
+    # Debian's grub-install selects its native signed chain in the presence
+    # of the verified packages. Calamares must not replace shim with GRUB.
+    # The separate module binds this directory to the confirmed system disk.
+    cat > modules/bootloader.conf <<'LOADER'
+---
+efiBootLoader: "grub"
+efiBootloaderId: "Ming_OS"
+grubInstall: "grub-install"
+grubMkconfig: "grub-mkconfig"
+grubCfg: "/boot/grub/grub.cfg"
+grubProbe: "grub-probe"
+efiBootMgr: "efibootmgr"
+installEFIFallback: false
+LOADER
+    printf '%s\n' 'signedChain: true' >> modules/ming-boot-check.conf
+    printf '%s\n' 'signedChain: true' >> modules/ming-boot-finish.conf
+    install -Dm644 /tmp/ming-build/iso27/signed_install.py /usr/lib/ming-os/signed_install.py
+fi
+bootcheck=/usr/lib/x86_64-linux-gnu/calamares/modules/ming-boot-preflight
+install -Dm644 /tmp/ming-build/iso27/drive-policy.py /usr/lib/ming-os/drive-policy.py
+install -d "$bootcheck"
+cat > "$bootcheck/main.py" <<'BOOTCHECK'
+import runpy
+
+
+def run():
+    import libcalamares
+    policy = runpy.run_path("/usr/lib/ming-os/drive-policy.py", run_name="ming_disk_policy")
+    failure = policy["run"]()
+    if failure:
+        return failure
+    config = libcalamares.job.configuration
+    from pathlib import Path
+    import json
+    release = json.loads(Path("/etc/ming-os-build.json").read_bytes()).get("profile") == "release-candidate"
+    if release != (config.get("signedChain") is True):
+        return ("无法确认启动配置", "引导配置与安装介质版本不符，安装已停止。")
+    if release:
+        try:
+            signed = runpy.run_path("/usr/lib/ming-os/signed_install.py", run_name="ming_signed_install")
+            signed["check"](config["stage"], policy, libcalamares.globalstorage)
+        except Exception:
+            if config.get("stage") == "before":
+                return ("未能核实启动分区", "设备、签名文件或现有系统目录不符合安装条件。已停止写入引导文件。")
+            return ("启动文件校验失败", "无法确认本机签名引导链。请保留安装介质，检查引导分区和设备连接。")
+    return None
+BOOTCHECK
+cat > "$bootcheck/module.desc" <<'BOOTDESC'
+---
+type: "job"
+name: "ming-boot-preflight"
+interface: "python"
+script: "main.py"
+BOOTDESC
+preflight=/usr/lib/x86_64-linux-gnu/calamares/modules/ming-login-preflight
+install -Dm644 /tmp/ming-build/iso27/login-preflight.py "$preflight/main.py"
+cat > "$preflight/module.desc" <<'PREFLIGHT'
+---
+type: "job"
+name: "ming-login-preflight"
+interface: "python"
+script: "main.py"
+PREFLIGHT
+printf '%s\n' '---' 'dontChroot: true' 'timeout: 120' 'script:' '  - "/usr/local/sbin/ming-fix-partition-types"' > modules/ming-types.conf
+printf '%s\n' '---' 'dontChroot: true' 'timeout: 360' 'script:' '  - "/usr/local/sbin/ming-target27"' > modules/ming-target.conf
+printf '%s\n' '---' 'dontChroot: false' 'timeout: 20' 'script:' '  - "/usr/libexec/ming-first-run inspect-empty-home"' > modules/ming-first.conf
+cat > modules/users.conf <<'EOF'
+---
+defaultGroups: [ users, sudo, audio, video, render, plugdev, netdev, lp ]
+sudoersGroup: sudo
+autologinGroup: autologin
+setRootPassword: false
+doAutologin: false
+allowWeakPasswords: false
+doReusePassword: false
+passwordRequirements:
+    minLength: 8
+    maxLength: 127
+user:
+    shell: /bin/bash
+    forbidden_names: [ root, nobody, minglive ]
+    home_permissions: "o700"
+hostname:
+    location: EtcFile
+    writeHostsFile: true
+    template: "ming-pc"
+EOF
+cat >modules/finished.conf <<'EOF'
+---
+restartNowEnabled: true
+restartNowChecked: false
+restartNowCommand: "systemctl reboot"
+EOF
+# The stock desktop shortcut is never used. Live-only launcher is created in the overlay.
+rm -f /usr/share/applications/calamares-install-debian.desktop /etc/xdg/autostart/calamares-install-debian.desktop

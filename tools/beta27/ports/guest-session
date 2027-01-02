@@ -1,0 +1,86 @@
+#!/bin/sh
+# A single unprivileged, passwordless-process session, no login daemon.
+set -eu
+[ "$(id -u)" = 1000 ] && [ -n "$DBUS_SESSION_BUS_ADDRESS" ] || exit 2
+grep -qw ming.qemu_preview=1 /proc/cmdline
+echo "MING_GUEST_UID=$(id -u)"
+grep -Eq '^NoNewPrivs:[[:space:]]+1$' /proc/self/status
+if grep -qw ming.qemu_qa=1 /proc/cmdline; then
+    # Verify a real authorized connection, then require one without the
+    # ephemeral cookie to fail. Never print or archive the cookie.
+    xprop -root >/dev/null
+    if XAUTHORITY=/dev/null xprop -root >/dev/null 2>&1; then
+        echo MING_GUEST_FAILURE=xauthority
+        exit 4
+    fi
+    echo MING_GUEST_XAUTH=cookie-required
+fi
+mkdir -p "$XDG_RUNTIME_DIR/ming" "$HOME/Desktop" "$HOME/Documents" "$HOME/Downloads" "$HOME/Pictures"
+ming-wm &
+wm=$!
+for i in $(seq 1 60); do
+    if xprop -root _NET_SUPPORTING_WM_CHECK | grep -q '0x'; then break; fi
+    kill -0 "$wm"
+    sleep .5
+done
+xprop -root _NET_SUPPORTING_WM_CHECK | grep '0x'
+echo "MING_GUEST_WM=$wm"
+ming-shell &
+shell=$!
+if grep -qw ming.qemu_qa=1 /proc/cmdline; then
+    # Only observe. The QA controller must actually click the shortcut and
+    # close the application through the virtual USB keyboard.
+    report_threads() {
+        # No paths, arguments, application buffers, or authentication data.
+        # Use the actual window PID to distinguish a pending directory query
+        # from a busy GTK loop after the short-lived worker has finished.
+        grep -m1 'Ming 文件' "$windows" | while read -r xid rest; do
+            property=$(xprop -id "$xid" _NET_WM_PID 2>/dev/null) || return 0
+            pid=${property##* }
+            case "$pid" in ''|*[!0-9]*) return 0 ;; esac
+            for task in "/proc/$pid"/task/*; do
+                [ -r "$task/status" ] || continue
+                state=$(grep '^State:' "$task/status" 2>/dev/null) || continue
+                ticks_ns=$(cut -d ' ' -f 1 "$task/schedstat" 2>/dev/null) || continue
+                wait_channel=$(cat "$task/wchan" 2>/dev/null) || continue
+                printf 'MING_FILES_THREAD=%s %s cpu_ns=%s wait=%s\n' \
+                    "${task##*/}" "$state" "$ticks_ns" "$wait_channel"
+            done
+        done
+    }
+    windows=$XDG_RUNTIME_DIR/windows
+    phase=desktop
+    ticks=0
+    while :; do
+        kill -0 "$wm" "$shell"
+        xwininfo -root -tree >"$windows"
+        ticks=$((ticks + 1))
+        if [ "$phase" = close ] && [ $((ticks % 5)) = 0 ]; then
+            report_threads || :
+        elif [ "$phase" != close ] && [ $((ticks % 20)) = 0 ]; then
+            head -25 "$windows"
+        fi
+        case "$phase" in
+            desktop)
+                if grep -q 'Ming 桌面' "$windows" && grep -q 'Ming 开始' "$windows" \
+                    && grep -q 'Ming 状态' "$windows" && ! grep -q 'Ming 文件' "$windows"; then
+                    grep 'Ming ' "$windows" | head -20
+                    echo MING_GUEST_DESKTOP=ready
+                    phase=files
+                fi ;;
+            files)
+                if grep -q 'Ming 文件' "$windows"; then
+                    grep 'Ming 文件' "$windows" | head -3
+                    echo MING_GUEST_FILES=open
+                    phase=close
+                fi ;;
+            close)
+                if ! grep -q 'Ming 文件' "$windows"; then
+                    echo MING_GUEST_FILES=closed
+                    break
+                fi ;;
+        esac
+        sleep 1
+    done
+fi
+wait "$shell"

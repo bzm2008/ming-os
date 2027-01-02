@@ -31,8 +31,9 @@ jobs:
           cp assets/ming-store.py release/staging/ming-store/usr/local/bin/ming-store
           cp assets/ming-store-core.py release/staging/ming-store/usr/local/lib/ming-os/ming-store-core.py
           chmod +x release/staging/ming-store/usr/local/bin/ming-store
-          mkdir -p release/staging/ming-settings/usr/local/bin
+          mkdir -p release/staging/ming-settings/usr/local/bin release/staging/ming-settings/usr/local/lib/ming-os
           cp assets/ming-settings.py release/staging/ming-settings/usr/local/bin/ming-settings
+          cp assets/ming_sca_settings.py release/staging/ming-settings/usr/local/lib/ming-os/ming_sca_settings.py
           chmod +x release/staging/ming-settings/usr/local/bin/ming-settings
           mkdir -p release/staging/ming-diagnostic/usr/local/bin
           cp assets/ming-diagnostic-bundle.py release/staging/ming-diagnostic/usr/local/bin/ming-diagnostic-bundle

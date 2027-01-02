@@ -1,0 +1,66 @@
+#!/bin/bash
+set -euo pipefail
+[[ ${GITHUB_ACTIONS:-} == true && ${GITHUB_REPOSITORY:-} == bzm2008/ming-os ]]
+[[ ${GITHUB_REF:-} == refs/heads/codex/ming-os-27-release && -c /dev/kvm && -d ${RUNNER_TEMP:?} ]]
+guest=$(mktemp -d "$RUNNER_TEMP/flatpak27.XXXXXXXX")
+output="$RUNNER_TEMP/flatpak27.json"
+printf '%s\n' '{"passed":false,"step":"prepare"}' > "$output"
+trap 'sudo rm -f -- "$guest/kernel" "$guest/root.cpio.gz" "$guest/console";rmdir "$guest"' EXIT
+timeout --kill-after=10s 480s docker run --rm -v "$PWD/apps/ming-compat:/src/app:ro" \
+    -v "$PWD/assets:/src/assets:ro" -v "$PWD/tools/qa/flatpak27:/src/qa:ro" -v "$guest:/out:rw" debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f bash -euo pipefail -c '
+    apt-get update -qq
+    DEBIAN_FRONTEND=noninteractive apt-get -yqq install --no-install-recommends -o Acquire::Retries=3 \
+        linux-image-cloud-amd64 kmod busybox cpio gzip iproute2 passwd python3 ca-certificates \
+        dbus dbus-daemon python3-dbus xdg-desktop-portal flatpak gir1.2-flatpak-1.0 python3-gi ostree gnupg gcc libc6-dev libc-bin
+    useradd -m -u 1000 -s /bin/bash sandboxuser
+    install -d /lab/apps/ming-compat /lab/tools/qa/flatpak27
+    install -m644 /src/app/{flatpak27,packages}.py /lab/apps/ming-compat/
+    install -m644 /src/assets/{ming_permissions27,ming_portal27}.py /lab/apps/ming-compat/
+    install -m644 /src/qa/{offline.sh,portal_check.py} /lab/tools/qa/flatpak27/
+    # Keep only the FUSE driver for the document portal, not the full module tree.
+    find /usr/lib/modules -name "fuse.ko*" -exec cp {} /lab/ \;
+    install -m755 /src/qa/kvm-init /init
+    cp /boot/vmlinuz-* /out/kernel
+    cd /
+    find . -xdev \( -path ./out -o -path ./src -o -path ./.dockerenv -o -path ./proc -o -path ./sys \
+        -o -path ./dev -o -path ./boot -o -path ./usr/lib/modules -o -path ./var/lib/apt/lists \
+        -o -path ./var/cache/apt \) -prune -o -print0 | cpio --null -o -H newc | gzip -1 > /out/root.cpio.gz
+    '
+printf '%s\n' '{"passed":false,"step":"boot_or_runtime"}' > "$output"
+sudo timeout --kill-after=5s 260s qemu-system-x86_64 -machine q35,accel=kvm -cpu host -m 4096 -smp 2 \
+    -nodefaults -display none -no-reboot -nic none -serial stdio -kernel "$guest/kernel" \
+    -initrd "$guest/root.cpio.gz" -append 'console=ttyS0 quiet panic=1 rdinit=/init' > "$guest/console"
+tr -d '\r' <"$guest/console" | tail -37
+grep -q '^MING_FLATPAK_OK' "$guest/console"
+test "$(grep -c '^PASS:' "$guest/console")" = 5
+grep -q '^PASS: personal portal decisions and sandbox isolation' "$guest/console"
+grep -q '^PASS: persistent decisions' "$guest/console"
+grep -q '^PASS: document portal' "$guest/console"
+python3 -IB - "$guest/console" "$output" <<'PY'
+import errno
+import json
+from pathlib import Path
+import sys
+
+sequence = [("control_before", "read"), ("before_grant", "denied"), ("granted", "read"),
+            ("revoked", "denied"), ("reopened", "denied"), ("control_after", "read")]
+records = []
+for line in Path(sys.argv[1]).read_bytes().splitlines():
+    if not line.startswith(b"DOC:"):
+        continue
+    _, stage, verdict, launcher, pid, start, error, status = line.decode("ascii").split()
+    assert (stage, verdict) == sequence[len(records)]
+    assert int(error) in ((0,) if verdict == "read" else (errno.ENOENT, errno.EACCES, errno.EPERM))
+    assert int(status) == 0 and int(pid) > 0 and int(launcher) > 0
+    assert int(start) > (records[-1]["start_ticks"] if records else 0)
+    records.append(dict(stage=stage, result=verdict, launcher_pid=int(launcher),
+                        sandbox_pid=int(pid), start_ticks=int(start), errno=int(error), exit_code=int(status)))
+assert len(records) == len(sequence) == len({row["launcher_pid"] for row in records})
+report = dict(passed=True, scope="diskless Debian 13 KVM / no NIC / synthetic user and private temporary repository",
+              install=True, verified_update=True, portal_changes=True, permission_store_new_bus=True,
+              other_app_grants_preserved=True, document_portal_read_before_and_after=True,
+              document_portal_attempts=records, document_source_unchanged=True,
+              filesystem_access_revoked=True, network_namespace_revoked=True, rechecked_after_upgrade=True,
+              launch=True, remove=True, physical_devices_tested=False, desktop_login_tested=False)
+Path(sys.argv[2]).write_text(json.dumps(report, indent=2) + "\n")
+PY

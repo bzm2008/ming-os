@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>听岚音乐</title>
+<link rel="stylesheet" href="player.css">
+<script type="module" src="player.mjs"></script>
+</head>
+<body>
+<div id="workspace">
+  <aside id="sidebar">
+    <strong class="brand"><img src="ming-music.svg" alt="">听岚音乐</strong>
+    <nav aria-label="曲库">
+      <button data-view="allSources" data-icon="album">全部音乐</button>
+      <button data-view="library" data-icon="library">本地音乐</button>
+      <button data-view="favorites" data-icon="heart">我的收藏</button>
+      <button data-view="recent" data-icon="clock">最近播放</button>
+      <button data-view="queue" data-icon="list">播放队列</button>
+    </nav>
+    <div class="heading"><strong>我的歌单</strong><button id="create" data-icon="plus" aria-label="新建歌单"></button></div>
+    <nav id="lists" aria-label="我的歌单"></nav>
+    <button id="sources" data-icon="sources">音乐来源</button>
+    <button id="settings" data-icon="settings">播放设置</button>
+  </aside>
+  <main>
+    <header>
+      <button id="menu" data-icon="menu" aria-label="导航与设置"></button>
+      <label class="search"><svg aria-hidden="true"><use href="icons.svg#search"/></svg>
+        <input id="search" type="search" maxlength="150" placeholder="搜索歌曲、歌手或专辑" aria-label="在本机搜索已授权曲库">
+        <kbd>Ctrl K</kbd>
+      </label>
+      <button id="import" class="tinted" data-icon="plus">导入</button>
+    </header>
+    <div id="progress" hidden><span id="count"></span><button id="cancel">取消</button></div>
+    <section id="content" aria-labelledby="heading" tabindex="-1">
+      <div id="hero">
+        <h1 id="heading">本地音乐</h1>
+        <p id="summary" aria-live="polite"></p>
+        <div id="filters" class="tools" hidden>
+          <label>来源 <select id="filter"><option value="all">全部来源</option><option value="local">本地音乐</option><option value="jellyfin">Jellyfin</option></select></label>
+          <button id="manage" class="tinted">管理来源</button>
+        </div>
+        <div class="tools">
+          <button id="all" class="primary" data-icon="play" aria-label="播放全部"><span>播放全部</span></button>
+          <button id="organize" class="tinted" data-icon="plus" aria-label="存为歌单"><span>存为歌单</span></button>
+          <button id="suggest" class="tinted" hidden>AI 找歌</button>
+          <button id="options" data-icon="more" aria-label="更多操作"></button>
+        </div>
+      </div>
+      <div id="tracks"></div>
+      <button id="more" hidden>加载更多</button>
+    </section>
+  </main>
+</div>
+<footer>
+  <div class="now"><img src="ming-music.svg" alt=""><div><strong id="title">尚未播放</strong><span id="artist">听岚音乐</span></div></div>
+  <div class="transport">
+    <button id="mode" aria-label="播放模式" data-icon="loop"></button>
+    <button id="prev" aria-label="上一首" data-icon="prev"></button>
+    <button id="play" class="primary" aria-label="播放" data-icon="play"></button>
+    <button id="next" aria-label="下一首" data-icon="next"></button>
+    <button id="queue" aria-label="播放队列" data-icon="list"></button>
+  </div>
+  <div class="sound"><button id="mute" aria-label="静音" data-icon="volume"></button>
+    <input id="volume" type="range" aria-label="音量" min="0" max="100" value="62"></div>
+  <div class="timeline"><span id="elapsed">0:00</span><input id="seek" type="range" aria-label="播放进度" min="0" max="100" step="0.1" value="0"><span id="total">0:00</span></div>
+</footer>
+<audio id="audio" preload="metadata"></audio>
+<div id="notice" role="status" hidden></div>
+<dialog id="dialog" aria-labelledby="dialog-title">
+  <form id="form">
+    <h2 id="dialog-title"></h2>
+    <div id="body"></div>
+    <div class="tools"><button type="button" id="close" class="tinted">取消</button><button class="primary" id="confirm" type="submit">确认</button></div>
+  </form>
+</dialog>
+</body>
+</html>

@@ -1,11 +1,13 @@
-import importlib.util
 import ast
+import errno
+import importlib.util
 import os
 import pathlib
 import sys
 import tempfile
 import threading
 import unittest
+from unittest.mock import Mock, patch
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -484,12 +486,15 @@ class MingFilesUiSourceTests(unittest.TestCase):
         for marker in [
             "ming-ui-tokens.py",
             "MING_UI_TOKENS",
-            "set_default_size(1020, 680)",
+            "set_default_size(min(1010, screen.width - 64), min(668, screen.height - 124))",
             "set_size_request(620, 440)",
             "ming-window-surface",
             "ming-reduced-motion",
             "ming-low-resource",
-            "@media (max-width: 760px)",
+            "min_sidebar_width=155",
+            "get_dark()",
+            "get_high_contrast()",
+            ".ming-sage",
         ]:
             self.assertIn(marker, self.source)
 
@@ -558,12 +563,19 @@ class MingFilesUiSourceTests(unittest.TestCase):
         self.assertIn("execute_query(query, token)", self.source)
         self.assertIn("commit_query(result)", self.source)
 
-    def test_navigation_cancels_the_debounced_search_reload(self):
-        self.assertIn("def _clear_search_for_navigation", self.source)
-        self.assertIn("GLib.source_remove(self.search_timer)", self.source)
-        navigate_source = self.source.split("def navigate(self, uri):", 1)[1]
-        navigate_source = navigate_source.split("def go_history", 1)[0]
-        self.assertIn("self._clear_search_for_navigation()", navigate_source)
+    def test_query_completion_does_not_wait_for_idle_rendering(self):
+        query = self.source.split("def _run_query(self, query):", 1)[1].split("def _finish_query(", 1)[0]
+        worker, dispatch = query.split("threading.Thread(target=worker, daemon=True).start()")
+        task = worker.split("def worker():", 1)[1]
+        self.assertIn("self.model.execute_query(query, token)", task)
+        self.assertIn("GLib.idle_add(self._finish_query, generation, token, result, error,", task)
+        self.assertIn("priority=GLib.PRIORITY_DEFAULT", task)
+        self.assertNotIn("execute_query", dispatch)
+
+    def test_search_is_an_explicit_enter_action_without_debounced_scans(self):
+        self.assertIn('self.search.connect("activate"', self.source)
+        self.assertNotIn('self.search.connect("search-changed"', self.source)
+        self.assertNotIn('self.search_timer', self.source)
 
     def test_context_touch_and_cancellable_progress_are_present(self):
         for marker in [
@@ -578,6 +590,61 @@ class MingFilesUiSourceTests(unittest.TestCase):
             "empty_trash",
         ]:
             self.assertIn(marker, self.source)
+
+    def test_storage_errors_are_actionable_without_echoing_system_paths(self):
+        ui = load_ui()
+        for code, hint in ((errno.ENOSPC, "空间不足"), (errno.EROFS, "只读"),
+                           (errno.EACCES, "权限"), (errno.ENOENT, "位置"),
+                           (errno.EEXIST, "未覆盖"), (errno.EIO, "连接")):
+            message = ui.storage_error_text(OSError(code, "system failure", "/private/example"))
+            self.assertIn(hint, message)
+            self.assertNotIn("/private", message)
+            self.assertNotIn("system failure", message)
+
+    def test_preview_requires_confirmation_and_toast_undo_targets_only_the_copy(self):
+        # Exercise the window callbacks synchronously, without a desktop session.
+        repository = Mock()
+        repository.Adw.ApplicationWindow = repository.Adw.Application = repository.GObject.Object = object
+        with patch.dict(sys.modules, {"gi": Mock(), "gi.repository": repository}):
+            ui = load_ui()
+        window = object.__new__(ui.MingFiles)
+        window.model, window.toast_overlay, window.reload = Mock(), Mock(), Mock()
+        window._storage_task = lambda title, job, done, retry=None: done(job(ui.CancellationToken(), None))
+        dialog = ui.Adw.MessageDialog.return_value
+        with tempfile.TemporaryDirectory() as folder:
+            base = pathlib.Path(folder).resolve()
+            source, destination = base / "草稿.txt", base / "我的存储"
+            source.write_text("原文件")
+            destination.mkdir()
+            existing = destination / source.name
+            existing.write_text("同名文件")
+            window.model.data_dir = base / "data"
+            def trash(uri, token):
+                self.assertEqual(record.target.as_uri(), uri)
+                self.assertEqual(destination, record.target.parent)
+                record.target.rename(base / "模拟回收站")
+
+            window.model.backend.trash.side_effect = trash
+            root = ui.STORAGE.Root(destination, destination.stat().st_dev, destination.stat().st_ino,
+                                   2 ** 31, 2 ** 30, True, True)
+            inventory = ui.STORAGE.Inventory((root,), frozenset())
+            with patch.object(ui.STORAGE, "discover", return_value=inventory):
+                window._preview_storage_copy(source.as_uri())
+                dialog.set_default_response.assert_called_with("cancel")
+                dialog.add_response.assert_called_with("copy", "保留两份")
+                dialog.connect.call_args.args[1](dialog, "cancel")
+                self.assertFalse(window.model.data_dir.exists())
+                self.assertEqual([existing], list(destination.iterdir()))
+                window._preview_storage_copy(source.as_uri())
+                dialog.connect.call_args.args[1](dialog, "copy")
+                record = ui.STORAGE.read_copy_record(window.model.data_dir)
+                self.assertEqual("原文件", record.target.read_text())
+                toast = window.toast_overlay.add_toast.call_args.args[0]
+                toast.connect.call_args.args[1](toast)
+                self.assertFalse(record.target.exists())
+                self.assertEqual("原文件", (base / "模拟回收站").read_text())
+                self.assertEqual("原文件", source.read_text())
+                self.assertEqual("同名文件", existing.read_text())
 
     def test_cli_documents_runtime_check_and_location_argument(self):
         for marker in [

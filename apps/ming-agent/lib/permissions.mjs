@@ -7,8 +7,26 @@ const execute = promisify(execFile);
 const sentinel = 'os.ming.Sentinel1';
 const operations = new Set(['bash', 'write', 'edit', 'write_file', 'delete_file', 'open_file', 'create_app', 'delete_app', 'edit_app', 'preview_app']);
 
+const documentDialog = `on run argv
+  set question to "允许铭荼在资源库中创建这份文档吗？" & return & return & (item 1 of argv)
+  set decision to display dialog question with title "铭荼 · 生成文档" buttons {"拒绝", "允许本次"} default button 1 giving up after 120
+  if gave up of decision then return "timeout"
+  if button returned of decision is "允许本次" then return "allowed"
+  return "denied"
+end run`;
+
 export async function permissionDecision(operation, input, cwd, signal, run = execute) {
   try {
+    if (operation === 'document.create' && process.platform === 'darwin' && process.env.MING_AGENT_BUNDLED_ELECTRON) {
+      if (!['pdf', 'docx', 'pptx', 'xlsx'].includes(input.kind) || typeof input.title !== 'string') return 'denied';
+      const detail = `${input.kind.toUpperCase()} · ${input.title.replace(/[\p{Cc}\p{Cf}]/gu, ' ')}`;
+      const {stdout} = await run('/usr/bin/osascript', ['-e', documentDialog, detail], {
+        timeout: 122_000, signal, env: {PATH: '/usr/bin:/bin', LANG: 'en_US.UTF-8'},
+      });
+      if (signal?.aborted) return 'denied';
+      const decision = stdout.trim();
+      return decision === 'allowed' || decision === 'timeout' ? decision : 'denied';
+    }
     let review = JSON.stringify(input);
     if (review.length > 1800 && operation !== 'bash') {
       review = JSON.stringify({ app_id: input.app_id, path: input.path, bytes: Buffer.byteLength(review),

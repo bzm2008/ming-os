@@ -1,0 +1,40 @@
+name: Ming 27 publisher installed size and desktop identity
+on:
+  push:
+    branches: [codex/ming-os-27-release]
+    paths: ['tools/qa/domestic27/deb-identities.json', 'tools/qa/domestic27/confirm_sizes.py', 'tools/qa/domestic27/size-request']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - group: C
+            applications: tiny-rdm
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools/qa/domestic27
+      - name: Verify download, installed size and exact desktop command
+        env:
+          APPS: ${{ matrix.applications }}
+        run: |
+          ulimit -c 0
+          ulimit -v 1572864
+          read -ra apps <<< "$APPS"
+          timeout 900s python3 -IB tools/qa/domestic27/confirm_sizes.py "$RUNNER_TEMP/sizes.json" "${apps[@]}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming27-publisher-size-${{ matrix.group }}
+          path: ${{ runner.temp }}/sizes.json
+          if-no-files-found: error
+          retention-days: 7

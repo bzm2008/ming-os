@@ -1,0 +1,5 @@
+[D-BUS Service]
+Name=org.mingos.Developer1
+Exec=/usr/libexec/ming-developer-broker
+User=root
+SystemdService=ming-developer.service

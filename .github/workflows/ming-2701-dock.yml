@@ -1,0 +1,68 @@
+name: Ming 27.0.1 GTK taskbar focus and allocation
+on:
+  push:
+    branches: [codex/ming-os-27-0-1]
+    paths: ['tools/qa/motion2701/dock-request']
+permissions:
+  contents: read
+jobs:
+  dock:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-0-1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    container: debian:13
+    steps:
+      - name: Prepare Debian software display
+        run: |
+          apt-get -qq -o Acquire::Retries=3 update
+          DEBIAN_FRONTEND=noninteractive apt-get install -yqq --no-install-recommends \
+            git ca-certificates python3 python3-gi python3-gi-cairo python3-pil python3-xlib \
+            gir1.2-gtk-4.0 gir1.2-gdkpixbuf-2.0 librsvg2-common gsettings-desktop-schemas \
+            at-spi2-core libglib2.0-bin adwaita-icon-theme fonts-noto-cjk dbus-x11 xvfb xauth xdotool
+          useradd -m -s /bin/bash docklab
+          install -d -m700 -o docklab -g docklab /home/docklab/proof
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          path: before
+          sparse-checkout: desktop
+          ref: aea70b2b6331f1e987dbbbea2c61446636e960e2
+      - name: Measure the same widgets in all three layouts
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C before -c safe.directory="$PWD/before" rev-parse HEAD)" = aea70b2b6331f1e987dbbbea2c61446636e960e2
+          failed=0
+          for layout in split classic unified; do
+            for mode in before after; do
+              src="$PWD"
+              if [[ $mode == before ]]; then src="$PWD/before"; fi
+              home="/home/docklab/$layout-$mode"
+              install -d -m700 -o docklab -g docklab "$home"
+              runuser -u docklab -- env -i PATH=/usr/bin:/bin LANG=C.UTF-8 HOME="$home" XDG_RUNTIME_DIR="$home" \
+                MING_DISPOSABLE_MOTION=1 MING_SESSION_DISABLE_POWER_SYSCALL=1 GDK_BACKEND=x11 GSK_RENDERER=cairo \
+                xvfb-run -a -s '-screen 0 1366x768x24 -nolisten tcp' dbus-run-session -- \
+                python3 -IB tools/qa/motion2701/dock_refresh.py "$src" "$mode" "$layout" | \
+                sed -n 's/^MING_DOCK_REPORT //p' > "/home/docklab/proof/$layout-$mode.json" || failed=1
+            done
+          done
+          test $failed = 0
+          python3 -IB - <<'PY'
+          import json,pathlib
+          for layout in ("split","classic","unified"):
+              before,after=[json.loads(pathlib.Path(f"/home/docklab/proof/{layout}-{k}.json").read_bytes()) for k in ("before","after")]
+              assert before["initial_presentation_sha256"]==after["initial_presentation_sha256"]
+              assert before["warmup_updates"]==after["warmup_updates"]==2 and after["recreated"]==0
+              assert before["rgb"]["exact"] and after["rgb"]["exact"]
+              print(layout,"initial RGB identical, repeated focus RGB identical on each version",
+                    "pixel-identical across versions after repeated focus:",before["frame_sha256"]==after["frame_sha256"])
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming-2701-dock-refresh
+          path: /home/docklab/proof
+          retention-days: 14

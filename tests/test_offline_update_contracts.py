@@ -19,7 +19,7 @@ class OfflineUpdateContracts(unittest.TestCase):
     def test_settings_scans_in_background_and_uses_polkit_for_staging(self):
         self.assertIn("run_task_async(offline_bundle_candidates", SETTINGS)
         self.assertIn('"offline-scan", "--json"', SETTINGS)
-        self.assertIn('"pkexec", "ming-update", "offline-stage", "--json"', SETTINGS)
+        self.assertIn('"/usr/bin/pkexec", "/usr/local/bin/ming-update", "offline-stage", "--json"', SETTINGS)
         self.assertIn("在线更新不可用时", SETTINGS)
 
     def test_removable_media_notifies_only_after_bundle_verifies(self):

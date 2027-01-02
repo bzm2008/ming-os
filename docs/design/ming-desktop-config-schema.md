@@ -106,6 +106,7 @@
 | `appearance.blur` | `b` | `false` | | 背景模糊（**默认关闭**：软件渲染下代价过高） | 合成器 |
 | `appearance.shadows` | `b` | `true` | | 窗口阴影 | 合成器 |
 | `appearance.animations` | `b` | `true` | | 界面动画总开关 | 重载 CSS |
+| `appearance.lightweight` | `b` | `false` | | 桌面轻量模式，保留原动效及关怀偏好，与铭卫的应用内开关独立 | Shell 热切换为图标和标题，暂停窗口缩略图与 GTK 动效。ming-launch 下次启动应用时使用静态反馈，沿用环境变量优先级 |
 | `appearance.cursor_theme` | `s` | `"Ming-Mint"` | 已安装光标主题 | 光标主题 | 全局 |
 | `appearance.cursor_size` | `u` | `24` | `16`–`64` | 光标大小（px） | 全局 |
 | `appearance.icon_theme` | `s` | `"Ming-Mint"` | 已安装图标主题 | 图标主题 | 重载 |
@@ -226,6 +227,18 @@
 | `sound.default_output` | `s` | `""` | PulseAudio sink 名 | 默认输出设备（空 = 自动） |
 | `sound.default_input` | `s` | `""` | PulseAudio source 名 | 默认输入设备 |
 
+#### 1.8.1 27.0.2 原生事件音效的实际契约
+
+现役 27.0.1 已使用同一用户文件中的 `audio.system_sounds`；为保全升级偏好，27.0.2 沿用此键和现有输出路由/系统实际音量、静音、勿扰，不引入并行开关或额外独立增益。下列四项都是明确的可选声音，新旧账户缺失时为 `false`。声音只反馈已确认结果，不替代视觉/读屏提示。
+
+| 键 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `audio.system_sounds` | `b` | `true` | 已有全局音效开关 |
+| `audio.sound_screenshot` | `b` | `false` | 用户实际截图新文件保存成功 |
+| `audio.sound_storage_ready` | `b` | `false` | 外置物理存储的可访问挂载已获 GIO 与内核双确认；仅启用时创建监听 |
+| `audio.sound_storage_ejected` | `b` | `false` | 用户明确弹出请求成功、相关全盘挂载消失且无已知依赖设备 |
+| `audio.sound_task_complete` | `b` | `false` | 用户显式安装/更新且已核验成功，长于三秒 |
+
 ### 1.9 `power`（电源）— 设置页「电源」
 
 | 键 | 类型 | 默认值 | 范围/枚举 | 说明 |
@@ -323,7 +336,8 @@
 | `oobe.account_created` | `b` | `false` | | 是否已创建在线账户（可选步骤） |
 
 - OOBE 必须可**中断并续做**：每一步完成即写回，中断后从下一步继续（小白可能中途关机）。
-- `oobe.completed = false` 时，`ming-shell` 必须自动拉起 OOBE，且**禁止**用户关闭它（只能最小化）。
+- 仅安装程序在创建账户之前确认资料区为空，并在新系统和共享资料区写入匹配的安装凭据后，拥有者才会在第一次登录时自动进入引导。升级、切槽、回滚、重新登录、其他本地账户和试用会话均不会因配置缺失而重新进入。
+- `/home/.ming-first-run/answer` 的首字节记录待完成 P、已完成 D 或主动跳过 S。跳过与完成均同步保留旧版的 `oobe.completed=true`。损坏、缺失或身份不匹配时不自动重建。该记录只管理界面，不参与身份认证和授权。
 
 ### 1.16 设置页映射总表
 

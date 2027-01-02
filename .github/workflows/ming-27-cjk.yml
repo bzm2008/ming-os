@@ -1,0 +1,51 @@
+name: Ming 27 CJK rendering comparison
+on:
+  push:
+    branches: [codex/ming-os-27-release]
+    paths: ['tools/qa/cjk27/request']
+permissions:
+  contents: read
+jobs:
+  compare:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      C04: 840c035ac465630abb3e45ed395cd2292239c8bb
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: current
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: c04
+          ref: ${{ env.C04 }}
+          persist-credentials: false
+          sparse-checkout: |
+            assets
+            desktop/shell
+            desktop/design
+            tools/iso27
+      - name: Verify both source identities and prepare the GTK lab
+        run: |
+          set -euo pipefail
+          test "$(git -C current rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C c04 rev-parse HEAD)" = "$C04"
+          test -s current/tools/qa/cjk27/request
+          mkdir -p "$RUNNER_TEMP/cjk"
+          docker build --build-arg LAB_UID="$(id -u)" -t ming-cjk:lab - < current/tools/qa/cjk27/Dockerfile
+      - name: Compare the real GTK4 launcher and settings under isolated Debian 13 Xvfb
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --tmpfs /tmp:rw,nosuid,nodev,mode=1777,size=512m --shm-size=256m \
+            -v "$PWD/current:/current:ro" -v "$PWD/c04:/c04:ro" -v "$RUNNER_TEMP/cjk:/proof:rw" \
+            ming-cjk:lab python3 -IB /current/tools/qa/cjk27/run.py "$C04" "$GITHUB_SHA"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming27-cjk-${{ github.sha }}
+          path: ${{ runner.temp }}/cjk
+          if-no-files-found: error
+          retention-days: 7

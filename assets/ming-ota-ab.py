@@ -8,12 +8,14 @@ import json
 import os
 import pathlib
 import re
+import stat
 import subprocess
 import sys
 import tempfile
 
 
 LAYOUT_PATH = pathlib.Path("/etc/ming-update/slots.json")
+PUBLIC_STATUS_PATH = pathlib.Path("/run/ming-ota-ab/status.json")
 TRANSACTION_PATH = pathlib.Path("/home/.ming-ota/ab-transaction.json")
 UUID_RE = re.compile(r"^[A-Fa-f0-9][A-Fa-f0-9-]{3,127}$")
 VERSION_RE = re.compile(r"^[0-9]+(?:\.[0-9]+){1,3}(?:[A-Za-z0-9._-]*)?$")
@@ -115,18 +117,34 @@ def layout_status(layout, root_uuid, home_uuid, boot_uuid):
     }
 
 
+def validate_identity(version, build_id):
+    if not VERSION_RE.fullmatch(version or ""):
+        raise ContractError("target version is invalid")
+    numeric = re.match(r"[0-9]+(?:\.[0-9]+){1,3}", version).group()
+    numbers = tuple(int(part) for part in numeric.split('.'))
+    numbers += (0,) * (4 - len(numbers))
+    if numbers >= (26, 4, 5, 0):
+        if not re.fullmatch(
+                r"[0-9]+(?:\.[0-9]+){1,3}(?:-?(?:alpha|preview|pre|beta|rc)(?:[.-]?[0-9]+)?)?",
+                version):
+            raise ContractError("target version is invalid")
+        pattern = (re.escape(numeric.replace('.', ''))
+                   + r"-[A-Za-z0-9][A-Za-z0-9._-]*-[A-Fa-f0-9]{7,40}-[0-9]{8}T[0-9]{6}Z")
+        if not re.fullmatch(pattern, build_id or ""):
+            raise ContractError("target build id is invalid")
+    elif build_id and not BUILD_ID_RE.fullmatch(build_id):
+        raise ContractError("target build id is invalid")
+
+
 def begin_transaction(layout, active_slot, target_slot, version, checksum, build_id=""):
     checked = validate_layout(layout)
     if active_slot not in ("A", "B") or target_slot not in ("A", "B"):
         raise ContractError("transaction slot is invalid")
     if active_slot == target_slot:
         raise ContractError("target must be the inactive slot")
-    if not VERSION_RE.fullmatch(version or ""):
-        raise ContractError("target version is invalid")
+    validate_identity(version, build_id)
     if not re.fullmatch(r"[A-Fa-f0-9]{64}", checksum or ""):
         raise ContractError("target checksum is invalid")
-    if build_id and not BUILD_ID_RE.fullmatch(build_id):
-        raise ContractError("target build id is invalid")
     return {
         "schema": 1,
         "status": "pending",
@@ -264,27 +282,26 @@ def prepare_slot_root(root, layout, target_slot):
             raise ContractError("inactive root GRUB directory is unsafe")
         directory.mkdir(mode=0o755, parents=True, exist_ok=True)
 
-    slot_lines = []
-    for name in ("A", "B"):
+    def entry(label, name, arguments):
         slot = checked["slots"][name]
-        slot_lines.extend([
-            f"menuentry '{_grub_entry_label(slot['grub_entry'])}' --class ming --class gnu-linux --class os {{",
+        return [
+            f"menuentry '{label}' --class ming --class gnu-linux --class os {{",
             f"    search --no-floppy --fs-uuid --set=root {checked['boot']['uuid']}",
-            f"    linux /ming-slots/{name}/vmlinuz root=UUID={slot['uuid']} ro quiet loglevel=3 systemd.show_status=false",
+            f"    linux /ming-slots/{name}/vmlinuz root=UUID={slot['uuid']} ro {arguments}",
             f"    initrd /ming-slots/{name}/initrd.img",
             "}",
-        ])
-    normal_name = target_slot
-    normal = checked["slots"][normal_name]
-    grub_lines = [
-        "menuentry 'Ming OS' --class ming --class gnu-linux --class os {",
-        f"    search --no-floppy --fs-uuid --set=root {checked['boot']['uuid']}",
-        f"    linux /ming-slots/{normal_name}/vmlinuz root=UUID={normal['uuid']} ro quiet loglevel=3 systemd.show_status=false",
-        f"    initrd /ming-slots/{normal_name}/initrd.img",
-        "}",
-        "submenu 'Ming OS 高级启动' --class ming --class gnu-linux --class os {",
-    ]
-    grub_lines.extend("    " + line if line else line for line in slot_lines)
+        ]
+
+    graphical = "quiet splash systemd.show_status=auto"
+    text = "nosplash systemd.show_status=true"
+    grub_lines = entry("Ming OS", target_slot, graphical)
+    grub_lines.append("submenu 'Ming OS 高级启动' --class ming --class gnu-linux --class os {")
+    # Preserve the original slot labels/order used by grub-reboot and rollback.
+    # Text diagnostics are extra entries, never automatic rollback targets.
+    for arguments, suffix in ((graphical, ""), (text, " - Show startup messages")):
+        for name in ("A", "B"):
+            label = _grub_entry_label(checked["slots"][name]["grub_entry"])
+            grub_lines.extend("    " + line for line in entry(label + suffix, name, arguments))
     grub_lines.append("}")
     grub_script = "#!/bin/sh\nset -e\ncat <<'EOF'\n" + "\n".join(grub_lines) + "\nEOF\n"
     _write_text_atomic(grub_dir / "09_ming_os", grub_script, 0o755)
@@ -344,6 +361,108 @@ def command_status(args):
     print(json.dumps(current_status(args.layout), ensure_ascii=True))
 
 
+def current_boot_id():
+    value = pathlib.Path("/proc/sys/kernel/random/boot_id").read_text(encoding="ascii").strip()
+    if not re.fullmatch("[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", value):
+        raise ContractError("invalid boot identity")
+    return value
+
+
+def _public_mounts():
+    # UUIDs of mounted filesystems are already visible through findmnt.
+    return {name: _mount_uuid(path).lower() for name, path in
+            (("root", "/"), ("home", "/home"), ("boot", "/boot"))}
+
+
+def _trusted_directory(path, owner_uid, owner_gid):
+    info = path.lstat()
+    if (not stat.S_ISDIR(info.st_mode) or info.st_uid != owner_uid
+            or info.st_gid != owner_gid or stat.S_IMODE(info.st_mode) & 0o022):
+        raise ContractError("A/B status directory is unsafe")
+
+
+def _trusted_file(path, mode, owner_uid, owner_gid):
+    path = pathlib.Path(path)
+    _trusted_directory(path.parent, owner_uid, owner_gid)
+    info = path.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != owner_uid
+            or info.st_gid != owner_gid or stat.S_IMODE(info.st_mode) != mode):
+        raise ContractError("A/B status file is unsafe")
+    return info
+
+
+def _layout_fingerprint(path, owner_uid, owner_gid):
+    # Normal users may stat, but cannot read, the root-only layout.
+    info = _trusted_file(path, 0o600, owner_uid, owner_gid)
+    return {key: getattr(info, "st_" + key) for key in
+            ("dev", "ino", "size", "mtime_ns", "ctime_ns")}
+
+
+def _publish_status(layout, summary, *, owner_uid=0, owner_gid=0):
+    """Root-only boot service; publish a bounded projection, never the layout."""
+    layout, summary = pathlib.Path(layout), pathlib.Path(summary)
+    _trusted_directory(summary.parent, owner_uid, owner_gid)
+    # A failed refresh must not leave an old positive witness behind.
+    summary.unlink(missing_ok=True)
+    fingerprint = _layout_fingerprint(layout, owner_uid, owner_gid)
+    mounts = _public_mounts()
+    checked = layout_status(_load_regular(layout), mounts["root"], mounts["home"], mounts["boot"])
+    if fingerprint != _layout_fingerprint(layout, owner_uid, owner_gid) or mounts != _public_mounts():
+        raise ContractError("A/B layout changed during verification")
+    payload = {"schema": 1, "boot_id": current_boot_id(), "layout_stat": fingerprint,
+               "mount_uuids": mounts, "active_slot": checked["active_slot"],
+               "inactive_slot": checked["inactive_slot"]}
+    _write_text_atomic(summary, json.dumps(payload, ensure_ascii=True) + "\n", 0o644)
+
+
+def _read_public_status(layout, summary, *, owner_uid=0, owner_gid=0):
+    """Unprivileged status only; never used by the privileged staging engine."""
+    layout, summary = pathlib.Path(layout), pathlib.Path(summary)
+    try:
+        fingerprint = _layout_fingerprint(layout, owner_uid, owner_gid)
+        file_info = _trusted_file(summary, 0o644, owner_uid, owner_gid)
+        descriptor = os.open(summary, os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(descriptor, encoding="utf-8") as stream:
+            opened = os.fstat(stream.fileno())
+            if (opened.st_dev, opened.st_ino, opened.st_mode, opened.st_uid, opened.st_gid) != (
+                    file_info.st_dev, file_info.st_ino, file_info.st_mode, file_info.st_uid, file_info.st_gid):
+                raise ContractError("A/B status changed while opening")
+            raw = stream.read(4097)
+        if len(raw) > 4096:
+            raise ContractError("A/B status is too large")
+        payload = json.loads(raw)
+    except (OSError, ValueError) as exc:
+        raise ContractError("A/B status unavailable or invalid") from exc
+    if (not isinstance(payload, dict)
+            or set(payload) != {"schema", "boot_id", "layout_stat", "mount_uuids", "active_slot", "inactive_slot"}
+            or type(payload["schema"]) is not int or payload["schema"] != 1
+            or payload["boot_id"] != current_boot_id()
+            or payload["layout_stat"] != fingerprint
+            or payload["layout_stat"] != _layout_fingerprint(layout, owner_uid, owner_gid)
+            or payload["mount_uuids"] != _public_mounts()
+            or not isinstance(payload["mount_uuids"], dict)
+            or set(payload["mount_uuids"]) != {"root", "home", "boot"}
+            or any(not isinstance(v, str) or not UUID_RE.fullmatch(v)
+                   for v in payload["mount_uuids"].values())
+            or len(set(payload["mount_uuids"].values())) != 3
+            or (payload["active_slot"], payload["inactive_slot"]) not in (("A", "B"), ("B", "A"))):
+        raise ContractError("A/B status is stale or invalid")
+    return {"ready": True, "strategy": "ab_slot", "active_slot": payload["active_slot"],
+            "inactive_slot": payload["inactive_slot"]}
+
+
+def command_publish_status(args):
+    if os.geteuid() != 0 or pathlib.Path(args.layout) != LAYOUT_PATH:
+        raise ContractError("fixed root A/B status publisher only")
+    _publish_status(LAYOUT_PATH, PUBLIC_STATUS_PATH)
+
+
+def command_public_status(args):
+    if pathlib.Path(args.layout) != LAYOUT_PATH:
+        raise ContractError("fixed A/B status reader only")
+    print(json.dumps(_read_public_status(LAYOUT_PATH, PUBLIC_STATUS_PATH), ensure_ascii=True))
+
+
 def command_begin(args):
     status = current_status(args.layout)
     if args.target != status["inactive_slot"]:
@@ -352,6 +471,9 @@ def command_begin(args):
         _load_regular(args.layout), status["active_slot"], args.target,
         args.version, args.checksum, args.build_id,
     )
+    # During later upgrades the health timer is already running on A.
+    # Preserve the pending transaction until the machine actually reboots.
+    transaction["staged_boot_id"] = current_boot_id()
     _write_atomic(args.transaction, transaction)
     print(json.dumps(transaction, ensure_ascii=True))
 
@@ -359,6 +481,12 @@ def command_begin(args):
 def command_observe(args):
     status = current_status(args.layout)
     transaction = _load_regular(args.transaction)
+    if (transaction.get("status") == "pending"
+            and status["active_slot"] == transaction.get("previous_slot")
+            and transaction.get("staged_boot_id") and transaction["staged_boot_id"] == current_boot_id()):
+        # A timer tick in the staging session is not a return from GRUB.
+        print(json.dumps(transaction, ensure_ascii=True))
+        return
     current_build_id = args.build_id
     if not current_build_id:
         try:
@@ -389,8 +517,16 @@ def build_parser():
     parser.add_argument("--layout", default=str(LAYOUT_PATH))
     parser.add_argument("--transaction", default=str(TRANSACTION_PATH))
     commands = add_required_subparsers(parser, "command")
+    identity = commands.add_parser("validate-identity")
+    identity.add_argument("--version", required=True)
+    identity.add_argument("--build-id", required=True)
+    identity.set_defaults(handler=lambda args: validate_identity(args.version, args.build_id))
     status = commands.add_parser("status")
     status.set_defaults(handler=command_status)
+    public_status = commands.add_parser("public-status")
+    public_status.set_defaults(handler=command_public_status)
+    publish_status = commands.add_parser("publish-status")
+    publish_status.set_defaults(handler=command_publish_status)
     begin = commands.add_parser("begin")
     begin.add_argument("--target", required=True, choices=("A", "B"))
     begin.add_argument("--version", required=True)

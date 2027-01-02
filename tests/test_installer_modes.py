@@ -121,7 +121,7 @@ class InstallerModeTests(unittest.TestCase):
         self.assertEqual("blank_ab", payload["mode"])
         self.assertEqual("ab_slot", payload["major_ota"])
         self.assertIn("A/B", payload["message"])
-        partition = mode.partition_config("blank_ab")
+        partition = mode.partition_config("blank_ab", firmware="bios")
         self.assertIn("defaultPartitionTableType: gpt", partition)
         self.assertIn("requiredPartitionTableType: gpt", partition)
         self.assertIn('name: "MING-BIOSBOOT"', partition)
@@ -133,13 +133,23 @@ class InstallerModeTests(unittest.TestCase):
         self.assertIn('mountPoint: "/boot/efi"', partition)
         self.assertIn('name: "MING-ROOT-A"', partition)
         self.assertIn('name: "MING-ROOT-B"', partition)
-        self.assertIn("requiredStorage: 32", partition)
+        self.assertIn("requiredStorage: 26", partition)
         self.assertIn("minSize: 10G", partition)
-        self.assertIn("minSize: 6G", partition)
+        self.assertIn("minSize: 4G", partition)
         self.assertIn("allowManualPartitioning: false", partition)
         self.assertIn("enableLuksAutomatedPartitioning: false", partition)
         self.assertLess(partition.index('name: "MING-BIOSBOOT"'), partition.index('name: "MING-ESP"'))
         self.assertLess(partition.index('name: "MING-ESP"'), partition.index('name: "MING-BOOT"'))
+
+    def test_uefi_blank_ab_configures_only_the_calamares_managed_esp(self):
+        mode = load_mode()
+        partition = mode.partition_config("blank_ab", firmware="uefi")
+        efi, layout = partition.split("partitionLayout:", 1)
+        self.assertIn('efi:\n  mountPoint: "/boot/efi"\n  label: "MING-ESP"', efi)
+        self.assertNotIn('name: "MING-ESP"', layout)
+        self.assertNotIn('mountPoint: "/boot/efi"', layout)
+        for label in ("MING-BIOSBOOT", "MING-BOOT", "MING-ROOT-A", "MING-ROOT-B", "MING-HOME"):
+            self.assertIn(f'name: "{label}"', layout)
 
     def test_legacy_mbr_mode_exposes_an_explicit_msdos_manual_layout(self):
         mode = load_mode()
@@ -154,16 +164,16 @@ class InstallerModeTests(unittest.TestCase):
         self.assertIn('name: "MING-ROOT-A"', partition)
         self.assertIn('name: "MING-ROOT-B"', partition)
         self.assertIn('name: "MING-HOME"', partition)
-        self.assertIn("requiredStorage: 32", partition)
+        self.assertIn("requiredStorage: 26", partition)
         self.assertNotIn("MING-BIOSBOOT", partition)
         self.assertNotIn("MING-ESP", partition)
 
-    def test_blank_ab_minimum_partition_budget_fits_32_gib_requirement(self):
+    def test_blank_ab_minimum_partition_budget_fits_26_gib_requirement(self):
         mode = load_mode()
         partition = mode.partition_config("blank_ab", firmware="bios")
-        self.assertIn("requiredStorage: 32", partition)
+        self.assertIn("requiredStorage: 26", partition)
         self.assertEqual(2, partition.count("minSize: 10G"))
-        self.assertEqual(1, partition.count("minSize: 6G"))
+        self.assertEqual(1, partition.count("minSize: 4G"))
         self.assertNotIn("minSize: 14G", partition)
         self.assertNotIn("minSize: 8G", partition)
 
@@ -548,6 +558,31 @@ class InstallerModeTests(unittest.TestCase):
             result = verifier.verify_live(root=root, source=source)
 
         self.assertTrue(result["ok"], result)
+
+    def test_live_verifier_rejects_guided_partition_budget_drift(self):
+        mode, verifier = load_mode(), load_verifier()
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            source = root / "run/ming-installer/filesystem.squashfs"
+            source.parent.mkdir(parents=True)
+            source.write_text("rootfs", encoding="utf-8")
+            configs = root / "etc/calamares/modules"
+            configs.mkdir(parents=True)
+            (configs.parent / "settings.conf").write_text("sequence:\n  - show:\n      - partition\n")
+            (configs / "unpackfs.conf").write_text("source: /run/ming-installer/filesystem.squashfs\n")
+            for choice, firmware in (("legacy_mbr", "bios"), ("blank_ab", "uefi")):
+                mode.write_mode(root / "run/ming-installer/install-mode.json", choice)
+                template = mode.partition_config(choice, firmware=firmware)
+                for old, new in (("requiredStorage: 26", "requiredStorage: 25"),
+                                 ("size: 1G", "size: 900M"), ("minSize: 10G", "minSize: 9G"),
+                                 ("minSize: 4G", "minSize: 3G"), ("size: 100%", "size: 80%")):
+                    with self.subTest(choice=choice, old=old):
+                        (configs / "partition.conf").write_text(template.replace(old, new))
+                        result = verifier.verify_live(root=root, source=source)
+                        self.assertFalse(result["ok"], result)
+                        if old == "minSize: 10G":
+                            for slot in ("A", "B"):
+                                self.assertIn(f"Calamares MING-ROOT-{slot} must use minSize 10G", result["errors"])
 
     def test_live_verifier_rejects_blank_ab_uefi_auto_esp_without_ming_label(self):
         mode = load_mode()

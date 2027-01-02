@@ -1,0 +1,80 @@
+#!/bin/bash
+set -euo pipefail
+[[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted &&
+   ${GITHUB_REPOSITORY:-} == bzm2008/ming-os && ${GITHUB_REF:-} == refs/heads/codex/ming-os-27-rc2 &&
+   ${GITHUB_RUN_ID:-} =~ ^[0-9]+$ && ${GITHUB_RUN_ATTEMPT:-} =~ ^[0-9]+$ ]]
+umask 077
+lab="ming-catalog27-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+cd "$(dirname "$0")"
+out="${RUNNER_TEMP:?}/catalog27"
+mkdir -p "$out"
+packages=(deepin-movie deepin-calculator deepin-album deepin-screen-recorder)
+base="$lab-base"
+app="$lab-app"
+container="$lab-session"
+cleanup() {
+  docker rm -f "$container" >/dev/null 2>&1 || true
+  docker image rm "$app" "$base" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+
+fallback() {
+  python3 - "$out/$1/report.json" "$1" "$2" <<'PY'
+import json
+import sys
+from pathlib import Path
+path, package, stage = sys.argv[1:]
+Path(path).write_text(json.dumps({"package": package, "passed": False, "stage": stage}) + "\n")
+PY
+}
+
+base_ok=false
+if timeout --kill-after=5s 255s docker build --platform linux/amd64 --target base -t "$base" .; then
+  base_ok=true
+fi
+for package in "${packages[@]}"; do
+  evidence="$out/$package"
+  install -d -m700 "$evidence"
+  fallback "$package" base-not-available
+  if ! $base_ok; then
+    continue
+  fi
+  fallback "$package" signed-package-install-failed
+  if ! timeout --kill-after=5s 150s docker build --platform linux/amd64 --target app \
+        --build-arg "PACKAGE=$package" -t "$app" .; then
+    continue
+  fi
+  fallback "$package" session-report-not-produced
+  docker create --name "$container" --network=none \
+      --memory=2g --memory-swap=2g --cpus=2 --pids-limit=384 --shm-size=128m \
+      --security-opt=no-new-privileges "$app" >/dev/null
+  timeout --kill-after=5s 112s docker start -a "$container" || true
+  # Keep the offline application sandbox separate from the runner filesystem.
+  if test "$(docker inspect -f '{{.State.Running}}' "$container")" = false; then
+    for item in session.json report.json review.png; do
+      docker cp "$container:/evidence/$item" "$evidence/$item" 2>/dev/null || true
+      test ! -L "$evidence/$item"
+    done
+  fi
+  docker rm -f "$container" >/dev/null 2>&1 || true
+  docker image rm "$app" >/dev/null 2>&1 || true
+done
+
+python3 - "$out" "${packages[@]}" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+out = Path(sys.argv[1])
+results = [json.loads((out / name / "report.json").read_text()) for name in sys.argv[2:]]
+summary = {
+    "scope": "Debian 13 amd64 signed APT install, isolated 2GiB container, unprivileged offline Xvfb desktop, normal close and package removal",
+    "full_ming_store_vm_workflow_tested": False,
+    "physical_hardware_tested": False,
+    "results": results,
+    "passed": all(result.get("passed") is True for result in results),
+}
+(out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+print(json.dumps(summary, indent=2))
+sys.exit(0 if summary["passed"] else 1)
+PY

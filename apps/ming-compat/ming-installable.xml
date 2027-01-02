@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/vnd.appimage">
+    <comment>Type 2 AppImage</comment><icon name="ming-store"/>
+    <glob pattern="*.AppImage" weight="70"/>
+    <magic priority="70">
+      <match type="string" value="\x7fELF" offset="0">
+        <match type="string" value="AI\x02" offset="8"/>
+      </match>
+    </magic>
+  </mime-type>
+  <mime-type type="application/vnd.flatpak">
+    <comment>Flatpak bundle</comment><glob pattern="*.flatpak"/>
+  </mime-type>
+  <mime-type type="application/vnd.flatpak.ref">
+    <comment>Flatpak reference</comment><glob pattern="*.flatpakref"/>
+  </mime-type>
+  <mime-type type="application/vnd.snap">
+    <comment>Snap package</comment><glob pattern="*.snap"/>
+  </mime-type>
+</mime-info>

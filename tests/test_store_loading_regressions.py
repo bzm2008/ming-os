@@ -134,10 +134,11 @@ class StoreLoadingRegressionTests(unittest.TestCase):
         self.assertEqual("debian-apt", self.ui.source_id_for_selection("official", 2))
         self.assertEqual("all", self.ui.source_id_for_selection("official", 99))
 
-    def test_official_section_does_not_register_live_spark_repository(self):
-        core = CORE_PATH.read_text(encoding="utf-8")
-        default_registry = core.split("def default_catalog(", 1)[1]
-        self.assertNotIn('"spark-public": SparkPublicProvider(', default_registry)
+    def test_spark_search_requires_no_network_and_stays_outside_the_official_group(self):
+        registry = self.core.default_catalog().registry
+        self.assertIsInstance(registry.get("spark-public"), self.core.SparkPublicProvider)
+        self.assertNotIn("spark-public", self.ui.source_options_for_section("official"))
+        self.assertIn("spark-public", self.ui.source_options_for_section("catalog"))
 
     def test_store_exposes_official_links_for_spark_and_domestic_apps(self):
         catalog = ROOT / "assets" / "ming-store-catalog" / "vendor-official.json"

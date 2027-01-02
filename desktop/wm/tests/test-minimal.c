@@ -525,7 +525,7 @@ static void test_wiring_minimal_skips_composite_and_titlebar(void **state)
      * 锚点用代码而不是注释 —— strip_comments 之后注释不存在了
      * （这也是为什么反断言必须剥注释：否则会命中注释里的旧代码）。 */
     assert_source_has("wm.c",
-        "if (!wm.minimal) {\n        g_title_text = ming_text_init(c, wm.screen->root_depth);");
+        "if (!wm.minimal) {\n        g_title_text = ming_text_init(c, wm.screen->root_depth, title_px);");
     /* 事件循环里 ping 与 composite_poll 都被 !wm.minimal 挡住 */
     assert_source_has("wm.c", "if (!wm.minimal) {\n                wm_ping_sweep(&wm);");
     assert_source_has("wm.c", "if (!wm.minimal) {\n                composite_poll();");

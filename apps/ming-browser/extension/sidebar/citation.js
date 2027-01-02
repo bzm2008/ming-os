@@ -11,8 +11,10 @@
   const truncated = el("citation-truncated");
   const copy = el("citation-copy");
   const save = el("citation-save");
+  const workflow = el("citation-workflow");
   const messages = Object.freeze({
     selection_empty: "请先在网页中框选一段文字。",
+    selection_sensitive: "请离开输入框或编辑区，再框选公开的网页文字。",
     citation_unavailable: "只支持生成普通 HTTPS 网页的引用。",
     page_unreadable: "请在浏览器工具栏点击「若蘅」，授权当前网页。",
     page_changed: "网页已切换，请重新预览。"
@@ -58,7 +60,7 @@
       quote.textContent = record.quote.text;
       truncated.hidden = !record.quote.truncated;
       review.hidden = false;
-      status.textContent = "请确认，这段文字和出处会写入剪贴板或所导出的文件。";
+      status.textContent = "核对后可交给本机铭荼、复制或导出。不会自动联网或写入文档。";
       copy.focus();
     } catch {
       if (attempt === generation) clear(messages.page_unreadable);
@@ -82,6 +84,28 @@
       if (attempt === generation) status.textContent = "暂时打不开铭荼。";
     } finally {
       tea.disabled = false;
+    }
+  });
+  workflow?.addEventListener("click", async event => {
+    if (!event.isTrusted || !record || workflow.disabled) return;
+    const attempt = generation;
+    workflow.disabled = true;
+    try {
+      const result = await browser.runtime.sendMessage({
+        type: "prepare-citation", windowId, tabId: activeTab, record
+      });
+      if (attempt !== generation) return;
+      if (result?.ok) {
+        clear("已请求铭荼在本机预览。请在铭荼中核对后另存。");
+      } else if (result?.error === "page_changed") {
+        clear("选区或来源已变化，请重新预览。");
+      } else {
+        status.textContent = "未能交给铭荼，请检查安装或改用导出引用。";
+      }
+    } catch {
+      if (attempt === generation) status.textContent = "交接失败。可重新预览或导出引用。";
+    } finally {
+      workflow.disabled = false;
     }
   });
   copy.addEventListener("click", async () => {

@@ -14,12 +14,12 @@
 设计要点
 ========
 
-1. **步骤顺序是契约定的语义顺序**，不是 UI 自由发挥：
-   ``language → timezone → theme → care → account(可选) → done``
-   语言必须最先（后面的文案要用它），主题与关怀必须在账户之前（轻量设置先做完）。
+1. 语言、时区、外观、关怀模式、存储说明、可选的 Scallion 登录和快速上手。
+   旧版进度中的 account 指存储说明，不能据此推断云账户状态。
 
 2. **可中断续做**（契约 §1.15 硬要求："每一步完成即写回，中断后从下一步继续"）。
-   ``next_step(settings, progress)`` 从**已写回的值**推断该从哪一步继续。
+   ``next_step(settings, progress)`` 从已写回的值推断首个未答步骤。
+   ``resume_page`` 还会还原用户主动返回查看的页面。
 
 3. **布尔步骤的可续做性是这个契约的一个缺口**（重要，别以为是 bug）：
    `oobe.care_choice` / `oobe.account_created` 都是 ``b`` 且默认 ``false`` ——
@@ -38,20 +38,24 @@
 #
 # 与契约 §1.15 的键一一对应；``done`` 是终止态（不是设置键）。
 
+STEP_WELCOME = "welcome"
 STEP_LANGUAGE = "language"
 STEP_TIMEZONE = "timezone"
 STEP_THEME = "theme"
 STEP_CARE = "care"
 STEP_ACCOUNT = "account"
+STEP_STORAGE = STEP_ACCOUNT  # 保留旧版存储说明的进度 ID。
+STEP_SCALLION = "scallion"
+STEP_QUICKSTART = "quickstart"
 STEP_DONE = "done"
 
-#: 契约 §1.15 规定的步骤顺序。``account`` 是可选步骤（可跳过），但仍占一个位置。
+CHOICE_STEPS = (STEP_LANGUAGE, STEP_TIMEZONE, STEP_THEME, STEP_CARE)
+SHORTCUT_STEPS = (STEP_LANGUAGE, STEP_THEME, STEP_CARE, STEP_STORAGE)
 STEPS = (
-    STEP_LANGUAGE,
-    STEP_TIMEZONE,
-    STEP_THEME,
-    STEP_CARE,
-    STEP_ACCOUNT,
+    *CHOICE_STEPS,
+    STEP_STORAGE,
+    STEP_SCALLION,
+    STEP_QUICKSTART,
 )
 
 #: 需要用户回答的步骤（``done`` 不在其中）。
@@ -119,11 +123,11 @@ def next_step(settings, progress=None):
     判定分两类：
 
     * **字符串步骤**（language / timezone / theme）：空串 = 未答，直接看 settings。
-    * **布尔步骤**（care / account）：settings 里无法区分"答了 false"与"没答"，
-      所以查 ``progress``；``progress`` 缺失时保守地当作未答。
-
-    这也是"中断续做"的唯一入口 —— UI 启动时先调它决定从哪一屏开始。
+    * 关怀模式、存储说明及可跳过的步骤，查 ``progress``。
+      缺失时保守地当作未答。进度只记录经过的页面，不记录登录状态。
     """
+    if is_completed(settings):
+        return STEP_DONE
     oobe = _oobe_section(settings)
 
     if not _truthy_string(oobe.get("language")):
@@ -132,11 +136,44 @@ def next_step(settings, progress=None):
         return STEP_TIMEZONE
     if not _truthy_string(oobe.get("theme_choice")):
         return STEP_THEME
-    if not _answered(progress, STEP_CARE):
-        return STEP_CARE
-    if not _answered(progress, STEP_ACCOUNT):
-        return STEP_ACCOUNT
+    for step in (STEP_CARE, STEP_STORAGE, STEP_SCALLION, STEP_QUICKSTART):
+        if not _answered(progress, step):
+            return step
     return STEP_DONE
+
+
+def resume_page(settings, progress):
+    """返回 (页面, 是否为欢迎页快捷入口)。游标不能越过未答步骤或代替完成标记。"""
+    if is_completed(settings):
+        return STEP_DONE, False
+    if not progress_is_sane(progress):
+        progress = progress_reset()
+    pending = next_step(settings, progress)
+    page = progress.get("page")
+    if page in SHORTCUT_STEPS and progress.get("shortcut") is True:
+        return page, True
+    if page == STEP_WELCOME or (page in STEPS and step_index(page) <= step_index(pending)):
+        return page, False
+    if pending == STEP_LANGUAGE:
+        return STEP_WELCOME, False
+    if pending == STEP_DONE:
+        return STEP_QUICKSTART, False
+    return pending, False
+
+
+def previous_page(step, shortcut=False):
+    index = step_index(step)
+    return STEP_WELCOME if shortcut or index <= 0 else STEPS[index - 1]
+
+
+def following_page(step, shortcut=False):
+    if shortcut:
+        return STEP_WELCOME
+    if step == STEP_WELCOME:
+        return STEP_LANGUAGE
+    if step not in STEPS or step == STEPS[-1]:
+        return STEP_DONE
+    return STEPS[step_index(step) + 1]
 
 
 def is_completed(settings):
@@ -200,7 +237,7 @@ def apply_step(settings, step, value, warn=None):
                 因为两者枚举一致）+ ``appearance.dark``（派生，见下）
     care        ``oobe.care_choice`` + **``care.enabled``**（同值，
                 这样 `ming-tokens-gen` 下次生成就用关怀倍率）
-    account     ``oobe.account_created``
+    account     仅旧调用显式传入布尔值时写 ``oobe.account_created``
     ==========  ==============================================================
 
     未知 ``step`` → 原样返回（深拷贝），不抛 —— UI 传错步骤不该让 OOBE 崩掉。
@@ -243,8 +280,8 @@ def apply_step(settings, step, value, warn=None):
         care["enabled"] = enabled
         return updated
 
-    if step == STEP_ACCOUNT:
-        oobe["account_created"] = bool(value)
+    if step == STEP_ACCOUNT and isinstance(value, bool):
+        oobe["account_created"] = value
         return updated
 
     # 未知步骤 / done：原样返回（深拷贝已做，调用方拿到的是安全副本）。
@@ -314,6 +351,16 @@ def progress_mark(progress, step):
     if step in ANSWERABLE_STEPS and step not in answered:
         answered.append(step)
     updated["answered"] = answered
+    updated.pop("page", None)
+    updated.pop("shortcut", None)
+    return updated
+
+
+def progress_page(progress, page, shortcut=False):
+    """在 v1 已答列表旁增加可选游标，旧版可以忽略它。"""
+    updated = _deep_copy(progress) if progress_is_sane(progress) else progress_reset()
+    updated["page"] = page
+    updated["shortcut"] = bool(shortcut and page in SHORTCUT_STEPS)
     return updated
 
 

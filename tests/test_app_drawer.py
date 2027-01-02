@@ -52,6 +52,32 @@ class AppDrawerCoreTests(unittest.TestCase):
         self.assertEqual([browser], self.drawer.filter_apps([editor, browser], "edge", "全部"))
         self.assertEqual([editor], self.drawer.filter_apps([browser, editor], "", "工具"))
 
+    def test_agent_prefers_installed_ming_assistant_and_keeps_legacy_and_custom_apps(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            names = ("xiahai-xiaoming.desktop", "papyrus.desktop", "ming-assistant.desktop", "custom-agent.desktop")
+            apps = []
+            for index, name in enumerate(names):
+                path = root / name
+                path.write_text(f"[Desktop Entry]\nType=Application\nName={name}\nExec=/usr/bin/app-{index}\n", encoding="utf-8")
+                apps.append(FakeApp(name, path=str(path)))
+            selected = self.drawer.deduplicate_apps(apps)
+            self.assertEqual(["ming-assistant.desktop", "custom-agent.desktop"], [app.path.name for app in selected])
+            for legacy in apps[:2]:
+                self.assertEqual([legacy, apps[-1]], self.drawer.deduplicate_apps([legacy, apps[-1]]))
+                self.assertTrue(legacy.path.is_file())
+            empty = root / "empty"
+            empty.mkdir()
+            self.assertEqual([], self.drawer.discover_apps((empty,)))
+
+    def test_calculator_prefers_ming_without_dropping_a_legacy_only_install(self):
+        native = FakeApp("铭算计算器", ("Utility",), path="/usr/share/applications/ming-calculator.desktop")
+        legacy = FakeApp("计算器", ("Utility",), path="/usr/share/applications/org.gnome.Calculator.desktop")
+        self.assertEqual(self.drawer.deduplicate_apps([legacy]), [legacy])
+        self.assertEqual(self.drawer.deduplicate_apps([legacy, native]), [native])
+        self.assertEqual(self.drawer.deduplicate_apps([native, legacy]), [native])
+        self.assertEqual(self.drawer.category_for(native), "工具")
+
     def test_recent_store_deduplicates_and_bounds_entries(self):
         with tempfile.TemporaryDirectory() as tempdir:
             path = pathlib.Path(tempdir) / "recent.json"

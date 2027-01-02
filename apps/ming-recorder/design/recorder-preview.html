@@ -1,0 +1,41 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>铭录工作台设计组件</title>
+<style data-od-inline-asset="tokens.css">
+:root {
+  --page: #edf4ef; --surface: #ffffff; --ink: #172e25; --muted: #4d685d;
+  --line: #bfcfc5; --action: #176346; --action-hover: #104b34;
+  --view: #193b2e; --view-ink: #e1efe8; --focus: #186b55;
+  --radius-card: 14px; --radius-control: 8px; --space: 8px;
+}
+
+</style><style data-od-inline-asset="preview.css">
+* {box-sizing:border-box} body {margin:0;background:var(--page);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
+main {max-width:730px;margin:auto;padding:16px;display:grid;gap:12px}
+header,section,footer {background:var(--surface);padding:14px;border:1px solid var(--line);border-radius:var(--radius-card)}
+h1 {font-size:26px;margin:0} h2 {font-size:15px;margin:0 0 8px;display:flex;gap:12px;align-items:baseline}
+h2 span {color:var(--action);font-weight:700} time {margin-left:auto;font-family:monospace}
+p {margin:4px 0;color:var(--muted)} .brand{font-weight:700;font-size:11px;letter-spacing:1px;color:var(--action)}
+nav,.seg,ul {margin:0;display:flex;flex-wrap:wrap;gap:6px;list-style:none;padding:0}
+nav span,.seg span,li {border:1px solid var(--line);border-radius:var(--radius-control);padding:7px 12px}
+.selected {background:var(--surface);font-weight:700;color:var(--action)} .input {margin-top:8px}
+.viewfinder {min-height:134px;background:var(--view);color:var(--view-ink);border-radius:10px;display:grid;place-items:center;margin:8px 0;text-align:center}
+.primary {background:var(--action);color:#fff;border-color:var(--action)} .design-only,footer {color:var(--muted)}
+
+</style>
+</head><body><main>
+<header><p class="brand">MING OS / 本地工作台</p><h1>铭录工作台</h1><p>截图、录屏和轻量剪辑都在这里。</p></header>
+<p class="design-only">设计组件示意：控件不连接截取设备。</p>
+<nav aria-label="工作区"><span class="selected">截取屏幕</span><span>时间线剪辑</span></nav>
+<section aria-labelledby="mode"><h2 id="mode">01　选择截取方式</h2>
+<div class="seg"><span class="selected">录屏</span><span>截图</span></div>
+<p class="input"><strong>画质</strong>　标准（最高 1080p / 30 帧）<br>可选：省资源（最高 720p / 15 帧）</p>
+<p class="input"><strong>声音</strong>　不录声音（默认）</p>
+<p>可在系统窗口选择显示器或窗口。声音仅在你选择后录制；文件只保存到本机。</p>
+<p class="input">X11 备用截取（录屏为整个桌面）：本次未允许</p></section>
+<section aria-labelledby="result"><h2 id="result">02　取景与结果 <span>就绪</span> <time>00:00</time></h2>
+<ul aria-label="控制外观"><li class="primary">开始录屏</li><li>暂停</li><li>停止并保存</li><li>打开已保存文件</li></ul>
+<p class="viewfinder">这里会显示截图或录屏预览</p>
+</section><footer>等待操作。应用启动时不会捕获屏幕或声音。</footer>
+</main></body></html>

@@ -1,0 +1,50 @@
+name: Ming 27.0.2 Xorg virtual touchscreen
+on:
+  push:
+    branches: [codex/ming-os-27-0-2]
+    paths: ['tools/qa/touch2702/request']
+permissions:
+  contents: read
+jobs:
+  native:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-0-2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Build only the reviewed desktop components in Debian 13
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          grep -Exq 'touch-xi2-[0-9]{2}' tools/qa/touch2702/request
+          tar -cf - tools/qa/touch2702 tools/qa/dual27/xorg.conf tools/iso27/owner/view.py \
+            desktop/greeter/lightdm27 apps/ming-reader assets/ming-files*.py \
+            assets/ming-storage27.py assets/ming-settings.py assets/ming-ui-tokens.py \
+            | docker build -t ming-touch2702 -f tools/qa/touch2702/Dockerfile -
+      - name: Exercise virtual touches in an offline, unprivileged container
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/touch2702"
+          mkdir -m 700 "$evidence"
+          printf '%s\n' "$GITHUB_SHA" > "$evidence/source-commit.txt"
+          instance=$(docker create --network none --cap-drop ALL --security-opt=no-new-privileges \
+            --pids-limit 192 --memory 2048m --memory-swap 2048m --cpus 2 \
+            --tmpfs /sys/class:rw,nosuid,nodev,noexec,size=1m \
+            --tmpfs /sys/devices:rw,nosuid,nodev,noexec,size=1m \
+            --tmpfs /sys/bus:rw,nosuid,nodev,noexec,size=1m ming-touch2702)
+          trap 'docker rm -f "$instance" >/dev/null' EXIT
+          docker start "$instance" >/dev/null
+          result=$(docker wait "$instance")
+          docker logs "$instance" 2>&1 | tee "$evidence/container.log"
+          docker cp "$instance:/home/touchlab/proof/." "$evidence/"
+          test "$result" = 0
+          jq -e '.verified and .device and .owner and .login and .settings and .files and .reader' "$evidence/touch.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming-touch2702
+          path: ${{ runner.temp }}/touch2702
+          retention-days: 14
+          if-no-files-found: warn

@@ -5,15 +5,34 @@ const sidebarURL = browser.runtime.getURL("sidebar/index.html");
 const MAX_PENDING = 8;
 const MAX_GAP = 3;
 const GAP_TIMEOUT = 5000;
+const PAGE_SCRIPT_TIMEOUT = 12000;
 const MAX_ANSWER = 80000;
-const STREAM_ERRORS = new Set(["offline", "timeout", "auth", "quota", "server", "bad_request", "service_unavailable", "local_text_only", "local_config"]);
+const STREAM_ERRORS = new Set(["chat_unavailable", "billing_blocked", "denied", "conflict", "text_only", "offline", "timeout", "auth", "quota", "server", "bad_request", "service_unavailable", "local_text_only", "local_config"]);
 const isUint32 = value => Number.isInteger(value) && value >= 0 && value <= 0xffffffff;
 
 browser.browserAction.onClicked.addListener(() => browser.sidebarAction.open());
 
-async function inPage(tabId, code) {
-  const [result] = await browser.tabs.executeScript(tabId, {code, frameId: 0});
+async function inPage(tabId, code, bounded = true) {
+  const script = {code, frameId: 0};
+  // A deadline cannot cancel executeScript. Only reads may settle before it.
+  const [result] = await (bounded ? executePageScript(tabId, script) : browser.tabs.executeScript(tabId, script));
   return result;
+}
+
+async function executePageScript(tabId, script) {
+  let timer;
+  try {
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        const error = new Error("Page script timed out");
+        error.code = "page_read_timeout";
+        reject(error);
+      }, PAGE_SCRIPT_TIMEOUT);
+    });
+    return await Promise.race([browser.tabs.executeScript(tabId, script), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function currentTab(windowId) {
@@ -25,7 +44,7 @@ async function readSelection(message) {
   const tab = await currentTab(message.windowId);
   if (!tab || tab.id !== message.tabId) return {error: "page_changed"};
   try {
-    await browser.tabs.executeScript(tab.id, {file: "content_scripts/page.js", frameId: 0});
+    await executePageScript(tab.id, {file: "content_scripts/page.js", frameId: 0});
     const selection = await inPage(tab.id, "globalThis.mingPage?.selection()");
     if ((await currentTab(message.windowId))?.id !== tab.id) return {error: "page_changed"};
     if (selection) return selection;
@@ -39,7 +58,7 @@ async function readCitation(message) {
   const tab = await currentTab(message.windowId);
   if (!tab || tab.id !== message.tabId || tab.incognito) return {error: "page_changed"};
   try {
-    await browser.tabs.executeScript(tab.id, {file: "content_scripts/page.js", frameId: 0});
+    await executePageScript(tab.id, {file: "content_scripts/page.js", frameId: 0});
     const citation = await inPage(tab.id, "globalThis.mingPage?.citation()");
     if (!citation) return {error: "page_unreadable"};
     if (citation.error) return citation;
@@ -66,7 +85,7 @@ async function readRewrite(message) {
   const tab = await currentRewriteTab(message);
   if (!tab) return {error: "rewrite_stale"};
   try {
-    await browser.tabs.executeScript(tab.id, {file: "content_scripts/page.js", frameId: 0});
+    await executePageScript(tab.id, {file: "content_scripts/page.js", frameId: 0});
     const capture = await inPage(tab.id, "globalThis.mingPage?.captureRewrite()");
     if (!capture) return {error: "page_unreadable"};
     if (!await currentRewriteTab(message)) return {error: "rewrite_stale"};
@@ -127,7 +146,7 @@ async function finishRewrite(message) {
     return {error: "rewrite_format"};
   }
   const args = `${id},${JSON.stringify(message.replacement)},true`;
-  return await inPage(tab.id, `globalThis.mingPage?.checkRewrite(${args})`).catch(() => null) ??
+  return await inPage(tab.id, `globalThis.mingPage?.checkRewrite(${args})`, false).catch(() => null) ??
     {error: "rewrite_stale"};
 }
 
@@ -192,10 +211,10 @@ async function ask(message, publish, requestNative) {
   }
   let page;
   try {
-    await browser.tabs.executeScript(tab.id, {file: "content_scripts/page.js", frameId: 0});
+    await executePageScript(tab.id, {file: "content_scripts/page.js", frameId: 0});
     page = await inPage(tab.id, `globalThis.mingPage?.collect(${message.includeFields === true})`);
-  } catch {
-    return {error: "page_unreadable"};
+  } catch (error) {
+    return {error: error?.code === "page_read_timeout" ? "timeout" : "page_unreadable"};
   }
   if (!page) return {error: "page_unreadable"};
   let image;
@@ -235,12 +254,27 @@ async function fill(message) {
   const tab = await currentTab(message.windowId);
   if (!tab || tab.id !== message.tabId) return {error: "网页已切换，请重新提问。"};
   const args = [message.id, message.index, message.value].map(item => JSON.stringify(item)).join(",");
-  const filled = await inPage(tab.id, `globalThis.mingPage?.fill(${args})`).catch(() => false);
+  const filled = await inPage(tab.id, `globalThis.mingPage?.fill(${args})`, false).catch(() => false);
   return filled ? {ok: true} : {error: "页面或字段已变化，请重新提问。"};
 }
 
 browser.runtime.onMessage.addListener((message, sender) => {
   if (sender.url !== sidebarURL || !Number.isInteger(message?.windowId)) return undefined;
+  if (message.type === "prepare-citation") {
+    if (!Number.isInteger(message.tabId) || sender.tab ||
+        Object.keys(message).some(k => !["type", "windowId", "tabId", "record"].includes(k))) return undefined;
+    return readCitation(message).then(fresh => {
+      // Only forward a fresh value read from the same active tab, never caller fields.
+      const review = message.record;
+      if (!fresh?.record || fresh.record.schema !== review?.schema ||
+          fresh.record.source.url !== review?.source?.url || fresh.record.source.title !== review?.source?.title ||
+          fresh.record.quote.text !== review?.quote?.text || fresh.record.quote.truncated !== review?.quote?.truncated) {
+        return {ok: false, error: "page_changed"};
+      }
+      return browser.runtime.sendNativeMessage(HOST, {type: "prepare-citation", record: fresh.record})
+        .catch(() => ({ok: false, error: "launch_failed"}));
+    });
+  }
   if (message.type === "open-ming-tea") {
     if (Object.keys(message).some(key => !["type", "windowId"].includes(key))) return undefined;
     return currentTab(message.windowId).then(tab => tab && !tab.incognito ?

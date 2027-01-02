@@ -1,0 +1,87 @@
+name: Qinglan native appearance and onboarding
+on:
+  push:
+    branches: [codex/ming-os-27-release]
+    paths: ['tools/qa/release-visual']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    container: debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f
+    steps:
+      - name: Isolated Debian 13 session
+        run: |
+          apt-get -o Acquire::Retries=3 update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -qqy --no-install-recommends \
+            ca-certificates git python3-gi python3-gi-cairo python3-pytest python3-dbus python3-pil \
+            gir1.2-gtk-3.0 gir1.2-gtk-4.0 gir1.2-adw-1 libx11-6 libxcb1 gir1.2-gdkpixbuf-2.0 gir1.2-vte-3.91 \
+            gir1.2-gstreamer-1.0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good python3-reportlab \
+            xauth xvfb x11-utils dbus-x11 imagemagick fonts-noto-cjk adwaita-icon-theme \
+            procps librsvg2-common xdotool gsettings-desktop-schemas qrencode openssl gcc pkg-config libc6-dev libcairo2-dev libpango1.0-dev
+          useradd -m -s /bin/bash mingci
+          install -d -m700 -o mingci -g mingci /home/mingci/{runtime,evidence,tmp}
+        shell: bash
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check SVG and presentation contracts
+        run: |
+          python3 -B tools/qa/icons27.py
+          python3 -B -m pytest -q -p no:cacheprovider tests/test_qinglan_settings.py tests/test_icons27.py tests/test_compat_report27.py tests/test_developer_ui27.py tests/test_developer_broker27.py
+      - name: Render all four lock backgrounds in isolation
+        shell: bash
+        run: |
+          set -eu
+          install -d /usr/share/backgrounds/ming
+          install -m644 desktop/design/wallpapers/*.png /usr/share/backgrounds/ming/
+          install -m644 assets/wallpaper-ming-2640-abstract.png /usr/share/backgrounds/ming/white-jade.png
+          gcc -Werror=implicit-function-declaration -O2 -Idesktop/lock/src -o /tmp/lock-render \
+            desktop/lock/tests/test-render.c desktop/lock/src/lock-visual.c $(pkg-config --cflags --libs pangocairo)
+          for name in terrace white-jade jade-estuary evening-silk; do
+            folder="/home/mingci/evidence/lock-$name"
+            install -d -m700 -o mingci -g mingci "$folder"
+            runuser -u mingci -- /tmp/lock-render "/usr/share/backgrounds/ming/$name.png" "$folder"
+          done
+      - name: Actual GTK surfaces, layouts, report and first-run interactions
+        if: always()
+        shell: bash
+        run: |
+          failures=0
+          function qinglan_test {
+            local name=$1 dim=$2
+            shift 2
+            echo "::group::$name"
+            install -d -m700 -o mingci -g mingci "/home/mingci/evidence/$name"
+            runuser -u mingci -- env HOME=/home/mingci XDG_RUNTIME_DIR=/home/mingci/runtime \
+              TMPDIR=/home/mingci/tmp MING_SETTINGS_GTK_SMOKE=1 GSK_RENDERER=cairo GTK_A11Y=none \
+              MING_UI_EVIDENCE_DIR="/home/mingci/evidence/$name" GDK_BACKEND=x11 LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 \
+              timeout 140s xvfb-run -a -s "-screen 0 ${dim}x24" dbus-run-session -- "$@" \
+              && echo "$name passed" || { echo "::error::$name failed"; failures=$((failures+1)); }
+            echo '::endgroup::'
+          }
+          qinglan_test admission 1024x768 env MING_TEST_PRIVATE_BUS=yes python3 tests/native_developer_bus27.py
+          qinglan_test developer 1024x768 python3 tests/native_developer27.py
+          qinglan_test icons 1024x768 python3 -IB tools/qa/icons27.py --gtk
+          qinglan_test layouts 1280x800 python3 desktop/shell/tests/layout_modes27.py
+          qinglan_test identities 1280x800 python3 -IB tests/native_dock_ids27.py
+          qinglan_test report 1024x768 python3 tests/native_compat_report27.py
+          qinglan_test settings 1366x768 python3 -m pytest -vv -p no:cacheprovider tests/test_qinglan_settings.py --tb=short
+          qinglan_test devices 1024x768 python3 -m pytest -q -p no:cacheprovider tests/test_settings_surface27.py --tb=short
+          qinglan_test setup 1024x768 python3 desktop/oobe/tests/native27.py
+          qinglan_test entrypoints 1024x768 python3 -IB tools/qa/entrypoints27_gtk.py --output /home/mingci/evidence/entrypoints
+          qinglan_test privacy 1024x768 python3 -IB tests/native_permissions27.py
+          qinglan_test privacy-small 1440x1080 env GDK_SCALE=2 python3 -IB tests/native_permissions27.py
+          qinglan_test wallpaper 1366x768 python3 tests/native_wallpaper27.py
+          qinglan_test wallpaper-small 800x600 python3 tests/native_wallpaper27.py
+          qinglan_test wallpaper-hidpi 2560x1440 env GDK_SCALE=2 python3 tests/native_wallpaper27.py
+          qinglan_test glass 1280x800 python3 desktop/shell/tests/jade27.py
+          test "$failures" = 0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: qinglan-native-views
+          retention-days: 14
+          path: /home/mingci/evidence

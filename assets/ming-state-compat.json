@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "formats": {
+    "settings": "settings-v1",
+    "dock": "pinned-v1",
+    "desktop": "grid-v1",
+    "session": "restore-v1",
+    "notes": "journal-entries-v1"
+  }
+}

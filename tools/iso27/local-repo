@@ -1,0 +1,25 @@
+#!/bin/bash
+# One offline repair source per ISO, signed by a one-use key scoped to a
+# read-only local path. It cannot authorize system releases or network feeds.
+set -Eeuo pipefail
+[[ -f /.dockerenv && $PWD == /src && -d /target/usr/share/ming-os/packages ]]
+repo=/target/usr/share/ming-os/packages
+export GNUPGHOME
+GNUPGHOME=$(mktemp -d /tmp/ming-lab-repo.XXXXXXXX)
+trap 'gpgconf --kill gpg-agent || true; python3 -c "import shutil,sys; shutil.rmtree(sys.argv[1])" "$GNUPGHOME"' EXIT
+gpg --batch --pinentry-mode loopback --passphrase '' --quick-generate-key 'Ming OS Image Local Repository <media@example.invalid>' ed25519 sign 0
+gpg --batch --export > /target/usr/share/keyrings/ming-image-local.gpg
+chmod 644 /target/usr/share/keyrings/ming-image-local.gpg
+(
+    cd "$repo"
+    apt-ftparchive packages . > Packages
+    gzip -kn Packages
+    apt-ftparchive -o APT::FTPArchive::Release::Origin='Ming OS Image' \
+        -o APT::FTPArchive::Release::Label='Ming OS Image' release . > Release
+    gpg --batch --clearsign -o InRelease Release
+    gpgv --keyring /target/usr/share/keyrings/ming-image-local.gpg InRelease
+)
+printf 'deb [signed-by=/usr/share/keyrings/ming-image-local.gpg] file:/usr/share/ming-os/packages ./\n' > /target/etc/apt/sources.list.d/ming-image-local.list
+chroot /target /usr/bin/python3 -I -c 'import sys;sys.path.insert(0,"/usr/local/lib/ming-os/ming-mirrors");import mirrors;mirrors.provision()'
+chroot /target apt-get update -o Acquire::Retries=2 -o APT::Update::Error-Mode=any -qq
+chroot /target apt-get clean

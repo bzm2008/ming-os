@@ -1,9 +1,10 @@
 import { DurableObject } from 'cloudflare:workers';
-import { validId, parseJson, validateHello, validateMessage, envelopeError } from './protocol.mjs';
-import { validateRelayEnvelope } from './relay-contract.mjs';
+import { constantTimeEqual, validId, parseJson, validateHello, validateMessage, envelopeError } from './protocol.mjs';
+import { validateFeedEdition, validateRelayEnvelope } from './relay-contract.mjs';
+import { attachmentIds, filePathPattern, ownsRelayHost, validHostKey, WorkspaceFiles } from './workspace-files.mjs';
 
 const actions = new Set(['feed.prompt', 'feed.generate', 'feed.read', 'feed.react',
-  'idea.accept', 'idea.dismiss', 'resource.pin', 'resource.save']);
+  'idea.accept', 'idea.dismiss', 'resource.pin', 'resource.save', 'goal.propose', 'goal.confirm', 'goal.dismiss', 'goal.step']);
 const onlineWindow = 25_000;
 const encoder = new TextEncoder();
 
@@ -49,6 +50,7 @@ export class WorkspaceDO extends DurableObject {
         platform TEXT NOT NULL, app_version TEXT NOT NULL, session_id TEXT, diagnostics TEXT NOT NULL, created_at INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS problem_reports_user_created ON problem_reports(user_id,created_at DESC);
     `);
+    this.files = new WorkspaceFiles(ctx.storage.sql, env.FILES);
     const legacyHost = this.get('relay_host');
     const legacySeen = this.get('relay_seen', 0);
     if (validId(legacyHost) && Number.isFinite(legacySeen) && legacySeen > 0) {
@@ -128,7 +130,13 @@ export class WorkspaceDO extends DurableObject {
     const legacyHost = this.get('workspace_legacy_host') ?? this.get('relay_host');
     const empty = {feed: {editions: [], preferences: {prompt: ''}}, ideas: [], resources: [], goals: []};
     const own = this.get('workspace_host:' + defaultHost, defaultHost === legacyHost || !defaultHost ? this.get('workspace', empty) : empty);
-    return {...own, resources: this.sharedResources(defaultHost, own.resources),
+    const files = this.files.resources();
+    const fileIds = new Set(files.map(item => item.id));
+    const resources = this.sharedResources(defaultHost, own.resources).filter(item => !fileIds.has(item.id));
+    resources.push(...files);
+    return {...own, resources: resources.sort((a, b) =>
+      Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) ||
+      String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))).slice(0, 100),
       actions: this.actionHistory(), relayOnline: this.hostOnline(defaultHost)};
   }
 
@@ -161,11 +169,13 @@ export class WorkspaceDO extends DurableObject {
   sessions() {
     this.ensureMain();
     const defaultHost = this.defaultHost();
-    const online = this.online();
-    return this.ctx.storage.sql.exec("SELECT * FROM sessions ORDER BY CASE WHEN id='main' THEN 0 ELSE 1 END, updated_at DESC,id").toArray()
+    // Read one consistent online snapshot, even when many sessions share one host.
+    const hosts = this.ctx.storage.sql.exec('SELECT host_id FROM relay_hosts WHERE seen_at>?', Date.now() - onlineWindow);
+    const online = new Set(Array.from(hosts, row => row.host_id));
+    return this.ctx.storage.sql.exec("SELECT id, title, updated_at, host_id FROM sessions ORDER BY CASE WHEN id='main' THEN 0 ELSE 1 END, updated_at DESC,id").toArray()
       .map(row => ({id: row.id, title: row.title, updatedAt: new Date(row.updated_at).toISOString(),
-        hostAvailable: row.id === 'main' ? Boolean(defaultHost && this.hostOnline(defaultHost)) :
-          !row.host_id || !online || this.hostOnline(row.host_id)}));
+        hostAvailable: row.id === 'main' ? online.has(defaultHost) :
+          !row.host_id || !online.size || online.has(row.host_id)}));
   }
 
   ensureSession(sessionId, title = '新的对话', hostId = null) {
@@ -175,10 +185,54 @@ export class WorkspaceDO extends DurableObject {
 
   ensureMain() { this.ensureSession('main', '主对话'); }
 
+  sessionHost(sessionId) {
+    return this.ctx.storage.sql.exec('SELECT host_id FROM sessions WHERE id=?', sessionId).toArray()[0]?.host_id;
+  }
+
+  isOfficial(hostId) {
+    return Boolean(this.ctx.storage.sql.exec('SELECT 1 FROM official_hosts WHERE host_id=?', hostId).toArray().length);
+  }
+
+  requestFile(request, url, id) {
+    const userId = request.headers.get('x-ming-authenticated-user');
+    const role = request.headers.get('x-ming-role');
+    const sessionId = url.searchParams.get('session_id');
+    const requestedHost = url.searchParams.get('host_id');
+    if (!validId(userId) || userId === 'legacy' || !['relay', 'user'].includes(role)) {
+      return Response.json({error: 'unauthorized'}, {status: 401});
+    }
+    if (!validId(sessionId) || requestedHost !== null && !validId(requestedHost)) throw new Error('invalid_attachment');
+    const isUpload = request.method === 'POST';
+    const assigned = this.sessionHost(sessionId);
+    const row = !isUpload ? this.files.row(id) : null;
+    if (sessionId === 'main') this.ensureMain();
+    if (role === 'relay') {
+      if (!requestedHost || !ownsRelayHost({requestedHost, ticketHost: request.headers.get('x-ming-official-host'),
+        official: this.isOfficial(requestedHost), registered: this.get('relay_file_key:' + requestedHost),
+        key: request.headers.get('x-ming-host-key')}) ||
+        sessionId !== 'main' && (this.isOfficial(requestedHost) || assigned && assigned !== requestedHost)) {
+        return Response.json({error: 'forbidden'}, {status: 403});
+      }
+    } else if (isUpload) {
+      // A user upload and the following command must target a registered execution host.
+      const selected = sessionId === 'main' ? this.defaultHost() : assigned ??
+        (this.ctx.storage.sql.exec('SELECT 1 FROM sessions WHERE id=?', sessionId).toArray().length ? this.defaultHost() : null);
+      if (!selected || requestedHost && requestedHost !== selected || sessionId !== 'main' && this.isOfficial(selected)) {
+        return Response.json({error: 'host_unavailable', message: '请先为这个会话关联桌面主机。'}, {status: 409});
+      }
+      return this.files.request(request, {id, sessionId, hostId: selected, userId, role});
+    }
+    const hostId = requestedHost ?? row?.host_id;
+    if (!hostId) return Response.json({error: 'file_not_found'}, {status: 404});
+    return this.files.request(request, {id, sessionId, hostId, userId, role});
+  }
+
   async fetch(request) {
     try {
       const url = new URL(request.url);
       const sessionId = url.searchParams.get('session');
+      const file = filePathPattern.exec(url.pathname);
+      if (file) return await this.requestFile(request, url, file[1]);
       if (url.pathname === '/ws') return this.openSocket(request, sessionId);
       if (url.pathname === '/api/hosts') {
         this.ensureMain();
@@ -287,6 +341,7 @@ export class WorkspaceDO extends DurableObject {
   }
 
   async webSocketMessage(socket, raw) {
+    let messageId;
     try {
       const attachment = socket.deserializeAttachment();
       if (!attachment || attachment.expiresAt && attachment.expiresAt * 1000 <= Date.now()) {
@@ -318,26 +373,50 @@ export class WorkspaceDO extends DurableObject {
         return;
       }
       const message = validateMessage(value);
+      messageId = message.clientMsgId;
       const existing = this.ctx.storage.sql.exec('SELECT * FROM messages WHERE client_msg_id=?', message.clientMsgId).toArray()[0];
-      const payload = {text: message.body, ...(message.modelId !== undefined && {modelId: message.modelId})};
+      const payload = {text: message.body, ...(message.policy && {policy: message.policy}), ...(message.modelId !== undefined && {modelId: message.modelId})};
+      const ids = value.attachments === undefined ? [] : attachmentIds(value.attachments);
       if (existing) {
+        if (ids.length) payload.attachments = this.files.resolve(ids, attachment.sessionId, null, 'user');
         if (existing.session_id !== attachment.sessionId || existing.body !== JSON.stringify(payload)) throw new Error('invalid_input');
         this.deliver(socket, existing);
         return;
       }
-      const hostId = attachment.sessionId === 'main' ? this.defaultHost() : null;
-      if (this.rejectWrongHost(socket, attachment.sessionId, message.clientMsgId, hostId)) return;
+      let hostId = attachment.sessionId === 'main' ? this.defaultHost() : null;
+      if (ids.length) {
+        // Upload authorizes the destination. A later default-host switch cannot
+        // redirect a queued file message to a different machine.
+        hostId = this.files.resolve([ids[0]], attachment.sessionId, null, 'user')[0].hostId;
+        const assignedHost = attachment.sessionId === 'main' ? null : this.sessionHost(attachment.sessionId);
+        if (assignedHost && assignedHost !== hostId) throw new Error('invalid_attachment');
+        payload.attachments = this.files.resolve(ids, attachment.sessionId, hostId, 'user');
+      } else if (this.rejectWrongHost(socket, attachment.sessionId, message.clientMsgId, hostId)) return;
+      if (value.expected_host_id !== undefined &&
+          (!validId(value.expected_host_id) || value.expected_host_id !== hostId)) {
+        socket.send(JSON.stringify({type: 'error', code: 'host_changed', client_msg_id: message.clientMsgId,
+          message: '运行主机已变更，请切回原主机后重试。'}));
+        return;
+      }
       this.ctx.storage.transactionSync(() => {
         this.insertMessage(attachment.sessionId, 'user', 'text', payload, message.clientMsgId);
         this.enqueue(message.clientMsgId, attachment.sessionId, 'send', payload, hostId);
+        if (payload.attachments) {
+          this.files.publish(payload.attachments);
+          if (attachment.sessionId !== 'main') this.ctx.storage.sql.exec(
+            'UPDATE sessions SET host_id=? WHERE id=? AND host_id IS NULL', hostId, attachment.sessionId);
+        }
         this.ctx.storage.sql.exec("UPDATE sessions SET title=CASE WHEN title IN ('新的对话','新会话') THEN ? ELSE title END, updated_at=? WHERE id=?",
           message.body.replace(/\s+/gu, ' ').slice(0, 64), Date.now(), attachment.sessionId);
       });
       const row = this.ctx.storage.sql.exec('SELECT * FROM messages WHERE client_msg_id=?', message.clientMsgId).one();
       this.broadcastRow(row);
       this.broadcast({type: 'sessions', items: this.sessions()});
-    } catch {
-      socket.send(envelopeError('invalid_message', '消息格式无效。'));
+      if (payload.attachments) this.broadcast({type: 'workspace'});
+    } catch (error) {
+      if (error.message === 'invalid_attachment') socket.send(JSON.stringify({type: 'error', code: 'invalid_attachment',
+        client_msg_id: messageId, message: '附件尚未上传，或归属其他会话或主机。请切回原主机后重试。'}));
+      else socket.send(envelopeError('invalid_message', '消息格式无效。'));
     }
   }
 
@@ -381,6 +460,12 @@ export class WorkspaceDO extends DurableObject {
       this.ctx.storage.sql.exec('SELECT 1 FROM official_hosts WHERE host_id=?', value.hostId).toArray().length) {
       return Response.json({error: 'forbidden'}, {status: 403});
     }
+    const fileKey = 'relay_file_key:' + value.hostId;
+    const registeredFileKey = this.get(fileKey);
+    if (value.hostKey !== undefined && !validHostKey(value.hostKey)) throw new Error('invalid_input');
+    if (!officialHost && registeredFileKey && !constantTimeEqual(registeredFileKey, value.hostKey)) {
+      return Response.json({error: 'forbidden'}, {status: 403});
+    }
     const sessions = validateRelayEnvelope({type: 'sessions', items: value.sessions}).items;
     const events = value.events.map(event => validateRelayEnvelope({type: 'event', event}).event);
     if (officialHost && (sessions.some(item => item.id !== 'main') || events.some(event => event.sessionId !== 'main'))) {
@@ -396,6 +481,7 @@ export class WorkspaceDO extends DurableObject {
     let commands;
     this.ctx.storage.transactionSync(() => {
       if (officialHost) this.ctx.storage.sql.exec('INSERT OR IGNORE INTO official_hosts VALUES(?)', officialHost);
+      else if (value.hostKey && !registeredFileKey) this.put(fileKey, value.hostKey);
       this.ctx.storage.sql.exec(`INSERT INTO relay_hosts(host_id,seen_at) VALUES(?,?)
         ON CONFLICT(host_id) DO UPDATE SET seen_at=excluded.seen_at`, value.hostId, syncTime);
       for (const item of sessions) {
@@ -420,8 +506,28 @@ export class WorkspaceDO extends DurableObject {
         const key = `${value.hostId}:${event.sessionId}:${event.seq}`;
         if (this.ctx.storage.sql.exec('SELECT 1 FROM event_keys WHERE id=?', key).toArray().length) continue;
         this.ctx.storage.sql.exec('INSERT INTO event_keys VALUES(?)', key);
-        if (event.kind === 'user' && validId(event.clientMsgId) && this.ctx.storage.sql.exec('SELECT 1 FROM messages WHERE client_msg_id=?', event.clientMsgId).toArray().length) continue;
-        const publicEvent = event.sessionId === 'main' ? {...event, hostId: value.hostId} : event;
+        if (event.kind === 'user' && validId(event.clientMsgId) && this.ctx.storage.sql.exec(
+          'SELECT 1 FROM messages WHERE session_id=? AND client_msg_id=?', event.sessionId, event.clientMsgId).toArray().length) {
+          // The chat bubble already exists. Keep the host's run ID so clients can
+          // show progress and stop the run before the first model token arrives.
+          const start = {kind: 'start', sessionId: event.sessionId, seq: event.seq, runId: event.runId,
+            hostId: value.hostId, clientMsgId: event.clientMsgId, hasFiles: Boolean(event.attachments?.length),
+            ...(event.status === 'queued' && {status: 'queued'})};
+          rows.push(this.insertMessage(event.sessionId, 'assistant', 'runtime', {event: start}));
+          continue;
+        }
+        const publicEvent = event.sessionId === 'main' ? {...event, hostId: value.hostId} : {...event};
+        if (event.kind === 'file') {
+          const files = this.files.resolve([event.attachment?.id], event.sessionId, value.hostId, 'relay');
+          publicEvent.attachment = files[0];
+          this.files.publish(files, syncTime);
+          workspaceChanged = true;
+        } else if (event.kind === 'user' && event.attachments !== undefined) {
+          if (!Array.isArray(event.attachments)) throw new Error('invalid_attachment');
+          publicEvent.attachments = this.files.resolve(event.attachments.map(item => item?.id), event.sessionId, value.hostId);
+          this.files.publish(publicEvent.attachments, syncTime);
+          workspaceChanged = true;
+        }
         const row = this.insertMessage(event.sessionId, event.kind === 'user' ? 'user' : 'assistant', 'runtime', {event: publicEvent});
         rows.push(row);
         this.ctx.storage.sql.exec('UPDATE sessions SET updated_at=? WHERE id=?', Date.now(), event.sessionId);
@@ -449,6 +555,8 @@ export class WorkspaceDO extends DurableObject {
       if (value.workspace) {
         if (!value.workspace.feed || !Array.isArray(value.workspace.feed.editions) || !Array.isArray(value.workspace.ideas) ||
             !Array.isArray(value.workspace.resources) || value.workspace.goals !== undefined && !Array.isArray(value.workspace.goals)) throw new Error('invalid_input');
+        if (value.workspace.feed.editions.length > 100) throw new Error('invalid_feed');
+        for (const edition of value.workspace.feed.editions) validateFeedEdition(edition);
         const key = 'workspace_host:' + value.hostId;
         if (JSON.stringify(value.workspace) !== JSON.stringify(this.get(key))) {
           this.put(key, value.workspace);
@@ -485,7 +593,7 @@ export class WorkspaceDO extends DurableObject {
     const presence = value => JSON.stringify([value.defaultHostId, value.hosts.map(({id, kind, online}) => [id, kind, online])]);
     if (presence(hosts) !== presence(previousHosts)) this.broadcast({type: 'hosts', ...hosts});
     if (workspaceChanged) this.broadcast({type: 'workspace'});
-    return Response.json({commands: commands.map(row => ({id: row.id, sessionId: row.session_id, kind: row.kind,
+    return Response.json({attachmentStorage: Boolean(this.files.bucket), commands: commands.map(row => ({id: row.id, sessionId: row.session_id, kind: row.kind,
       ...JSON.parse(row.payload), ...((row.pinned_host || row.session_id === 'main') && {hostId: value.hostId})}))});
   }
 

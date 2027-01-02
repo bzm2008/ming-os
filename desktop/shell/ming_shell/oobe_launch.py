@@ -1,21 +1,4 @@
-# 职责：OOBE 的**拉起侧**全部 I/O（读 settings.json、定位 ming-oobe、spawn），
-#       零 gi / 零 GTK —— 因此可在 macOS / CI 上单测。
-# 契约：docs/design/ming-desktop-config-schema.md §1.15
-#         "`oobe.completed = false` 时，`ming-shell` 必须自动拉起 OOBE，
-#          且**禁止**用户关闭它（只能最小化）。"
-# 状态：M5 第 1 步 —— OOBE 本体已在 `desktop/oobe/`（1019 行），本模块只管"该不该拉、怎么拉"。
-# 负责人：ming-shell（桌面外壳）
-#
-# --- 为什么把这三个函数从 app_gtk.py 挪出来 ---
-# app_gtk.py 一开头就 `import gi`，在 macOS / CI 上根本 import 不了 ——
-# 判定"该不该拉 OOBE"是**纯 I/O + 纯逻辑**，不该被 GTK 绑死。
-# 挪出来之后 launch_oobe() 可以用假 spawn 单测，而真正无法单测的
-# 只剩 _attach_oobe() 那一行调用，这是最小的不可测面。
-#
-# --- 为什么"判定"在 shell_model.py，而"动作"在这里 ---
-# `should_launch_oobe(settings)` 是纯函数（给定 dict 返回 bool），放在
-# shell_model.py 与其它 §1.x 判定同处；本模块只做"读文件 / 找可执行 / spawn"。
-# 这样"从严判定"这条规则有独立单测，不会因为 I/O 失败路径被绕过。
+"""Read shell settings and start onboarding only after an installer attestation."""
 
 import json
 import os
@@ -40,7 +23,7 @@ def read_settings(path=None):
     """读 settings.json；任何失败都返回 `{}`（调用方按"键缺失"处理）。
 
     **不可抛**：OOBE 判定必须在"配置文件恰好坏掉"的机器上仍然能得出
-    **保守**结论（缺失 → 当作未完成 → 拉起引导）。抛异常会让 shell
+    保守结论。配置缺失无法证明这是一次全新安装。抛异常会让 shell
     在 do_startup 里崩掉，那比没有引导更糟。
     """
     target = path or settings_path()
@@ -50,6 +33,19 @@ def read_settings(path=None):
     except (OSError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}
+
+
+def fresh_install_pending(runner=None):
+    """An update never inherits the installer-only root receipt."""
+    try:
+        result = (runner or subprocess.run)(
+            ["/usr/libexec/ming-first-run", "pending"], timeout=2,
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        return result.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 def locate_oobe(package_dir=None):

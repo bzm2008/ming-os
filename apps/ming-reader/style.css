@@ -1,0 +1,45 @@
+window.ming-reader { color: #19372e; background: #f9fcfb; }
+.ming-reader headerbar { background: #f9fcfb; color: inherit; }
+.ming-reader .heading { font-size: 15px; font-weight: 650; }
+.ming-reader .identity { font-size: 30px; font-weight: 700; }
+.ming-reader .home {
+    background-image: linear-gradient(to bottom, #f9fcfb 8%, alpha(#eefbf4,.91) 44%, alpha(#cbf3e4,.13)), __TERRACE__;
+    background-position: center;
+    background-size: cover;
+}
+.ming-reader .welcome { padding: 28px 40px; margin-bottom: 64px; border-radius: 28px; background: alpha(#f9fffc,.87); }
+.ming-reader button.primary { border-radius: 11px; background: #087657; color: white; padding: 8px 22px; font-weight: 600; }
+.ming-reader button.primary:hover { background: #075e49; }
+.ming-reader button.primary:disabled { background: #d8ece4; color: #507469; opacity: 1; }
+.ming-reader .desk, .ming-reader .desk viewport { background: #e3ede9; }
+.ming-reader .muted { font-size: 13px; color: #536e64; }
+.ming-reader .search { padding: 5px 19px 13px; }
+.ming-reader .bottom { padding: 8px 18px; background: #f9fcfb; }
+.ming-reader progressbar trough, .ming-reader progressbar progress { min-height: 3px; border-radius: 0; }
+.ming-reader progressbar progress { background: #20ad86; }
+.ming-reader progressbar trough { background: #cfe3db; }
+.ming-reader entry { background: white; color: #143d31; border: 1px solid #c8ddd4; border-radius: 10px; }
+.ming-reader button.notes { padding: 4px 19px; border-radius: 11px; background: #e2f5ee; color: #11664d; }
+.ming-reader button.notes:checked { background: #087657; color: white; }
+.ming-reader .sidebar { padding: 14px; background: #f3f8f6; }
+.ming-reader .sidebar button.card { padding: 14px; margin: 2px; border-radius: 14px; background: #fff; color: inherit; }
+.ming-reader .sidebar button.card:hover, .ming-reader .sidebar button.current { background: #d8f4e8; }
+.ming-reader .tag { color: #13775b; font-size: 13px; font-weight: 650; }
+.ming-reader .excerpt { font-size: 14px; }
+.ming-reader .panel { padding: 14px 26px 22px; }
+.ming-reader textview, .ming-reader textview text { background: #fff; color: #182e26; }
+.ming-reader textview { font-size: 16px; border: 1px solid #cbdfd7; border-radius: 14px; }
+.ming-reader.night, .ming-reader.night .bottom, .ming-reader.night headerbar { background: #172924; color: #effbf6; }
+.ming-reader.night .home {
+    background-image: linear-gradient(to bottom, #172924 8%, alpha(#123f35,.88) 40%, alpha(#133b32,.45)), __TERRACE__;
+}
+.ming-reader.night .welcome { background: alpha(#172924,.9); }
+.ming-reader.night .muted { color: #bed9ce; }
+.ming-reader.night .desk, .ming-reader.night .desk viewport { background: #0e1d19; }
+.ming-reader.night .sidebar, .ming-reader.night entry, .ming-reader.night button.primary:disabled,
+.ming-reader.night textview, .ming-reader.night textview text { background: #223b34; color: #ecfff6; border-color: #426655; }
+.ming-reader.night .sidebar button.card { background: #28473f; }
+.ming-reader.night .sidebar button.card:hover, .ming-reader.night .sidebar button.current,
+.ming-reader.night button.notes:not(:checked) { background: #306050; color: #e2fff2; }
+.ming-reader.night .tag { color: #9be6ca; }
+.ming-reader.night progressbar trough { background: #335549; }

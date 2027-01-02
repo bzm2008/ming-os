@@ -27,6 +27,10 @@ npm install
 
 手机通道需要 Python 3.11+。完整桌面验收需要运行 Debian 13 / Ming OS 的普通用户会话、用户 D-Bus、Ming Sentinel 和 Electron 图形环境。使用小程序编辑器前运行 `npm --prefix app-editor install` 和 `npm --prefix app-editor run build`。
 
+## 桌面跨应用任务
+
+在 Ming OS 27 的铭荼顶栏点击「跨应用」，可预览文件查找、听岚本地歌曲和歌单操作。若蘅侧栏交付的网页选区也在此核对、整理并另存为 Papyrus 可编辑文档。离线提取无需登录。详见[跨应用任务流程和验收说明](../../tools/qa/workflow27/README.md)。
+
 ## Ming 助手
 
 在 Ming OS 的普通用户桌面会话中，从应用菜单打开「Ming 助手」（Ming Assistant），或在终端运行 `ming-assistant`。点击侧栏的「SCA 账户」，按窗口提示在浏览器完成设备授权。返回助手后，点击「新建对话」，输入消息并发送。账户和对话通过当前用户会话的 `os.ming.AI1` 服务访问。继续使用终端版时运行 `ming-agent`。

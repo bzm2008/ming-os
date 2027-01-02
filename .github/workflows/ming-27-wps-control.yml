@@ -1,0 +1,93 @@
+name: Ming 27 WPS control and ISO tool inventory
+on:
+  push:
+    branches: [codex/ming-os-27-release]
+    paths: ['tools/qa/wps27/control-request']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inventory:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 24
+    env:
+      CANDIDATE: f640d854197cc4c1ab5cd8e9d121a71ad9cdc8b0
+      DIGEST: e9b1399f12e319a573e76816d07607e9bc9f755df5f20dee40b481cc7ff62115
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Require a single fixed 09 request
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(id -u)" -ne 0
+          file=tools/qa/wps27/control-request
+          test -f "$file" && test ! -L "$file" && test "$(stat -c %s "$file")" -le 6 || exit 1
+          [[ "$(cat "$file")" =~ ^09-[1-9][0-9]?$ ]]
+          echo '29291443c7930de3f8bd796c6b0a1677f036384093c553a6a18194cb85272091  tools/qa/brands27/official.cjs' | sha256sum --check --status
+          python3 -IB -Werror -m unittest discover -s tests -p test_wps_control_probe27.py
+      - name: Verify exact candidate image job and receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          run=52659077655
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$CANDIDATE" '
+            .head_repository.full_name=="bzm2008/ming-os" and .head_sha==$sha and
+            .head_branch=="codex/ming-os-27-release" and .event=="push" and .path==".github/workflows/ming-27-iso.yml"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e '
+            any(.jobs[]; .name=="image" and .conclusion=="success")'
+          timeout 6m gh run download "$run" -n "ming27-release-$CANDIDATE" --dir "$RUNNER_TEMP/media"
+          cd "$RUNNER_TEMP/media"
+          for item in build.json profile.json audit.json ming-os-27.0.0-amd64.iso; do
+            test -f "$item" && test ! -L "$item" || exit 1
+          done
+          jq -e --arg sha "$CANDIDATE" --arg hash "$DIGEST" '
+            .source_commit==$sha and .iso_sha256==$hash and .iso_size==1873260544 and
+            .architecture=="amd64" and .version=="27.0.0" and .profile=="release-candidate" and
+            .release_eligible==true and .xiahai_included==false' build.json
+          jq -e '.ok == true and .rootfs.errors == []' audit.json
+          jq -e '.ship_authorized==false and .production_signed==false' profile.json
+          echo "$DIGEST  ming-os-27.0.0-amd64.iso" | sha256sum --check --status
+      - name: Obtain the fixed item using the reviewed official browser controls
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$RUNNER_TEMP"/{packet,workspace,web/node_modules/playwright-core}
+          curl --proto '=https' -fsS --retry 2 --max-time 60 https://registry.npmjs.org/playwright-core/-/playwright-core-1.55.0.tgz > "$RUNNER_TEMP/core.tgz"
+          test "$(openssl dgst -sha512 -binary "$RUNNER_TEMP/core.tgz" | openssl base64 -A)" = 'GvZs4vU3U5ro2nZpeiwyb0zuFaqb9sUiAJuyrWpcGouD8y9/HLgGbNRjIph7zU9D3hnPaisMl9zG9CgFi/biIg=='
+          tar -xzf "$RUNNER_TEMP/core.tgz" --strip-components=1 -C "$RUNNER_TEMP/web/node_modules/playwright-core"
+          timeout -k 5s 5m env -i HOME="$RUNNER_TEMP/web" PATH=/usr/bin:/bin LANG=C.UTF-8 \
+            NODE_PATH="$RUNNER_TEMP/web/node_modules" RUNNER_TEMP="$RUNNER_TEMP" RUNNER_ENVIRONMENT=github-hosted \
+            "$(command -v node)" tools/qa/brands27/official.cjs "$RUNNER_TEMP/packet/official.deb" >/dev/null 2>&1
+          cd "$RUNNER_TEMP/packet"
+          test "$(stat -c %s official.deb)" = 574534378
+          echo '7b3b25acb55f66471981e2884990c235013feb097214e833815eb6cc19e988be  official.deb' | sha256sum --check --status
+      - name: Inspect in a networkless non-root Debian 13 container
+        run: |
+          set -euo pipefail
+          timeout -k 5s 4m docker build -t ming-wps-control - <<'DOCKER'
+          FROM debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f
+          RUN apt-get -o APT::Update::Error-Mode=any -o Acquire::Retries=2 update -qq && \
+              apt-get install --no-install-recommends -yqq python3 shfmt squashfs-tools xorriso
+          DOCKER
+          timeout -k 6s 6m docker run --rm --init --network none --read-only \
+            --security-opt=no-new-privileges --cap-drop=ALL --user "$(id -u):$(id -g)" \
+            --memory=1536m --cpus=2 --pids-limit=96 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m \
+            -v "$PWD/tools/qa/wps27/control_probe.py:/probe.py:ro" \
+            -v "$RUNNER_TEMP/media/ming-os-27.0.0-amd64.iso:/media/ming-os-27.0.0-amd64.iso:ro" \
+            -v "$RUNNER_TEMP/packet:/packet:ro" -v "$RUNNER_TEMP/workspace:/scratch:rw" \
+            ming-wps-control /usr/bin/python3 -IB /probe.py > "$RUNNER_TEMP/control.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming27-wps-control
+          path: ${{ runner.temp }}/control.json
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Discard transient publisher bytes
+        if: always()
+        run: rm -f -- "$RUNNER_TEMP/packet/official.deb"

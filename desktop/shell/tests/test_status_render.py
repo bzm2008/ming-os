@@ -23,6 +23,7 @@ import sys
 import tempfile
 import types
 import unittest
+from unittest.mock import Mock, patch
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _PKG_ROOT = os.path.dirname(_HERE)          # desktop/shell
@@ -523,6 +524,30 @@ class PowerMenuTest(unittest.TestCase):
             bar._confirm_ok_button.click()
             self.assertEqual(session.calls[-1], (method, "tok-%s" % key))
 
+    def test_native_power_waits_off_main_thread_and_dispatches_only_once(self):
+        bar = self.make_bar()
+        bar.refresh_status(battery=True, session=True)
+        bar.collector.session = collect_mod.NativeSessionClient()
+        bar.collector.dispatch = Mock(return_value=(False, "请求被拒绝"))
+        with patch.object(self.panel_mod.threading, "Thread") as worker, \
+                patch.object(self.panel_mod.GLib, "idle_add", create=True) as idle:
+            bar._menu_buttons["reboot"].click()
+            worker.assert_not_called()
+            bar._confirm_ok_button.click()
+            bar._confirm_ok_button.click()
+            bar._menu_buttons["shutdown"].click()
+            worker.return_value.start.assert_called_once_with()
+            self.assertFalse(bar._menu_box.sensitive)
+            bar.collector.dispatch.assert_not_called()
+            params = worker.call_args.kwargs
+            params["target"](*params["args"])
+            bar.collector.dispatch.assert_called_once_with("reboot")
+            self.assertFalse(bar._menu_box.sensitive)
+            callback, *args = idle.call_args.args
+            self.assertFalse(callback(*args))
+            self.assertTrue(bar._menu_box.sensitive)
+            self.assertEqual(bar._reason_label.text, "请求被拒绝")
+
     def test_confirm_cancel_does_not_call(self):
         session = SpySession()
         bar = self.make_bar(FakeCollector(session=session))
@@ -670,6 +695,22 @@ class ShowDesktopCapabilityTest(unittest.TestCase):
         app = self.app_gtk.ShellApplication()
         app._state.wm_showing_desktop = False
         self.assertFalse(app.apply_show_desktop())
+
+    def test_media_keys_reuse_readback_only_in_an_open_center(self):
+        app = self.app_gtk.ShellApplication()
+        app._dock, app._osd = Mock(), Mock()
+        status = app._dock.status
+        status.center.get_visible.return_value = False
+        result = dict(ok=True, level=62, label="内屏", target="display", muted=False)
+        app._show_control("brightness", result)
+        status._apply_reading.assert_not_called()
+        status.center.get_visible.return_value = True
+        app._show_control("brightness", result)
+        status._apply_reading.assert_called_once_with("brightness", result)
+        app._osd.show.assert_called_with("brightness", 62, device="内屏")
+        app._dock = None
+        app._show_control("volume", dict(result, label="耳机", target="headset"))
+        app._osd.show.assert_called_with("volume", 62, device="耳机")
 
     def test_apply_show_desktop_sends_explicit_target_state(self):
         """切换 = 读当前状态 → 发**显式**目标值（0/1，不是取反）。"""

@@ -1,9 +1,12 @@
-import { conversationRows, executionSteps, activeRun } from './conversation-state.mjs';
+import { insertRecord, conversationRows, createConversationView, conversationPet } from './conversation-state.mjs';
 import { mountPet } from './pet.mjs';
 import { clientErrorMessage } from './error-utils.mjs';
-import { normalizeHosts, hostLabel, routingSummary, hostsFailure, verifiedDesktopRelease, desktopHosts, cloudHostPlaceholder,
-  defaultModelId } from './hosts-state.mjs';
+import { matchNestedCorners } from './nested-corners.mjs';
+import { normalizeHosts, hostLabel, routingSummary, hostsFailure, verifiedDesktopRelease, desktopHosts, cloudHostPlaceholder } from './hosts-state.mjs';
 
+matchNestedCorners(document.documentElement, '.composer, .settings, .pet-card, .connection-card, .feed-preferences, .feed-unit, .collection-card, .starter-example, .goal-proposal, .goal-steps, .archive-dialog, .file-card');
+
+const chatView = createConversationView();
 const MAIN_SESSION_ID = 'main';
 const MAIN_SESSION_TITLE = '与铭荼的对话';
 const $ = id => document.getElementById(id);
@@ -13,8 +16,8 @@ const shell = $('shell');
 const pet = mountPet($('pet-slot'), {onLocate: ({taskId}) => {
   const target = [...document.querySelectorAll('.event')].find(item => item.dataset.taskId === taskId);
   target?.scrollIntoView({block: 'nearest', behavior: scrollBehavior()});
-}});
-const pageLabels = {chat: MAIN_SESSION_TITLE, feed: '动态', ideas: '点子', goals: '目标', resources: '资源库'};
+}, onOpenInspector: () => setInspector(true)});
+const pageLabels = {chat: MAIN_SESSION_TITLE, feed: '资讯', ideas: '点子', goals: '目标', resources: '资源库'};
 const scaOrigin = 'https://sca-hub.cn';
 const deviceEndpoint = scaOrigin + '/api/ming-agent/auth/device';
 const modelEndpoint = scaOrigin + '/api/dev-api/software-auto/v1';
@@ -26,6 +29,8 @@ let knownSessions = [{id: MAIN_SESSION_ID, title: MAIN_SESSION_TITLE}];
 let activeSession = MAIN_SESSION_ID;
 let messagesBySession = {};
 let seqBySession = {};
+// Only completed HTTP pages are safe resume points. Live events can skip a gap.
+let historyCursors = {};
 let outbox = {};
 let workspace = {};
 let page = 'chat';
@@ -49,9 +54,29 @@ let notice = '';
 let creating = false;
 let currentWorkspaceActionId;
 let speech;
+let pendingAttachments = [];
+let sendingFiles;
+const previews = new Map();
+const visibleImages = new IntersectionObserver(entries => {
+  for (const entry of entries) {
+    if (!entry.isIntersecting) continue;
+    visibleImages.unobserve(entry.target);
+    entry.target.loadThumbnail();
+  }
+}, {rootMargin: '160px'});
 let accountMetadata;
 let accountRequest;
-let selectedModel = 'auto';
+const modelRoles = [['main', '主模型', '按任务难度选择'], ['child', '子代理', '由主模型分派'], ['grandchild', '孙代理', '由子代理分派']];
+const effortOptions = [['auto', 'Auto'], ['low', '低'], ['medium', '中'], ['high', '高']];
+function restorePolicy(saved = {}) {
+  return Object.fromEntries(modelRoles.map(([role]) => {
+    const row = saved.policy?.[role];
+    const model = row?.model ?? (role === 'main' && saved.selectedModel !== 'free' ? saved.selectedModel : undefined);
+    const effort = effortOptions.some(([id]) => id === row?.effort) ? row.effort : 'auto';
+    return [role, {model: typeof model === 'string' && model ? model : 'auto', effort}];
+  }));
+}
+let policy = restorePolicy();
 let archiveRequest;
 let archiveSession;
 let archiveCursor = 0;
@@ -59,6 +84,7 @@ let hostState = {state: 'unknown', defaultHostId: null, hosts: []};
 let hostRequest = 0;
 let hostSwitching = false;
 let updateChecking = false;
+let renderedPage;
 
 function readJson(key, fallback) {
   try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
@@ -82,27 +108,44 @@ function normalizeSessions(list) {
   return [mainSession, ...others];
 }
 function cacheKey() { return `ming.im.user.${encodeURIComponent(accountId)}`; }
+let persistTimer;
+function schedulePersist() {
+  persistTimer ??= setTimeout(persist, 400);
+}
 function persist() {
+  clearTimeout(persistTimer);
+  persistTimer = undefined;
   if (!accountId) return;
-  writeJson(cacheKey(), {sessions: knownSessions, activeSession: activeSession || MAIN_SESSION_ID, messages: messagesBySession, sequences: seqBySession, outbox, workspace, selectedModel});
+  writeJson(cacheKey(), {sessions: knownSessions, activeSession: activeSession || MAIN_SESSION_ID, messages: messagesBySession, sequences: seqBySession, historyCursors, outbox, workspace, policy});
 }
 function restoreAccount(id) {
   if (accountId === id) return;
   if (accountId) {
+    persist();
     cancelSpeech();
+    sendingFiles?.abort();
+    clearFilePreviews();
     $('archive-dialog').close();
     $('body').value = '';
   }
+  pendingAttachments = [];
+  renderAttachments();
   accountEpoch++;
   accountId = id;
+  librarySearch = '';
+  libraryFilter = feedFilter = 'all';
+  topicExpanded = undefined;
+  topicDraft = undefined;
+  $('page-view').replaceChildren();
   const saved = readJson(cacheKey(), {});
   knownSessions = normalizeSessions(saved.sessions);
   activeSession = MAIN_SESSION_ID;
   messagesBySession = saved.messages && typeof saved.messages === 'object' ? saved.messages : {};
   seqBySession = saved.sequences && typeof saved.sequences === 'object' ? saved.sequences : {};
+  historyCursors = saved.historyCursors && typeof saved.historyCursors === 'object' ? saved.historyCursors : {};
   outbox = saved.outbox && typeof saved.outbox === 'object' ? saved.outbox : {};
   workspace = saved.workspace && typeof saved.workspace === 'object' ? saved.workspace : {};
-  if (typeof saved.selectedModel === 'string' && saved.selectedModel) selectedModel = saved.selectedModel;
+  policy = restorePolicy(saved);
   notice = '';
   currentWorkspaceActionId = undefined;
   hostState = {state: 'unknown', defaultHostId: null, hosts: []};
@@ -131,13 +174,14 @@ function formatTime(value, date = false) {
 }
 function setConnectionState(text, online = false) {
   $('connection-label').textContent = text;
+  $('connection-toggle').setAttribute('aria-label', `SCA 账户，${text}`);
   $('connection-dot').dataset.online = String(online);
   $('view-state').textContent = text;
   $('connection-card').replaceChildren(
     node('strong', '', text),
     node('p', '', online
       ? routingSummary(hostState).text
-      : '登录 SCA 账户后自动连接跨端主对话 main。')
+      : '登录 SCA 账户后自动连接主对话。')
   );
   updateComposer();
 }
@@ -295,33 +339,55 @@ async function checkUpdate({showDownloads = false} = {}) {
   }
 }
 
-function populateModelSelect(picker, models) {
-  if (!picker) return;
-  picker.replaceChildren(...models.map(model => {
-    const option = node('option', '', model.name + (model.available === false ? ' · 暂不可用' : ''));
-    option.value = model.id;
-    option.disabled = model.available === false;
-    return option;
+function drawModels() {
+  const catalog = accountMetadata?.models ?? [];
+  const models = [{id: 'auto', name: accountMetadata?.mode === 'free' ? 'Free（默认）' : 'Auto'}, ...catalog.filter(item => item.id !== 'auto')];
+  const summary = () => {
+    $('model-summary').textContent = models.find(item => item.id === policy.main.model)?.name ?? policy.main.model;
+  };
+  summary();
+  $('model-roles').replaceChildren(...modelRoles.map(([role, name, hint]) => {
+    const row = node('section', 'model-role');
+    row.append(node('strong', '', name), node('small', '', hint));
+    const model = node('select');
+    const effort = node('select');
+    const choices = models.slice();
+    if (!choices.some(item => item.id === policy[role].model)) {
+      choices.push({id: policy[role].model, name: policy[role].model, available: false});
+    }
+    for (const item of choices) {
+      const option = new Option(item.name + (item.available === false ? ' · 暂不可用' : ''), item.id);
+      option.disabled = item.available === false;
+      model.add(option);
+    }
+    for (const [id, text] of effortOptions) effort.add(new Option(text, id));
+    for (const [control, key, label] of [[model, 'model', '模型'], [effort, 'effort', '思考强度']]) {
+      control.value = policy[role][key];
+      control.setAttribute('aria-label', name + ' · ' + label);
+      control.addEventListener('change', () => {
+        policy[role][key] = control.value;
+        summary();
+        persist();
+      });
+      const field = node('label', '', label);
+      field.append(control);
+      row.append(field);
+    }
+    return row;
   }));
-  picker.value = selectedModel;
-  picker.disabled = !scaToken || !accountId;
 }
 
 function drawAccount(status = '') {
   const loggedIn = Boolean(scaToken && accountId);
+  $('welcome-login').hidden = loggedIn;
   $('account-summary').hidden = !loggedIn;
-  $('model-menu').hidden = false;
   $('account-status').hidden = !status;
   $('account-status').textContent = status;
   if (loggedIn) {
     $('settings').hidden = false;
     $('connection-toggle').setAttribute('aria-expanded', 'true');
   }
-  const models = accountMetadata?.models ?? [{id: 'auto', name: 'Auto'}];
-  const planKey = (accountMetadata?.usage?.plan ?? accountMetadata?.usage?.tier)?.key;
-  selectedModel = defaultModelId(models, selectedModel, planKey);
-  populateModelSelect($('model-select'), models);
-  populateModelSelect($('settings-model-select'), models);
+  if (loggedIn) drawModels();
   const usage = accountMetadata?.usage ?? {};
   const paid = usage.mode === 'paid';
   const quota = usage.quota ?? usage;
@@ -418,7 +484,8 @@ async function refreshAccount() {
     const models = catalog.data.slice(0, 100).filter(model => typeof model?.id === 'string' && model.id.length <= 256)
       .map(model => ({id: model.id, name: String(model.display_name || model.id).slice(0, 256), available: model.available !== false}));
     if (!models.length) models.push({id: 'auto', name: 'Auto'});
-    accountMetadata = {models, usage};
+    const mode = usage.mode ?? catalog.software_auto?.mode ?? usage.tier?.key ?? usage.plan?.key;
+    accountMetadata = {models, usage, mode};
     drawAccount();
   } catch {
     if (active()) drawAccount(accountMetadata ? '刷新失败，当前显示上次读取的结果。' : '主站套餐与模型暂时无法读取。');
@@ -430,22 +497,283 @@ async function refreshAccount() {
   }
 }
 function setPetState(phase, status, caption, event = {}) {
-  pet.update({phase, statusText: status, taskKind: event.taskKind, toolName: event.toolName || event.title, taskId: event.taskId || event.runId});
+  pet.update({phase, statusText: status, taskKind: event.taskKind, toolName: event.toolName, taskId: event.taskId || event.runId});
   $('pet-caption').textContent = caption;
+  syncPetDock();
 }
 function connected() { return socket?.readyState === WebSocket.OPEN; }
 function updateComposer() {
   const session = activeSession || MAIN_SESSION_ID;
   const hostUnavailable = knownSessions.find(item => item.id === session)?.hostAvailable === false ||
     session === MAIN_SESSION_ID && hostState.state === 'ok' && !routingSummary(hostState).canSend;
-  $('send-button').disabled = !$('body').value.trim() || !scaToken || !accountId || !session || hostUnavailable;
-  $('stop-button').hidden = !activeRun(sessionMessages(session)) && !pendingMessages(session).length;
+  const hasFiles = pendingAttachments.length > 0;
+  $('send-button').disabled = (!$('body').value.trim() && !hasFiles) || !scaToken || !accountId || !session ||
+    Boolean(sendingFiles) || hostUnavailable && !hasFiles;
+  $('attachment-button').disabled = !scaToken || !accountId || Boolean(sendingFiles);
+  $('stop-button').hidden = !chatView(sessionMessages(session)).active && !pendingMessages(session).length;
   const mic = $('mic-button');
   const recording = speech?.recorder?.state === 'recording';
   mic.disabled = !scaToken || !session || Boolean(speech && !recording);
   mic.setAttribute('aria-pressed', String(recording));
   mic.setAttribute('aria-label', recording ? '结束录音' : '开始语音输入');
-  mic.textContent = recording ? '■' : '🎙';
+}
+
+function renderAttachments() {
+  const list = $('attachment-list');
+  list.replaceChildren();
+  list.hidden = pendingAttachments.length === 0;
+  pendingAttachments.forEach((attachment, index) => {
+    const chip = node('span', 'attachment-chip', attachment.name);
+    const remove = button('×', () => {
+      pendingAttachments.splice(index, 1);
+      renderAttachments();
+      updateComposer();
+    });
+    remove.disabled = Boolean(sendingFiles);
+    remove.setAttribute('aria-label', `移除附件 ${attachment.name}`);
+    chip.append(remove);
+    list.append(chip);
+  });
+}
+
+function addAttachments(files) {
+  const selected = [...files];
+  if (pendingAttachments.length + selected.length > 5 || selected.some(file => file.size < 1 || file.size > 50 * 1024 * 1024)) {
+    setNotice('附件最多 5 个，单个文件最大 50 MB，空文件无法发送。', true);
+    return;
+  }
+  pendingAttachments.push(...selected.map(file => ({
+    id: crypto.randomUUID(), file, size: file.size,
+    name: file.name.replace(/[\\/:*?"<>|\x00-\x1f\x7f]/gu, '_').slice(0, 178)
+      .replace(/^[. ]+|[. ]+$/gu, '') || '附件',
+  })));
+  renderAttachments();
+  updateComposer();
+}
+
+async function submitComposer() {
+  const composer = $('body');
+  const initialText = composer.value;
+  const body = initialText.trim() || '请查看附件。';
+  const sessionId = activeSession;
+  const epoch = accountEpoch;
+  const draft = pendingAttachments;
+  const selection = structuredClone(policy);
+  if (accountMetadata?.mode === 'free') {
+    for (const row of Object.values(selection)) if (row.model === 'auto') row.model = 'free';
+  }
+  const abort = new AbortController();
+  const current = () => epoch === accountEpoch && sessionId === activeSession && !abort.signal.aborted;
+  if (draft.length) {
+    sendingFiles = abort;
+    renderAttachments();
+    updateComposer();
+    setNotice('正在上传附件…');
+  }
+  try {
+    const attachments = [];
+    for (const entry of draft) {
+      if (!entry.file) { attachments.push(entry); continue; }
+      const response = await fileRequest(attachmentPath(entry.id, sessionId), {
+        method: 'POST', body: entry.file, signal: abort.signal, headers: {
+          'Content-Type': entry.file.type || 'application/octet-stream',
+          'X-Ming-Filename': encodeURIComponent(entry.name), 'X-Ming-File-Size': String(entry.size),
+        },
+      });
+      const uploaded = await response.json();
+      if (uploaded.id !== entry.id || uploaded.size !== entry.size) throw new Error('附件上传回执无效，请重试。');
+      attachments.push(uploaded);
+    }
+    if (!current()) return;
+    const clientId = crypto.randomUUID();
+    liveRows.add(clientId);
+    pendingMessages(sessionId).push({client_msg_id: clientId, body, attachments,
+      model_id: selection.main.model, model_policy: selection, created_at: Date.now()});
+    persist();
+    sendPending();
+    renderMessages();
+    if (!chatView(sessionMessages()).active) {
+      setPetState(relayOnline ? 'acknowledged' : 'offline', relayOnline ? '已发送，等待主机接收' : '等待运行主机', '消息已经保留在当前会话中。');
+    }
+    if (composer.value === initialText) composer.value = '';
+    pendingAttachments = [];
+    if (draft.length) setNotice(relayOnline ? '' : '附件已上传，等待运行主机连接。');
+  } catch (error) {
+    if (current()) setNotice(error.message || '附件未发出，请重试。', true);
+  } finally {
+    if (sendingFiles === abort) sendingFiles = undefined;
+    renderAttachments();
+    updateComposer();
+  }
+}
+
+function attachmentPath(id, sessionId, hostId) {
+  const query = new URLSearchParams({session_id: sessionId});
+  if (hostId) query.set('host_id', hostId);
+  return `/api/files/${encodeURIComponent(id)}?${query}`;
+}
+
+async function fileRequest(path, init = {}) {
+  const epoch = accountEpoch;
+  const target = await ensureHubTicket();
+  if (epoch !== accountEpoch) throw new Error('账户已切换。');
+  const response = await fetch(new URL(path, target.endpoint), {
+    ...init, headers: {Authorization: `Bearer ${target.token}`, ...init.headers}, cache: 'no-store', redirect: 'error',
+    signal: AbortSignal.any([AbortSignal.timeout(120_000), ...(init.signal ? [init.signal] : [])]),
+  });
+  if (epoch !== accountEpoch) {
+    await response.body?.cancel();
+    throw new Error('账户已切换。');
+  }
+  if (!response.ok) {
+    if (response.status === 401) hubTokenExpiresAt = 0;
+    const value = await response.json().catch(() => ({}));
+    throw new Error(value.message || '暂时无法访问附件，请稍后重试。');
+  }
+  return response;
+}
+
+async function downloadAttachment(file, sessionId, signal) {
+  const epoch = accountEpoch;
+  const response = await fileRequest(attachmentPath(file.id, sessionId, file.hostId), {signal});
+  const blob = await response.blob();
+  if (epoch !== accountEpoch) throw new Error('账户已切换。');
+  if (blob.size !== file.size) throw new Error('附件下载不完整，请重试。');
+  return blob;
+}
+
+function clearFilePreviews() {
+  $('file-dialog').close();
+  releaseFileDialog();
+  visibleImages.disconnect();
+  for (const preview of previews.values()) {
+    preview.abort.abort();
+    if (preview.url) URL.revokeObjectURL(preview.url);
+  }
+  previews.clear();
+}
+
+async function loadThumbnail(image, file, sessionId) {
+  if (!image.isConnected || !accountId || file.size > 5 * 1024 * 1024) return;
+  const key = `${sessionId}:${file.id}`;
+  let cached = previews.get(key);
+  if (!cached) {
+    const abort = new AbortController();
+    const entry = {abort};
+    entry.done = downloadAttachment(file, sessionId, abort.signal).then(blob => {
+      if (previews.get(key) === entry && blob.type === file.mimeType) entry.url = URL.createObjectURL(blob);
+    }).catch(() => {
+      if (previews.get(key) === entry) previews.delete(key);
+    });
+    previews.set(key, entry);
+    cached = entry;
+    if (previews.size > 12) {
+      const [oldKey, old] = previews.entries().next().value;
+      previews.delete(oldKey);
+      old.abort.abort();
+      if (old.url) URL.revokeObjectURL(old.url);
+    }
+  }
+  await cached.done;
+  if (image.isConnected && cached.url) {
+    image.src = cached.url;
+    image.hidden = false;
+  }
+}
+
+let filePreview;
+function releaseFileDialog() {
+  filePreview?.abort.abort();
+  if (filePreview?.url) URL.revokeObjectURL(filePreview.url);
+  filePreview = undefined;
+  $('file-preview').replaceChildren();
+  $('file-preview-download').removeAttribute('href');
+}
+
+async function openAttachment(file, sessionId, download = false) {
+  const epoch = accountEpoch;
+  const dialog = $('file-dialog');
+  const view = $('file-preview');
+  const link = $('file-preview-download');
+  const status = $('file-preview-status');
+  releaseFileDialog();
+  const current = {abort: new AbortController()};
+  filePreview = current;
+  $('file-title').textContent = file.name;
+  link.hidden = true;
+  status.textContent = '正在读取附件…';
+  if (!dialog.open) dialog.showModal();
+  try {
+    const blob = await downloadAttachment(file, sessionId, current.abort.signal);
+    if (filePreview !== current || epoch !== accountEpoch || !dialog.open) return;
+    current.url = URL.createObjectURL(blob);
+    link.href = current.url;
+    link.download = file.name;
+    link.hidden = false;
+    status.textContent = '';
+    if (download) { link.click(); return; }
+    if (previewableImage(file) && blob.type === file.mimeType) {
+      const image = node('img');
+      image.src = current.url;
+      image.alt = file.name;
+      view.append(image);
+    } else if (previewableVideo(file) && blob.type === file.mimeType) {
+      const video = node('video');
+      video.src = current.url;
+      video.controls = true;
+      video.playsInline = true;
+      video.preload = 'metadata';
+      video.addEventListener('error', () => { status.textContent = '此浏览器无法播放该视频，可以下载原文件。'; });
+      view.append(video);
+    } else if (file.mimeType === 'application/pdf' && blob.type === 'application/pdf' &&
+        navigator.pdfViewerEnabled && (await blob.slice(0, 5).text()) === '%PDF-') {
+      if (filePreview !== current || epoch !== accountEpoch || !dialog.open) return;
+      const pdf = node('iframe');
+      pdf.src = current.url;
+      pdf.title = file.name;
+      view.append(pdf);
+    } else {
+      status.textContent = '可以下载后使用设备上的应用打开。';
+    }
+  } catch (error) {
+    if (filePreview === current && epoch === accountEpoch && dialog.open) status.textContent = error.message || '附件读取失败。';
+  }
+}
+
+const previewableImage = file => ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif'].includes(file.mimeType);
+const previewableVideo = file => ['video/mp4', 'video/webm', 'video/quicktime'].includes(file.mimeType);
+
+function attachmentCard(file, sessionId, showLibrary = true) {
+  const card = node('div', 'file-card');
+  const media = previewableImage(file) || previewableVideo(file) || file.mimeType === 'application/pdf';
+  const label = node('div', 'file-label');
+  const size = file.size >= 1024 * 1024 ? (file.size / (1024 * 1024)).toFixed(1) + ' MB' :
+    file.size >= 1024 ? (file.size / 1024).toFixed(1) + ' KB' : file.size + ' B';
+  label.append(node('strong', '', file.name), node('span', 'page-caption', size));
+  const actions = node('div', 'file-actions');
+  if (previewableImage(file) && file.size <= 5 * 1024 * 1024) {
+    const image = node('img', 'file-thumbnail');
+    image.alt = '';
+    image.hidden = true;
+    const thumbnail = button('', () => void openAttachment(file, sessionId), 'file-thumbnail-button');
+    thumbnail.setAttribute('aria-label', `预览 ${file.name}`);
+    thumbnail.append(image);
+    thumbnail.loadThumbnail = () => void loadThumbnail(image, file, sessionId);
+    visibleImages.observe(thumbnail);
+    actions.append(thumbnail);
+  }
+  if (media) actions.append(button(previewableVideo(file) ? '播放' : '预览', () => void openAttachment(file, sessionId)));
+  actions.append(button('下载', () => void openAttachment(file, sessionId, true)));
+  if (showLibrary) actions.append(button('在资源库查看', async () => {
+    librarySearch = '';
+    libraryFilter = 'all';
+    page = 'resources';
+    renderPage();
+    await refreshWorkspace();
+    if (page === 'resources') document.getElementById('resource-' + file.id)?.scrollIntoView({block: 'center'});
+  }));
+  card.append(label, actions);
+  return card;
 }
 
 function stopSpeechTracks(recording) {
@@ -564,7 +892,7 @@ async function exchangeScaToken() {
       $('connection-toggle').setAttribute('aria-expanded', 'true');
       $('login-note').textContent = 'SCA 登录已过期，请重新登录。';
       accountMetadata = undefined;
-      selectedModel = 'auto';
+      policy = restorePolicy();
       drawAccount();
       throw new Error('SCA 登录已过期，请重新登录。');
     }
@@ -583,7 +911,7 @@ async function exchangeScaToken() {
   $('logout').hidden = false;
   $('settings').hidden = false;
   $('connection-toggle').setAttribute('aria-expanded', 'true');
-  $('login-note').textContent = value.user?.username ? `已登录 ${value.user.username} · 共用主对话 main` : '已登录 SCA 账户 · 共用主对话 main';
+  $('login-note').textContent = value.user?.username ? `已登录 ${value.user.username} · 共用主对话` : '已登录 SCA 账户 · 共用主对话';
   drawAccount();
   void refreshAccount();
 }
@@ -653,7 +981,7 @@ async function startDeviceLogin() {
     $('login-code').textContent = value.userCode || '';
     $('login-pending').hidden = false;
     $('login').hidden = true;
-    $('login-note').textContent = '授权完成后会自动连接主对话 main。';
+    $('login-note').textContent = '授权完成后会自动连接主对话。';
     loginPollTimer = setTimeout(pollDeviceLogin, Math.max(1, value.interval || 3) * 1000);
   } catch (error) {
     const msg = clientErrorMessage(error, '暂时无法开始 SCA 授权，请稍后重试。');
@@ -717,41 +1045,127 @@ async function loadArchive(sessionId, cursor = 0) {
     if (active()) search.disabled = more.disabled = false;
   }
 }
+// Scope reusable elements to the active identity and session, including callbacks.
+let renderedRecords;
+const historyPageSize = 120;
+let historyLimit = historyPageSize;
+const liveRows = new Set();
+const earlier = button('加载更早的消息', () => {
+  const anchor = $('messages').firstElementChild;
+  const top = anchor?.getBoundingClientRect().top;
+  historyLimit += historyPageSize;
+  renderMessages();
+  if (anchor?.isConnected) $('chat-view').scrollTop += anchor.getBoundingClientRect().top - top;
+}, 'history-earlier');
+$('messages').before(earlier);
+let messageNodes = new Map();
 function renderMessages() {
   const target = $('messages');
   const viewport = $('chat-view');
-  const follow = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 120;
-  target.replaceChildren();
   const records = sessionMessages();
-  const rows = conversationRows(records, pendingMessages());
-  const running = activeRun(records);
-  $('welcome').hidden = rows.length > 0;
-  for (const item of rows) {
-    const article = node('article', 'message');
-    article.dataset.sender = item.role;
-    const avatar = item.role === 'user' ? node('span', 'message-avatar', '我') : node('img', 'message-avatar');
-    if (item.role !== 'user') { avatar.src = '/assets/ming-tea-idle.webp'; avatar.alt = '铭荼'; }
-    const main = node('div', 'message-main');
-    const meta = node('div', 'message-meta');
-    meta.append(node('strong', '', item.role === 'user' ? '我' : '铭荼'));
-    const timeText = formatTime(item.at);
-    if (timeText) meta.append(node('time', '', timeText));
-    if (item.pending) meta.append(node('span', 'message-delivery', connected() ? '正在发送…' : '等待连接后发送'));
-    if (item.messageId && accountId && item.runId !== running) {
-      meta.append(button('存入资源库', () => void workspaceAction('resource.save', {sessionId: activeSession, messageId: item.messageId}), 'message-action'));
-    }
-    main.append(meta, node('div', 'message-body', item.text));
-    article.append(avatar, main);
-    target.append(article);
+  const switched = records !== renderedRecords;
+  const follow = switched || !target.childElementCount || viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 120;
+  if (switched) {
+    historyLimit = historyPageSize;
+    liveRows.clear();
+    renderedRecords = records;
+    visibleImages.disconnect();
+    target.replaceChildren();
+    messageNodes.clear();
   }
+  const {rows, hasEarlier, active: running} = chatView(records, pendingMessages(), historyLimit);
+  earlier.hidden = !hasEarlier;
+  $('welcome').hidden = rows.length > 0;
+  const next = new Map();
+  let cursor = target.firstElementChild;
+  for (const item of rows) {
+    const key = item.id;
+    const canSave = Boolean(item.messageId && accountId && item.runId !== running);
+    const delivery = item.pending ? (connected() ? '正在发送…' : '等待连接后发送') : '';
+    const goalStatus = item.goalProposal && workspace.goals?.find(goal => goal.id === item.goalProposal.id)?.status;
+    let entry = messageNodes.get(key);
+    if (!entry || entry.canSave !== canSave || entry.delivery !== delivery || entry.goalStatus !== goalStatus ||
+        entry.item.at !== item.at || entry.item.role !== item.role || entry.item.messageId !== item.messageId ||
+        entry.item.attachments?.length !== item.attachments?.length || Boolean(entry.item.text) !== Boolean(item.text)) {
+      const article = messageArticle(item, canSave, delivery);
+      if (!entry && liveRows.has(key) && !reducedMotion.matches && !document.hidden) {
+        article.classList.add('arriving');
+        article.addEventListener('animationend', () => article.classList.remove('arriving'), {once: true});
+      }
+      entry = {article, item, canSave, delivery, goalStatus};
+    } else {
+      messageNodes.delete(key);
+      if (item.text !== entry.item.text) {
+        entry.article.querySelector('.message-body').textContent = item.text;
+        entry.item = item;
+      }
+    }
+    if (entry.article === cursor) cursor = cursor.nextElementSibling;
+    else target.insertBefore(entry.article, cursor);
+    next.set(key, entry);
+  }
+  for (const {article} of messageNodes.values()) {
+    for (const image of article.querySelectorAll('.file-thumbnail-button')) visibleImages.unobserve(image);
+    article.remove();
+  }
+  messageNodes = next;
+  liveRows.clear();
   if (follow) viewport.scrollTop = viewport.scrollHeight;
   updateComposer();
 }
+function messageArticle(item, canSave, delivery) {
+  const article = node('article', 'message');
+  article.dataset.sender = item.role;
+  const avatar = item.role === 'user' ? node('span', 'message-avatar', '我') : node('img', 'message-avatar');
+  if (item.role !== 'user') { avatar.src = '/assets/ming-tea-idle.webp'; avatar.alt = '铭荼'; }
+  const main = node('div', 'message-main');
+  const meta = node('div', 'message-meta');
+  meta.append(node('strong', '', item.role === 'user' ? '我' : '铭荼'));
+  const timeText = formatTime(item.at);
+  if (timeText) meta.append(node('time', '', timeText));
+  if (delivery) meta.append(node('span', 'message-delivery', delivery));
+  if (canSave) {
+    meta.append(button('存入资源库', () => void workspaceAction('resource.save', {sessionId: activeSession, messageId: item.messageId}), 'message-action'));
+  }
+  main.append(meta);
+  if (item.text) main.append(node('div', 'message-body', item.text));
+  for (const file of item.attachments || []) main.append(attachmentCard(file, activeSession));
+  if (item.goalProposal) main.append(goalProposalCard(item.goalProposal));
+  article.append(avatar, main);
+  return article;
+}
+function goalProposalCard(proposal) {
+  const card = node('section', 'goal-proposal');
+  const current = workspace.goals?.find(goal => goal.id === proposal.id);
+  const status = current?.status || proposal.status;
+  card.append(node('span', 'collection-kind', '目标提案'), node('h3', '', proposal.title || '长期目标'),
+    node('p', '', proposal.condition || ''));
+  if (proposal.steps?.length) {
+    const steps = node('ol', 'goal-proposal-steps');
+    for (const step of proposal.steps) steps.append(node('li', '', step.title || step));
+    card.append(steps);
+  }
+  if (status === 'proposed') {
+    const actions = node('div', 'card-actions');
+    actions.append(button('确认并追踪', () => void workspaceAction('goal.confirm', {id: proposal.id})),
+      button('忽略提案', () => void workspaceAction('goal.dismiss', {id: proposal.id})));
+    card.append(actions);
+  } else card.append(node('p', 'page-caption', status === 'active' ? '已确认，正在追踪。' : '已忽略。'));
+  return card;
+}
 const statusLabels = {running: '进行中', queued: '排队中', completed: '已完成', failed: '失败', stopped: '已停止', waiting: '等待系统确认', allowed: '已允许', denied: '已拒绝', timeout: '已超时'};
+let renderedSteps;
+let receipt;
 function renderEvents() {
+  const view = chatView(sessionMessages());
+  const {steps} = view;
+  if (!relayOnline) setPetState('offline', '等待运行主机', '主机重新上线后可以继续处理。');
+  else if (!view.active && pendingMessages().length) setPetState('acknowledged', '等待主机接收', '消息已保留在当前会话');
+  else setPetState(...conversationPet(view, receipt?.session === activeSession ? receipt : null));
+  if (steps === renderedSteps) return;
+  renderedSteps = steps;
   const list = $('event-list');
   list.replaceChildren();
-  const steps = executionSteps(sessionMessages()).slice(-40).reverse();
   $('event-empty').hidden = steps.length > 0;
   for (const step of steps) {
     const row = node('div', 'event');
@@ -767,13 +1181,7 @@ function renderEvents() {
     row.append(node('i', 'event-mark'), content);
     list.append(row);
   }
-  const latest = steps[0];
-  if (latest) {
-    const phase = latest.kind === 'approval' && latest.status === 'waiting' ? 'waiting' :
-      latest.kind === 'approval' && ['allowed', 'denied'].includes(latest.status) ? 'acknowledged' :
-        latest.status === 'failed' ? 'failed' : latest.status === 'completed' ? 'completed' : latest.status === 'running' ? 'working' : 'idle';
-    setPetState(phase, statusLabels[latest.status] || '可以继续', latest.title || latest.toolName || (latest.kind === 'end' ? '本轮处理已结束' : '执行状态已同步'), latest);
-  } else setPetState('idle', '可以开始', '消息和任务状态会显示在这里');
+
 }
 function emptyState(parent, title, description) {
   const empty = node('section', 'empty-state');
@@ -783,7 +1191,7 @@ function emptyState(parent, title, description) {
 function contentHeader(parent, title, description) {
   parent.append(node('h2', 'page-title', title), node('p', 'page-caption', description));
 }
-const workspaceActionLabels = {'feed.prompt': '保存动态主题', 'feed.generate': '编写新版动态', 'feed.read': '记录已读', 'feed.react': '更新动态反馈',
+const workspaceActionLabels = {'feed.prompt': '保存资讯主题', 'feed.generate': '编写资讯版次', 'feed.read': '记录资讯已读', 'feed.react': '更新资讯反馈',
   'idea.accept': '接受点子', 'idea.dismiss': '移除点子', 'resource.pin': '更新资源置顶', 'resource.save': '保存资源'};
 function mergeWorkspaceActions(items) {
   const records = new Map((workspace.actions || []).map(item => [item.id, item]));
@@ -813,8 +1221,9 @@ async function workspaceAction(action, payload) {
     const result = await hubRequest('/api/workspace/action', {method: 'POST', body: JSON.stringify({action, payload, client_msg_id: id})});
     if (epoch !== accountEpoch) return;
     mergeWorkspaceActions([{id, action, status: 'queued', createdAt: Date.now(), ...result}]);
-    persist();
+    schedulePersist();
     if (page !== 'chat') renderPage();
+    else renderMessages();
     void refreshWorkspace();
   } catch (error) { if (epoch === accountEpoch) setNotice(`提交状态暂未确认，${clientErrorMessage(error)}`, true); }
 }
@@ -835,8 +1244,76 @@ function renderWorkspaceActions(parent) {
   }
   parent.append(section);
 }
-function renderFeed(parent) {
-  contentHeader(parent, '动态', '每一版都围绕你关心的主题编写，随时回来继续读。');
+let feedFilter = 'all';
+let libraryFilter = 'all';
+let librarySearch = '';
+let topicExpanded;
+let topicDraft;
+
+function workspaceDraft(text) {
+  const input = $('body');
+  input.value = [input.value, text].filter(Boolean).join('\n');
+  page = 'chat';
+  renderPage();
+  updateComposer();
+  input.focus();
+}
+
+function filterBar(options, selected, apply) {
+  const bar = node('div', 'reading-filters');
+  for (const [key, title] of options) {
+    const choice = button(title, () => {
+      apply(key);
+      renderPage();
+      $('page-view').querySelector('.reading-filters [aria-pressed=true]')?.focus({preventScroll: true});
+    });
+    choice.setAttribute('aria-pressed', String(key === selected));
+    bar.append(choice);
+  }
+  return bar;
+}
+
+function resourceKind(item) {
+  const mime = item.attachment?.mimeType || '';
+  if (mime.startsWith('image/')) return 'image';
+  if (mime.startsWith('video/')) return 'video';
+  if (item.attachment) return 'file';
+  const kind = item.type || item.kind;
+  return kind === 'space' ? 'app' : kind;
+}
+
+function resourceTools(parent, items) {
+  const search = node('input', 'library-search');
+  search.type = 'search';
+  search.placeholder = '搜索名称、文件名或摘要';
+  search.setAttribute('aria-label', '搜索资源库');
+  search.value = librarySearch;
+  const empty = node('p', 'page-caption', '没有匹配的资源，试试其他关键词或分类。');
+  const filter = () => {
+    librarySearch = search.value;
+    const query = librarySearch.trim().toLowerCase();
+    let count = 0;
+    parent.querySelectorAll('[data-collection="resources"]').forEach((card, i) => {
+      const item = items[i];
+      const matches = libraryFilter === 'all' || (libraryFilter === 'pinned' ? item.pinned : resourceKind(item) === libraryFilter);
+      card.hidden = !matches || ![item.title, item.name, item.attachment?.name, item.summary, item.description]
+        .some(value => (value || '').toLowerCase().includes(query));
+      if (!card.hidden) count++;
+    });
+    empty.hidden = count > 0;
+  };
+  search.addEventListener('input', filter);
+  parent.append(search, filterBar([['all', '全部'], ['pinned', '置顶'], ['app', '小程序'], ['file', '文件'],
+    ['image', '图片'], ['video', '视频'], ['result', '对话成果']], libraryFilter, key => { libraryFilter = key; }), empty);
+  return filter;
+}
+
+function renderFeed(parent, openUnits) {
+  contentHeader(parent, '资讯', '每一版都围绕你关心的主题编写，随时回来继续读。');
+  const guidance = node('details', 'feed-guidance');
+  guidance.id = 'feed-guidance';
+  guidance.append(node('summary', '', '资讯如何生成'), node('p', '', '告诉铭荼你关心的主题，桌面主机可按需检索并编写资讯版次。展开文章可阅读正文、查看来源并收藏。'));
+  guidance.dataset.unitId = 'guide';
   const feed = workspace.feed || {};
   const preferences = feed.preferences || {};
   const form = node('form', 'feed-preferences');
@@ -846,6 +1323,9 @@ function renderFeed(parent) {
   prompt.id = 'feed-prompt'; prompt.rows = 3; prompt.maxLength = 2000;
   prompt.placeholder = '例如，人工智能的新进展、家庭理财和周末值得尝试的事情';
   prompt.defaultValue = preferences.prompt || '';
+  if (topicDraft?.trim() === prompt.defaultValue) topicDraft = undefined;
+  if (topicDraft !== undefined) prompt.value = topicDraft;
+  prompt.addEventListener('input', () => { topicDraft = prompt.value; });
   const actions = node('div', 'card-actions');
   const save = button('保存主题', () => {});
   save.type = 'submit';
@@ -867,14 +1347,23 @@ function renderFeed(parent) {
     const theme = prompt.value.trim();
     if (theme) void workspaceAction('feed.prompt', {prompt: theme});
   });
-  parent.append(form);
-  renderWorkspaceActions(parent);
   const editions = feed.editions || [];
-  if (!editions.length) emptyState(parent, '开始你的第一份动态', '写下希望长期关注的主题，铭荼会为你编写内容版次。');
+  const settings = node('details', 'reading-topic');
+  settings.dataset.unitId = 'topic';
+  settings.open = topicExpanded ?? !editions.length;
+  settings.addEventListener('toggle', () => { if (settings.isConnected) topicExpanded = settings.open; });
+  settings.append(node('summary', '', generating ? '正在编写新版…' : '关注主题与生成设置'), form, guidance);
+  parent.append(settings);
+  const units = editions.flatMap(edition => edition.units || []);
+  if (units.length) parent.append(filterBar([['all', '全部 ' + units.length],
+    ['unread', '未读 ' + units.filter(unit => !unit.readAt).length],
+    ['saved', '收藏 ' + units.filter(unit => unit.saved).length]], feedFilter, key => { feedFilter = key; }));
+  let shown = 0;
+  if (!editions.length) emptyState(parent, '开始你的第一份资讯', '写下希望长期关注的主题，铭荼会为你编写内容版次。');
   for (const edition of editions) {
     const section = node('section', 'feed-edition');
     const heading = node('header', 'edition-heading');
-    heading.append(node('h3', '', edition.title || '新版动态'), node('time', '', formatTime(edition.createdAt, true)));
+    heading.append(node('h3', '', edition.title || '资讯版次'), node('time', '', formatTime(edition.createdAt, true)));
     section.append(heading);
     if (edition.status === 'writing') section.append(node('p', 'page-caption', '铭荼正在编写新版次，内容准备好后会显示在这里。'));
     if (edition.status === 'failed') {
@@ -882,6 +1371,10 @@ function renderFeed(parent) {
       section.append(button('重新编写', () => void workspaceAction('feed.generate', {})));
     }
     for (const unit of edition.units || []) {
+      const id = edition.id + ':' + unit.id;
+      if (feedFilter === 'saved' && !unit.saved) continue;
+      if (feedFilter === 'unread' && unit.readAt && !openUnits.has(id)) continue;
+      shown++;
       const card = node('article', 'feed-unit');
       card.dataset.read = String(Boolean(unit.readAt));
       const details = node('details');
@@ -889,6 +1382,21 @@ function renderFeed(parent) {
       const summary = node('summary');
       summary.append(node('h4', '', unit.title), node('p', '', unit.summary), node('span', 'unit-read-state', unit.readAt ? '已读' : '未读 · 展开阅读'));
       details.append(summary, node('div', 'feed-content', unit.content));
+      const sources = node('div', 'feed-sources');
+      for (const source of Array.isArray(unit.sources) ? unit.sources : []) {
+        let url;
+        try { url = new URL(source.url); } catch { continue; }
+        if (url.protocol !== 'https:' || url.username || url.password) continue;
+        const link = node('a', '', source.title || url.hostname);
+        link.href = url.href;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        sources.append(link);
+      }
+      if (sources.childElementCount) {
+        sources.prepend(node('span', 'feed-sources-label', '来源'));
+        details.append(sources);
+      }
       details.addEventListener('toggle', () => {
         if (details.dataset.restored) { delete details.dataset.restored; return; }
         if (details.open && !unit.readAt) {
@@ -899,20 +1407,30 @@ function renderFeed(parent) {
         }
       });
       const reactions = node('div', 'card-actions unit-reactions');
-      for (const emoji of ['👍', '❤️', '🤔', '👎']) {
-        const reaction = button(emoji, () => void workspaceAction('feed.react', {editionId: edition.id, unitId: unit.id, reaction: unit.reaction === emoji ? null : emoji}));
+      for (const [code, emoji] of [['like', '👍'], ['love', '❤️'], ['dislike', '👎']]) {
+        const reaction = button(emoji, () => void workspaceAction('feed.react', {editionId: edition.id, unitId: unit.id, reaction: unit.reaction === code ? null : code}));
+        reaction.addEventListener('click', () => {
+          if (!reducedMotion.matches) reaction.animate([{transform: 'scale(1)'}, {transform: 'scale(1.24) rotate(-8deg)'}, {transform: 'scale(1)'}], {duration: 260});
+        });
         reaction.setAttribute('aria-label', `对「${unit.title}」回应 ${emoji}`);
-        reaction.setAttribute('aria-pressed', String(unit.reaction === emoji));
+        reaction.setAttribute('aria-pressed', String(unit.reaction === code));
         reactions.append(reaction);
       }
       const saveUnit = button(unit.saved ? '已收藏' : '收藏', () => void workspaceAction('feed.react', {editionId: edition.id, unitId: unit.id, saved: !unit.saved}));
       saveUnit.setAttribute('aria-pressed', String(Boolean(unit.saved)));
       reactions.append(saveUnit);
+      const next = node('div', 'card-actions article-next');
+      const excerpt = '《' + unit.title + '》\n' + (unit.summary || (unit.content || '').slice(0, 500));
+      next.append(button('聊聊这篇', () => workspaceDraft('请帮我分析这篇资讯的重点。\n' + excerpt)),
+        button('起草目标', () => workspaceDraft('根据这篇资讯，帮我起草一个可跟踪的目标，先和我确认完成条件与时间。\n' + excerpt)));
+      details.append(next);
       card.append(details, reactions);
       section.append(card);
     }
-    parent.append(section);
+    if (section.childElementCount > 1) parent.append(section);
   }
+  if (units.length && !shown) parent.append(node('p', 'page-caption', feedFilter === 'saved' ? '还没有收藏的文章。' : '这一批资讯都读完了。'));
+  renderWorkspaceActions(parent);
 }
 function renderCollection(parent) {
   const collections = {
@@ -922,33 +1440,107 @@ function renderCollection(parent) {
   };
   const [title, description, empty] = collections[page];
   contentHeader(parent, title, description);
-  const items = workspace[page] || [];
-  if (!items.length) emptyState(parent, empty, relayOnline ? '桌面工作区中的内容会自动同步到这里。' : '桌面主机连接后，会同步这个账户的工作区内容。');
+  const items = [...(workspace[page] || [])];
+  if (page === 'resources') items.sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
+  const applyFilter = page === 'resources' && items.length ? resourceTools(parent, items) : null;
+  if (!items.length) {
+    emptyState(parent, empty, relayOnline ? '桌面工作区中的内容会自动同步到这里。' : '桌面主机连接后，会同步这个账户的工作区内容。');
+    if (page === 'ideas' || page === 'goals') {
+      const examples = page === 'ideas' ? [
+        ['盯一只股票', '定期查看你关注的股票，并整理重要变化。', '帮我关注一只股票。先问我股票代码、关注周期和需要提醒的价格或事件，再制定跟踪方式。'],
+        ['整理邮箱', '按发件人和事项归纳未读邮件，提取待办。', '帮我整理邮箱，先确认邮件连接器和整理范围，再把需要回复或跟进的事项汇总成待办。'],
+        ['追踪行业资讯', '把重要新闻整理成简明摘要并附来源。', '帮我追踪我关心的行业资讯。先询问行业和更新频率，再用资讯功能汇总带来源的要闻。'],
+      ] : [
+        ['目标示例 · 家庭记账', '连续一个月记录家庭收支并完成月度复盘。', '帮我设立一个家庭记账目标，持续一个月记录收支并在月底复盘。请先确认记录方式、提醒频率和完成条件。'],
+        ['目标示例 · 邮箱整理', '每周处理重要邮件并维护待办清单。', '帮我设立一个每周邮箱整理目标。先确认邮箱连接器、每周时间和完成条件，再开始追踪。'],
+        ['目标示例 · 股票跟踪', '持续跟踪关注标的，按约定周期汇总变化。', '帮我设立一个股票跟踪目标。先询问标的、跟踪周期、信息来源和提醒条件。'],
+      ];
+      const section = node('section', 'starter-examples');
+      section.setAttribute('aria-label', page === 'ideas' ? '点子示例' : '目标示例');
+      for (const [name, summary, prompt] of examples) {
+        const card = node('button', 'starter-example');
+        card.type = 'button';
+        card.append(node('strong', '', name), node('span', '', summary), node('span', 'starter-example-action', '带入主对话 →'));
+        card.addEventListener('click', () => workspaceDraft(prompt));
+        section.append(card);
+      }
+      parent.append(section);
+    }
+  }
   for (const item of items) {
     const card = node('article', 'collection-card');
-    card.append(node('h3', '', item.title), node('p', '', item.summary || item.rationale || ''), node('time', 'page-caption', formatTime(item.updatedAt, true)));
-    const actions = node('div', 'card-actions');
+    card.setAttribute('data-collection', page);
+    const kind = page === 'resources' ? resourceKind(item) : item.kind;
+    if (kind) card.setAttribute('data-kind', kind);
+    const kindLabels = {image: '图片', video: '视频', result: '对话成果', artifact: '成果', memory: '记忆', thread: '对话', goal: '目标', file: '文件', space: '空间', app: '小程序'};
+    const title = item.title || item.name || (page === 'ideas' ? '新点子' : page === 'goals' ? '未命名目标' : '未命名资源');
+    card.append(node('span', 'collection-kind', kindLabels[kind] || (page === 'ideas' ? '可执行点子' : page === 'goals' ? '目标' : '资源')),
+      node('h3', '', title));
+    const summary = item.summary || item.description || item.rationale || '';
+    if (summary) card.append(node('p', page === 'ideas' && item.rationale ? 'collection-reason' : '', summary));
+    if (page === 'ideas' && item.rationale && item.rationale !== summary) {
+      const reason = node('details', 'idea-reason');
+      reason.dataset.unitId = 'idea-' + item.id;
+      reason.append(node('summary', '', '为什么推荐'), node('p', '', item.rationale));
+      card.append(reason);
+    }
+    const meta = node('div', 'collection-meta');
+    if (item.updatedAt) meta.append(node('time', 'page-caption', `更新于 ${formatTime(item.updatedAt, true)}`));
+    if (page === 'ideas' && item.expiresAt) meta.append(node('time', 'page-caption', `有效至 ${formatTime(item.expiresAt, true)}`));
+    if (page === 'ideas' && Number.isFinite(Number(item.itemCount)) && Number(item.itemCount) > 1) meta.append(node('span', 'page-caption', `${Number(item.itemCount)} 项行动`));
+    if (page === 'goals') {
+      const state = {proposed: '等待确认', active: item.dueAt ? '已计划' : '进行中', paused: '已暂停', cancelled: '已取消', completed: '已完成'};
+      meta.append(node('span', 'page-caption', state[item.status] || statusLabels[item.status] || '待安排'));
+      if (item.dueAt) meta.append(node('time', 'page-caption', `期限 ${formatTime(item.dueAt, true)}`));
+      if (Array.isArray(item.steps) && item.steps.length) {
+        const complete = item.steps.filter(step => step.done || step.status === 'completed').length;
+        meta.append(node('span', 'page-caption', `${complete}/${item.steps.length} 步`));
+        const steps = node('div', 'goal-steps');
+        for (const step of item.steps) {
+          const row = node('div', 'goal-step');
+          row.append(node('span', '', `${step.status === 'completed' ? '✓' : '○'} ${step.title}`));
+          if (item.status === 'active' || item.status === 'paused') {
+            row.append(button(step.status === 'completed' ? '撤销' : '完成', () => void workspaceAction('goal.step', {
+              id: item.id, stepId: step.id, status: step.status === 'completed' ? 'pending' : 'completed',
+            })));
+          }
+          steps.append(row);
+        }
+        const progress = node('progress', 'goal-progress');
+        progress.max = item.steps.length;
+        progress.value = complete;
+        progress.setAttribute('aria-label', title + '完成进度');
+        card.append(progress, steps);
+      }
+    }
+    if (meta.childElementCount) card.append(meta);
+    const actions = node('div', 'card-actions collection-actions');
     const pending = (workspace.actions || []).some(action => action.targetId === item.id && action.status === 'queued');
     const act = (label, action, extra) => {
       const control = button(label, () => void workspaceAction(action, {id: item.id, ...extra}));
       control.disabled = pending;
       actions.append(control);
     };
-    if (page === 'ideas' && item.id) {
+    if (page === 'ideas' && item.id && (!item.status || item.status === 'available')) {
       act('立即执行', 'idea.accept', {mode: 'run'});
       act('加入目标', 'idea.accept', {mode: 'goal'});
       act('忽略', 'idea.dismiss');
+    } else if (page === 'resources' && item.attachment && item.sourceSessionId) {
+      card.id = 'resource-' + item.attachment.id;
+      card.append(attachmentCard(item.attachment, item.sourceSessionId, false));
     } else if (page === 'resources' && item.id) {
       act(item.pinned ? '取消置顶' : '置顶', 'resource.pin', {pinned: !item.pinned});
+    } else if (page === 'goals' && item.status === 'proposed') {
+      act('确认建立目标', 'goal.confirm');
+      act('忽略提案', 'goal.dismiss');
     } else if (page === 'goals') {
-      const state = {active: item.dueAt ? '已计划' : '待执行', paused: '已暂停', cancelled: '已取消'};
-      actions.append(node('span', 'page-caption', state[item.status] || statusLabels[item.status] || '已记录'));
-      if (item.dueAt) actions.append(node('time', 'page-caption', formatTime(item.dueAt, true)));
+      actions.append(button('带入主对话', () => workspaceDraft('请继续推进这个目标：' + title)));
     }
     if (item.sourceSessionId) actions.append(button('回到来源对话', () => selectSession(item.sourceSessionId)));
     card.append(actions);
     parent.append(card);
   }
+  applyFilter?.();
 }
 function renderPage() {
   document.querySelectorAll('.nav [data-page]').forEach(item => {
@@ -956,52 +1548,81 @@ function renderPage() {
     else item.removeAttribute('aria-current');
   });
   const sessionTitle = knownSessions.find(item => item.id === activeSession)?.title || pageLabels.chat;
-  $('view-title').textContent = page === 'chat' ? (activeSession === MAIN_SESSION_ID ? `${sessionTitle} (main)` : sessionTitle) : pageLabels[page];
+  $('view-title').textContent = page === 'chat' ? sessionTitle : pageLabels[page];
   $('chat-view').hidden = page !== 'chat';
   $('composer-wrap').hidden = page !== 'chat';
   $('page-view').hidden = page === 'chat';
-  if (page === 'chat') { renderMessages(); return; }
+  const changedPage = renderedPage !== page;
+  const activeView = page === 'chat' ? $('chat-view') : $('page-view');
+  if (renderedPage !== page) {
+    activeView.classList.remove('page-transition');
+    if (!reducedMotion.matches) requestAnimationFrame(() => activeView.classList.add('page-transition'));
+    renderedPage = page;
+  }
+  if (page === 'chat') { renderMessages(); syncPetDock(); return; }
+  syncPetDock();
   const root = $('page-view');
   const focusedPrompt = document.activeElement?.id === 'feed-prompt';
-  if (focusedPrompt) return;
-  const draft = root.querySelector('#feed-prompt');
-  const unsaved = draft && draft.value !== draft.defaultValue && draft.value.trim() !== workspace.feed?.preferences?.prompt ? draft.value : undefined;
+  if (focusedPrompt || document.activeElement?.matches('.library-search')) return;
+  const previousTop = changedPage ? 0 : root.scrollTop;
+  const previousTopic = root.querySelector('.reading-topic');
+  if (previousTopic) topicExpanded = previousTopic.open;
   const openUnits = new Set([...root.querySelectorAll('details[open]')].map(item => item.dataset.unitId));
   root.replaceChildren();
   const inner = node('div', 'page-inner');
-  if (page === 'feed') renderFeed(inner);
+  if (page === 'feed') renderFeed(inner, openUnits);
   else renderCollection(inner);
   root.append(inner);
-  if (page === 'feed' && unsaved !== undefined) root.querySelector('#feed-prompt').value = unsaved;
   for (const details of root.querySelectorAll('details')) if (openUnits.has(details.dataset.unitId)) {
     details.dataset.restored = 'true';
     details.open = true;
   }
+  root.scrollTop = previousTop;
 }
 function render() { renderSessions(); renderPage(); renderEvents(); updateComposer(); }
-function appendMessage(value, sessionId) {
-  if (value.session_id && value.session_id !== sessionId) return;
+let messageFrame;
+function appendMessage(value, sessionId, replay = false) {
+  if (!insertRecord(sessionMessages(sessionId), value, sessionId)) return;
+  if (!replay && sessionId === activeSession && page === 'chat') {
+    const event = value.body?.event;
+    const echoed = pendingMessages(sessionId).some(message => message.client_msg_id === value.client_msg_id);
+    if (['start', 'user'].includes(event?.kind) && event.status !== 'queued') {
+      const current = {session: sessionId, runId: event.runId, hasFiles: Boolean(event.hasFiles || event.attachments?.length)};
+      receipt = current;
+      setTimeout(() => {
+        if (receipt !== current) return;
+        receipt = undefined;
+        if (sessionId === activeSession && page === 'chat') renderEvents();
+      }, 1800);
+    }
+    if (event?.kind === 'text' || event?.kind === 'file') liveRows.add('run:' + event.runId);
+    else if (event?.kind === 'note' || event?.kind === 'user') liveRows.add([event.kind, event.sessionId, event.seq].join(':'));
+    else if (!event && !echoed) liveRows.add(value.msg_id || value.seq);
+  }
   const seq = Number(value.seq);
-  if (!Number.isSafeInteger(seq) || seq < 1) return;
-  const list = sessionMessages(sessionId);
-  if (list.some(item => item.seq === seq)) return;
-  list.push(value);
-  list.sort((left, right) => left.seq - right.seq);
   seqBySession[sessionId] = Math.max(Number(seqBySession[sessionId]) || 0, seq);
   if (value.client_msg_id) outbox[sessionId] = pendingMessages(sessionId).filter(item => item.client_msg_id !== value.client_msg_id);
   const eventClientId = value.body?.event?.clientMsgId || value.body?.event?.client_msg_id;
   if (eventClientId) outbox[sessionId] = pendingMessages(sessionId).filter(item => item.client_msg_id !== eventClientId);
-  persist();
-  if (sessionId === activeSession) { renderMessages(); renderEvents(); }
+  if (!replay && (eventClientId || value.client_msg_id || value.body?.event?.kind === 'end')) persist();
+  else schedulePersist();
+  if (sessionId !== activeSession || messageFrame != null) return;
+  messageFrame = requestAnimationFrame(() => {
+    messageFrame = undefined;
+    if (page === 'chat') renderMessages();
+    renderEvents();
+  });
 }
 async function refreshSessions() {
+  const epoch = connectionEpoch;
   const value = await hubRequest('/api/sessions');
+  if (epoch !== connectionEpoch) return;
   knownSessions = normalizeSessions(value.sessions);
   relayOnline = value.relayOnline === true;
   if (!activeSession || !knownSessions.some(item => item.id === activeSession)) {
     activeSession = MAIN_SESSION_ID;
   }
-  persist();
+  schedulePersist();
   renderSessions();
   updateComposer();
 }
@@ -1022,13 +1643,17 @@ async function refreshWorkspace() {
   finally { workspaceBusy = false; }
 }
 async function loadHistory(sessionId, epoch) {
-  let after = 0;
+  const cursor = historyCursors[sessionId];
+  let after = Number.isSafeInteger(cursor) && cursor > 0 && cursor <= Number(sessionMessages(sessionId).at(-1)?.seq) ? cursor : 0;
   while (epoch === connectionEpoch) {
     const result = await hubRequest(`/api/history?${new URLSearchParams({session: sessionId, after: String(after), limit: '200'})}`);
     if (epoch !== connectionEpoch) return;
-    for (const item of result.messages || []) appendMessage(item, sessionId);
+    for (const item of result.messages || []) appendMessage(item, sessionId, true);
     const next = Number(result.next_seq);
-    if (!result.has_more || !Number.isSafeInteger(next) || next <= after) return;
+    if (!Number.isSafeInteger(next) || next <= after) return;
+    historyCursors[sessionId] = next;
+    schedulePersist();
+    if (!result.has_more) return;
     after = next;
   }
 }
@@ -1047,7 +1672,8 @@ function sendPending() {
       kind: 'text',
       client_msg_id: item.client_msg_id,
       body: item.body,
-      ...(modelId ? {model_id: modelId} : {}),
+      ...(item.model_policy ? {model_id: item.model_policy.main.model, model_policy: item.model_policy} : modelId ? {model_id: modelId} : {}),
+      ...(item.attachments?.length ? {attachments: item.attachments.map(file => file.id)} : {}),
     }));
   }
 }
@@ -1091,12 +1717,18 @@ async function connect() {
         if (Array.isArray(value.hosts)) applyHosts(value);
         setConnectionState(onlineLabel(), true);
         if (notice && /连接|重连|断开|中断/u.test(notice)) setNotice('');
-        void loadHistory(sessionId, epoch);
+        if (Number(value.last_seq) > (historyCursors[sessionId] || 0)) {
+          void loadHistory(sessionId, epoch).catch(() => {
+            if (epoch === connectionEpoch) connection.close();
+          });
+        }
         sendPending();
         ticketTimer = setTimeout(() => { hubTokenExpiresAt = 0; void connect(); }, Math.max(1000, hubTokenExpiresAt - Date.now() - 15000));
+        if (relayOnline) renderEvents();
+        else setPetState('offline', '等待运行主机', '主机重新上线后可以继续处理。');
         void refreshWorkspace();
       } else if (value.type === 'msg' || value.type === 'runtime') {
-        appendMessage(value.type === 'runtime' ? {...value, kind: 'runtime', body: {event: value.event}} : value, value.session_id || sessionId);
+        appendMessage(value.type === 'runtime' ? {...value, kind: 'runtime', body: {event: value.event}} : value, sessionId);
         if (Number.isSafeInteger(value.seq)) connection.send(JSON.stringify({type: 'ack', last_seq: value.seq}));
       } else if (value.type === 'sessions') {
         knownSessions = normalizeSessions(value.items);
@@ -1111,12 +1743,14 @@ async function connect() {
       }
       else if (value.type === 'presence' && value.role === 'relay') {
         relayOnline = value.state === 'online';
+        if (relayOnline) renderEvents();
+        else setPetState('offline', '等待运行主机', '主机重新上线后可以继续处理。');
         if (sessionId === MAIN_SESSION_ID || hostState.state === 'ok') void refreshHosts();
         setConnectionState(onlineLabel(), true);
       } else if (value.type === 'error') {
-        if (value.code === 'host_unavailable') {
+        if (value.code === 'host_unavailable' || value.code === 'invalid_attachment') {
           const session = knownSessions.find(item => item.id === sessionId);
-          if (session) session.hostAvailable = false;
+          if (session && value.code === 'host_unavailable') session.hostAvailable = false;
           if (sessionId === MAIN_SESSION_ID) void refreshHosts();
           const pending = pendingMessages(sessionId);
           const rejected = pending.findIndex(item => item.client_msg_id === value.client_msg_id);
@@ -1124,6 +1758,8 @@ async function connect() {
             const [item] = pending.splice(rejected, 1);
             const composer = $('body');
             composer.value = [composer.value, item.body].filter(Boolean).join('\n');
+            pendingAttachments.push(...(item.attachments || []).filter(file => !pendingAttachments.some(item => item.id === file.id)));
+            renderAttachments();
           }
           persist();
           renderMessages();
@@ -1137,6 +1773,7 @@ async function connect() {
       socket = undefined;
       if (event?.code === 4401) hubTokenExpiresAt = 0;
       setConnectionState('连接已断开，正在重连…');
+      setPetState('offline', '正在重连', '连接恢复后会自动同步消息。');
       setNotice('连接已断开，正在自动重连并恢复历史消息…', true);
       scheduleReconnect();
     };
@@ -1156,7 +1793,33 @@ async function connect() {
 function closeMobilePanels() {
   shell.classList.remove('show-sidebar', 'show-inspector');
   $('mobile-shade').hidden = true;
-  $('inspector-toggle').setAttribute('aria-expanded', String(window.matchMedia('(min-width:1081px)').matches && !shell.classList.contains('hide-inspector')));
+  $('inspector-toggle').setAttribute('aria-expanded', String(inspectorIsOpen()));
+  syncPetDock();
+}
+function inspectorIsOpen() {
+  return window.matchMedia('(min-width:1081px)').matches
+    ? !shell.classList.contains('hide-inspector')
+    : shell.classList.contains('show-inspector');
+}
+function syncPetDock() {
+  const dock = $('pet-dock-slot');
+  if (!dock) return;
+  const showDock = page === 'chat' && !inspectorIsOpen();
+  dock.hidden = !showDock;
+  if (showDock) pet.moveTo($('pet-dock-slot'), {compact: true});
+  else pet.moveTo($('pet-slot'), {compact: false});
+}
+function setInspector(open) {
+  if (window.matchMedia('(min-width:1081px)').matches) {
+    shell.classList.toggle('hide-inspector', !open);
+    shell.classList.remove('show-inspector');
+  } else {
+    shell.classList.toggle('show-inspector', open);
+    shell.classList.remove('show-sidebar');
+    $('mobile-shade').hidden = !open;
+  }
+  $('inspector-toggle').setAttribute('aria-expanded', String(open));
+  syncPetDock();
 }
 function openSettingsDrawer() {
   $('settings').hidden = false;
@@ -1167,6 +1830,7 @@ function openSettingsDrawer() {
     shell.classList.add('show-sidebar');
     $('mobile-shade').hidden = false;
     $('menu-toggle').setAttribute('aria-expanded', 'true');
+    syncPetDock();
   } else {
     shell.classList.remove('hide-sidebar');
     $('menu-toggle').setAttribute('aria-expanded', 'true');
@@ -1178,6 +1842,9 @@ function selectSession(id) {
   page = 'chat';
   if (targetId === activeSession) { renderPage(); closeMobilePanels(); return; }
   cancelSpeech();
+  sendingFiles?.abort();
+  pendingAttachments = [];
+  renderAttachments();
   activeSession = targetId;
   persist(); render(); closeMobilePanels();
   setNotice(knownSessions.find(item => item.id === targetId)?.hostAvailable === false ? '此会话保存在另一台桌面。原主机连接后可以续聊。' : '');
@@ -1197,8 +1864,13 @@ async function createSession() {
 }
 function logout() {
   cancelSpeech();
+  sendingFiles?.abort();
+  pendingAttachments = [];
+  clearFilePreviews();
+  renderAttachments();
   $('archive-dialog').close();
   $('body').value = '';
+  persist();
   connectionEpoch++;
   accountEpoch++;
   clearTimeout(reconnectTimer); clearTimeout(ticketTimer);
@@ -1208,14 +1880,14 @@ function logout() {
   activeSession = MAIN_SESSION_ID;
   hubTokenExpiresAt = 0;
   accountMetadata = undefined;
-  selectedModel = 'auto';
+  policy = restorePolicy();
   hostState = {state: 'unknown', defaultHostId: null, hosts: []};
   hostRequest++;
   hostSwitching = false;
   renderHosts();
   drawAccount();
   knownSessions = [{id: MAIN_SESSION_ID, title: MAIN_SESSION_TITLE}];
-  messagesBySession = {}; seqBySession = {}; outbox = {}; workspace = {};
+  messagesBySession = {}; seqBySession = {}; historyCursors = {}; outbox = {}; workspace = {};
   page = 'chat';
   currentWorkspaceActionId = undefined;
   $('page-view').replaceChildren();
@@ -1224,16 +1896,9 @@ function logout() {
   $('login').hidden = false;
   $('settings').hidden = false;
   $('connection-toggle').setAttribute('aria-expanded', 'true');
-  $('login-note').textContent = '授权后自动连接主对话 main。';
+  $('login-note').textContent = '授权后自动连接主对话。';
   $('body').value = '';
   setNotice(''); render(); setConnectionState('已退出 SCA 账户');
-}
-
-function handleModelChange(value) {
-  selectedModel = value || 'auto';
-  if ($('model-select').value !== selectedModel) $('model-select').value = selectedModel;
-  if ($('settings-model-select').value !== selectedModel) $('settings-model-select').value = selectedModel;
-  persist();
 }
 
 document.querySelectorAll('.nav [data-page]').forEach(item => item.addEventListener('click', () => {
@@ -1266,6 +1931,10 @@ $('archive-form').addEventListener('submit', event => {
   void loadArchive($('archive-id').value.trim());
 });
 $('archive-more').addEventListener('click', () => void loadArchive(archiveSession, archiveCursor));
+$('welcome-login').addEventListener('click', () => {
+  openSettingsDrawer();
+  if (!$('login').hidden && !$('login').disabled) void startDeviceLogin();
+});
 $('login').addEventListener('click', () => void startDeviceLogin());
 $('open-login').addEventListener('click', () => { if (loginDevice?.verificationUrl) window.open(loginDevice.verificationUrl, '_blank', 'noopener,noreferrer'); });
 $('cancel-login').addEventListener('click', cancelDeviceLogin);
@@ -1308,8 +1977,11 @@ $('reconnect-button')?.addEventListener('click', () => {
   reconnectAttempt = 0;
   void connect();
 });
-$('model-select').addEventListener('change', event => handleModelChange(event.currentTarget.value));
-$('settings-model-select')?.addEventListener('change', event => handleModelChange(event.currentTarget.value));
+$('model-reset').addEventListener('click', () => {
+  policy = restorePolicy();
+  drawModels();
+  persist();
+});
 $('connection-toggle').addEventListener('click', () => {
   $('settings').hidden = !$('settings').hidden;
   $('connection-toggle').setAttribute('aria-expanded', String(!$('settings').hidden));
@@ -1329,42 +2001,33 @@ $('menu-toggle').addEventListener('click', () => {
   shell.classList.toggle('show-sidebar');
   $('mobile-shade').hidden = !shell.classList.contains('show-sidebar');
   $('menu-toggle').setAttribute('aria-expanded', String(shell.classList.contains('show-sidebar')));
+  syncPetDock();
 });
 $('inspector-toggle').addEventListener('click', () => {
-  if (window.matchMedia('(min-width:1081px)').matches) {
-    shell.classList.toggle('hide-inspector');
-    $('inspector-toggle').setAttribute('aria-expanded', String(!shell.classList.contains('hide-inspector')));
-    return;
-  }
-  shell.classList.remove('show-sidebar');
-  shell.classList.toggle('show-inspector');
-  $('mobile-shade').hidden = !shell.classList.contains('show-inspector');
-  $('inspector-toggle').setAttribute('aria-expanded', String(shell.classList.contains('show-inspector')));
+  setInspector(!inspectorIsOpen());
 });
 $('inspector-close').addEventListener('click', () => {
-  if (window.matchMedia('(min-width:1081px)').matches) shell.classList.add('hide-inspector');
-  closeMobilePanels();
+  setInspector(false);
+  if (window.matchMedia('(max-width:760px)').matches) closeMobilePanels();
 });
 $('mobile-shade').addEventListener('click', closeMobilePanels);
+window.addEventListener('resize', syncPetDock, {passive: true});
 $('body').addEventListener('input', updateComposer);
+$('attachment-button').addEventListener('click', () => $('attachment-input').click());
+$('attachment-input').addEventListener('change', event => {
+  addAttachments(event.currentTarget.files);
+  event.currentTarget.value = '';
+});
+$('file-dialog').addEventListener('close', () => {
+  if (!$('file-dialog').open) releaseFileDialog();
+});
 $('mic-button').addEventListener('click', () => void recordSpeech());
 $('send').addEventListener('submit', event => {
   event.preventDefault();
-  const text = $('body').value.trim();
-  if (!text || $('send-button').disabled) return;
-  const item = {
-    client_msg_id: crypto.randomUUID(),
-    body: text,
-    ...(selectedModel && selectedModel !== 'auto' ? {model_id: selectedModel} : {}),
-    created_at: Date.now(),
-  };
-  pendingMessages().push(item);
-  persist(); sendPending(); renderMessages();
-  setPetState('thinking', relayOnline ? '正在处理' : '等待运行主机', '消息已经保留在当前会话中。');
-  $('body').value = ''; updateComposer();
+  if (!$('send-button').disabled) void submitComposer();
 });
 $('stop-button').addEventListener('click', () => {
-  const runId = activeRun(sessionMessages());
+  const runId = chatView(sessionMessages()).active;
   if (!connected()) {
     if (pendingMessages().length && !runId) {
       pendingMessages().length = 0;
@@ -1384,7 +2047,12 @@ $('body').addEventListener('keydown', event => {
 });
 document.querySelectorAll('[data-prompt]').forEach(item => item.addEventListener('click', () => { $('body').value = item.dataset.prompt; updateComposer(); $('body').focus(); }));
 window.addEventListener('online', () => { if (scaToken) void connect(); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden && scaToken && !connected()) void connect(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    if (persistTimer != null) persist();
+  } else if (scaToken && !connected()) void connect();
+  else if (scaToken) void refreshWorkspace();
+});
 refreshTimer = setInterval(() => {
   if (scaToken && !document.hidden) {
     void refreshWorkspace();
@@ -1396,7 +2064,7 @@ refreshTimer = setInterval(() => {
       }).catch(() => {});
     }
   }
-}, 5000);
+}, 20000);
 window.addEventListener('pagehide', persist);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 try { setLargeFont(localStorage.getItem('ming.im.largeFont') === 'true'); } catch { /* Ignore */ }

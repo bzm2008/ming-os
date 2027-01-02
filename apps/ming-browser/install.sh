@@ -49,7 +49,6 @@ fi
 install -d -m 0755 "${root}/usr/lib/ming-os" "${root}/usr/bin" \
     "${root}/usr/lib/mozilla/native-messaging-hosts" "${root}/usr/share/dbus-1/services" \
     "${root}/usr/share/applications" "${root}/usr/share/icons/hicolor/scalable/apps" \
-    "${root}/usr/share/icons/hicolor/256x256/apps" \
     "${root}/usr/share/ming-os/ming-browser" "${root}/etc/firefox-esr/policies" \
     "${root}/usr/lib/firefox-esr/distribution"
 install -m 0755 "${source_dir}/ming-browserctl" "${root}/usr/bin/ming-browserctl"
@@ -59,7 +58,8 @@ install -m 0644 "${source_dir}/../../system/ming-ai/ming_sca.py" "${root}/usr/li
 install -m 0644 "${source_dir}/native-host/os.ming.browser.json" "${root}/usr/lib/mozilla/native-messaging-hosts/"
 install -m 0644 "${source_dir}/native-host/os.ming.AI1.service" "${root}/usr/share/dbus-1/services/"
 install -m 0644 "${source_dir}/icons/ming-browser.svg" "${root}/usr/share/icons/hicolor/scalable/apps/"
-install -m 0644 "${source_dir}/icons/ruoheng-browser.png" "${root}/usr/share/icons/hicolor/256x256/apps/"
+# Keep the old theme lookup available for pinned launchers from earlier installations.
+install -m 0644 "${source_dir}/icons/ming-browser.svg" "${root}/usr/share/icons/hicolor/scalable/apps/ruoheng-browser.svg"
 install -m 0644 "${source_dir}/user.js" "${root}/usr/share/ming-os/ming-browser/"
 if [[ -n "${xpi}" ]]; then
     install -m 0644 "${xpi}" "${policy_xpi}"
@@ -98,8 +98,22 @@ extensions = {
     "ming-browser@ming-os": {"installation_mode": "allowed", "updates_disabled": True},
 }
 if mode == "image":
+    # Do not lock the save dialog off. On an unmanaged single disk Firefox
+    # still defaults to direct downloads, just like the previous image.
+    policies.pop("PromptForDownloadLocation", None)
+    # Defaults only. Keep acceleration decisions with Firefox and the driver.
+    for key, value in {
+        "media.ffmpeg.enabled": True,
+        "media.mediasource.enabled": True,
+        "media.mediasource.mp4.enabled": True,
+        "dom.ipc.processPrelaunch.fission.number": 1,
+        "network.prefetch-next": False,
+        "browser.newtab.preload": False,
+    }.items():
+        policies["Preferences"][key] = {"Value": value, "Status": "default"}
     policies.setdefault("3rdparty", {}).setdefault("Extensions", {})["ming-browser@ming-os"] = {
-        "showRuohengOnFirstInstall": True,
+        # Firefox opens the homepage. Older extension builds must not add a tab.
+        "showRuohengOnFirstInstall": False,
     }
     extensions["uBlock0@raymondhill.net"] = {
         "installation_mode": "force_installed",
@@ -107,7 +121,6 @@ if mode == "image":
     }
 else:
     policies.pop("Homepage")
-    policies["OverrideFirstRunPage"] = ""
 if (root / "usr/share/ming-os/ming-browser/ming-ai.xpi").is_file():
     extensions["ming-browser@ming-os"] = {
         "installation_mode": "normal_installed",
@@ -116,8 +129,9 @@ if (root / "usr/share/ming-os/ming-browser/ming-ai.xpi").is_file():
     }
 elif mode == "image":
     policies["Preferences"]["extensions.enabledScopes"] = {"Value": 13, "Status": "default"}
-    policies["Preferences"]["extensions.autoDisableScopes"] = {"Value": 7, "Status": "default"}
-    policies["Preferences"]["extensions.startupScanScopes"] = {"Value": 8, "Status": "default"}
+    # Leave autoDisableScopes to Debian. The zh-CN pack lives in APPLICATION
+    # (4), while the Ming extension is in SYSTEM (8). Rescan both on updates.
+    policies["Preferences"]["extensions.startupScanScopes"] = {"Value": 12, "Status": "default"}
 policies["ExtensionSettings"] = extensions
 for directory in ("etc/firefox-esr/policies", "usr/lib/firefox-esr/distribution"):
     (root / directory / "policies.json").write_text(

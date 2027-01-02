@@ -1,0 +1,68 @@
+#!/bin/bash
+set -euo pipefail
+[[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted && ${GITHUB_REPOSITORY:-} == bzm2008/ming-os ]]
+[[ ${GITHUB_REF:-} == refs/heads/codex/ming-os-27-release && -c /dev/kvm && -d ${RUNNER_TEMP:?} ]]
+[[ $1 =~ ^(gnome5[01]|fd2[56]|kde611)$ ]]
+q=tools/qa/publisher27
+tmp=$(mktemp -d "$RUNNER_TEMP/cohort.XXXXXXXX")
+out="$RUNNER_TEMP/publisher-batch"
+mkdir "$out"
+printf '{"source":"%s","group":"%s","installed_system":false,"store_search":false}\n' "$GITHUB_SHA" "$1" >"$out/source.json"
+trap 'sudo rm -f -- "$tmp/kernel" "$tmp/initrd" "$tmp/guest.img" "$tmp/console"; rmdir "$tmp"' EXIT
+# Generate an image from a new ordinary file. Never attach or mount any host disk.
+timeout -k 5s 520s docker run --rm -v "$PWD/apps/ming-compat:/src/app:ro" -v "$PWD/assets:/src/assets:ro" \
+    -v "$PWD/$q:/src/qa:ro" -v "$tmp:/out:rw" \
+    debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f bash -euo pipefail -c '
+    apt-get update -qq
+    DEBIAN_FRONTEND=noninteractive apt-get -yqq install --no-install-recommends -o Acquire::Retries=3 \
+      linux-image-cloud-amd64 kmod busybox cpio gzip iproute2 passwd python3 ca-certificates genext2fs \
+      dbus dbus-daemon xdg-desktop-portal xdg-desktop-portal-gtk flatpak gir1.2-flatpak-1.0 python3-gi \
+      gir1.2-gtk-4.0 gnupg xvfb xauth openbox xdotool x11-utils fonts-dejavu-core fonts-noto-cjk \
+      python3-pil python3-dbus scrot xclip python3-reportlab poppler-utils
+    useradd -m -u 1000 -s /bin/bash testuser
+    install -d /image/{lab,dev,sys,proc,tmp,run}
+    cp -a /bin /lib /lib64 /sbin /usr /opt /home /etc /root /var /image/
+    printf "127.0.0.1 localhost publisher-lab\n10.0.2.100 dl.flathub.org\n10.0.2.101 flathub.org\n" >/image/etc/hosts
+    printf "\n" >/image/etc/resolv.conf
+    sed -i "s/^hosts:.*/hosts: files/" /image/etc/nsswitch.conf
+    install -m644 /src/app/{flatpak27,packages,publisher27,publisher_catalog27,publisher_ui27}.py /image/lab/
+    install -m644 /src/assets/{ming_portal27,ming_permissions27}.py /image/lab/
+    install -m644 /src/qa/{pilot.py,groups.py,batch.py,local_tasks.py,batch-request.json} /image/lab/
+    install -m755 /src/qa/batch-init /image/init
+    install -m644 /boot/vmlinuz-* /out/kernel
+    install -m644 /boot/initrd.img-* /out/initrd
+    test ! -e /out/guest.img
+    genext2fs -z -B 4096 -b 2097152 -N 280000 -d /image /out/guest.img
+    '
+sudo chown "$(id -u):$(id -g)" "$tmp/guest.img"
+net='user,id=out,restrict=on,ipv6=off'
+net+=',guestfwd=tcp:10.0.2.100:443-cmd:/usr/bin/socat - TCP4:dl.flathub.org:443'
+net+=',guestfwd=tcp:10.0.2.101:443-cmd:/usr/bin/socat - TCP4:flathub.org:443'
+group=$1
+boot() {
+    local phase=$1 ram=$2 seconds=$3 status=0
+    local -a nic=(-nic none)
+    if [[ $phase == prepare || $phase == upgrade ]]; then
+        nic=(-netdev "$net" -device virtio-net-pci,netdev=out)
+    fi
+    echo "Boot $phase $ram MiB"
+    sudo -n runuser -u "$(id -un)" -g "$(stat -c '%G' /dev/kvm)" -- timeout -k 5s "$seconds" \
+      qemu-system-x86_64 -machine q35,accel=kvm -cpu host -m "$ram" -smp 2 -nodefaults -display none -no-reboot \
+      "${nic[@]}" -serial stdio -kernel "$tmp/kernel" -initrd "$tmp/initrd" \
+      -drive "if=virtio,file=$tmp/guest.img,format=raw,cache=writeback" \
+      -append "console=ttyS0 quiet panic=1 root=/dev/vda rootfstype=ext4 net.ifnames=0 rw init=/init ming.group=$group ming.phase=$phase" \
+      >"$tmp/console" || status=$?
+    # Extract only the root-owned report from the private image after QEMU exits.
+    /usr/sbin/debugfs -R "cat /lab/$phase.events" "$tmp/guest.img" > "$out/$phase.jsonl"
+    tr -d '\r' < "$tmp/console" | grep -E '^MING_STAGE|^MING_ERROR|^ALERT!|^Kernel panic|^mount:|^modprobe:|^Cannot find device|^RTNETLINK|^dbus-daemon|^mountpoint:' | tail -20 || true
+    grep -E '"event": "(failure|unavailable)"' "$out/$phase.jsonl" | cut -c1-450 || true
+    [[ $status == 0 ]]
+    hash=$(sha256sum "$out/$phase.jsonl" | cut -d' ' -f1)
+    grep -q "^MING_STAGE completed $hash" "$tmp/console"
+}
+boot prepare 4096 800s
+boot old 2048 300s
+boot upgrade 4096 440s
+boot large 4096 390s
+boot small 2048 410s
+python3 "$q/summary.py" "$out"

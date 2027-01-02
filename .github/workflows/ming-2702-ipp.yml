@@ -1,0 +1,52 @@
+name: Ming 27.0.2 local IPP printer
+on:
+  push:
+    branches: [codex/ming-os-27-0-2]
+    paths: ['tools/qa/print2702/request']
+permissions:
+  contents: read
+jobs:
+  native:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-0-2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Build pinned Debian lab from exact revision
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          grep -Exq 'print-ipp-real-[0-9]{2}' tools/qa/print2702/request
+          tar -cf - tools/qa/print2702 assets/ming-printer-status.py |
+            docker build -t ming-print2702 -f tools/qa/print2702/Dockerfile -
+      - name: Test CUPS and virtual IPP with a synthetic page
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/print2702"
+          mkdir -m 700 "$evidence"
+          printf '%s\n' "$GITHUB_SHA" > "$evidence/source-commit.txt"
+          docker image inspect --format '{{.Id}}' ming-print2702 > "$evidence/image-id.txt"
+          instance=$(docker create --network none --security-opt=no-new-privileges \
+            --pids-limit 128 --memory 1024m --memory-swap 1024m --cpus 2 ming-print2702)
+          trap 'docker rm -f "$instance" >/dev/null' EXIT
+          docker inspect "$instance" | jq -e '.[0] | .HostConfig.NetworkMode == "none" and
+            .HostConfig.Privileged == false and (.Mounts | length) == 0 and
+            (.HostConfig.PidMode != "host")' >/dev/null
+          docker start "$instance" >/dev/null
+          result=$(timeout 300 docker wait "$instance") || result=timeout
+          docker cp "$instance:/proof/." "$evidence/"
+          test "$result" = 0
+          jq -e '.verified and .stages.empty.cups.queues == 0 and
+            .stages.one_queue.cups.queues == 1 and .stages.unplug_and_removed.cups.queues == 0 and
+            (.stages.fixture_denied.usb_readable | not) and .stages.synthetic_plug.usb[0].ipp_usb and
+            .stages.print.cups_completed and .stages.print.device_completed and
+            (.stages.print.received | length > 0)' "$evidence/ipp.json" >/dev/null
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming2702-ipp
+          path: ${{ runner.temp }}/print2702
+          retention-days: 14
+          if-no-files-found: warn

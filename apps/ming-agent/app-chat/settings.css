@@ -102,8 +102,8 @@
 
 @media (max-width: 600px) {
   .settings-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-  .settings-tabs { grid-auto-flow: column; grid-auto-columns: 1fr; padding: .45rem; border-inline-end: 0; border-bottom: 1px solid var(--line); }
-  .settings-tabs button { text-align: center; }
+  .settings-tabs { grid-auto-flow: column; grid-auto-columns: max-content; overflow-x: auto; padding: .45rem; border-inline-end: 0; border-bottom: 1px solid var(--line); }
+  .settings-tabs button { text-align: center; padding-inline: .42rem; }
   .settings-panel { padding: .85rem; }
 }
 
@@ -120,6 +120,42 @@
 .connector-form select,
 .connector-test select { min-width: 0; }
 .reply-preview { border-inline-start: 2px solid var(--line-strong); padding-inline-start: .75rem; }
+
+.settings-tabs button,
+.settings-intro,
+.settings-empty,
+.settings-field input,
+.settings-field select,
+.settings-field textarea,
+.settings-search,
+.memory-edit textarea,
+.connector-test input,
+.settings-command,
+.memory-row,
+.connector-card,
+.connector-grant,
+.connector-form,
+.im-qr,
+.inbox-row,
+.resource-detail pre,
+.resource-origin,
+.operation-preview,
+.connector-tile,
+.catalog-controls select,
+.catalog-card,
+.catalog-tool,
+.catalog-logo,
+.account-metrics > div {
+  border-radius: .78rem;
+}
+
+.settings-field input,
+.settings-field select,
+.settings-field textarea,
+.settings-search,
+.memory-edit textarea,
+.connector-test input,
+.catalog-controls select { border-color: var(--line); }
 
 .connector-shortcuts { display: flex; flex-wrap: wrap; gap: .4rem; }
 .connector-shortcuts .dialog-action { margin: 0; }
@@ -140,9 +176,26 @@
 .catalog-controls select { min-width: 0; color: var(--text); background: var(--main); border: 1px solid var(--line-strong); border-radius: .4rem; padding: .38rem .5rem; font: inherit; font-size: .82rem; }
 .catalog-list { display: grid; gap: .55rem; margin-top: .65rem; }
 .catalog-card { min-width: 0; padding: .65rem .7rem; border: 1px solid var(--line); border-radius: .55rem; background: var(--panel); }
-.catalog-card-header { display: flex; align-items: center; gap: .45rem; justify-content: space-between; }
+.catalog-card-header { display: flex; align-items: center; gap: .45rem; }
+.catalog-card-identity { display: flex; align-items: center; gap: .65rem; min-width: 0; }
+.catalog-logo { display: block; flex: none; width: 2.6rem; height: 2.6rem; object-fit: contain; border-radius: .7rem; }
+.catalog-card-copy { display: grid; gap: .1rem; min-width: 0; }
+.catalog-card-copy strong { font-size: .88rem; overflow-wrap: anywhere; }
 .catalog-category-label { color: var(--subtle); font-size: .68rem; }
 .catalog-state { margin: .25rem 0 0; color: var(--muted); font-size: .74rem; }
 .catalog-tools { display: grid; gap: .25rem; margin-top: .5rem; padding-top: .5rem; border-top: 1px solid var(--line); }
 .catalog-tool { padding: .35rem .45rem; background: var(--shell); border-radius: .35rem; font-size: .74rem; overflow-wrap: anywhere; }
 @media (max-width: 620px) { .connector-catalog { grid-template-columns: 1fr; } }
+
+.model-settings { gap: .75rem; }
+.model-settings > h3 { margin: 0; font-size: 1.1rem; }
+.model-settings > .settings-hint { margin: 0; }
+.model-fields { display: grid; gap: .65rem; min-width: 0; padding: 0; margin: 0; border: 0; }
+.model-setting { display: grid; grid-template-columns: minmax(0, 1fr) minmax(7rem, 30%); gap: .4rem .85rem; padding: .7rem .9rem; border: 1px solid var(--line); border-radius: 1rem; background: var(--panel); }
+.model-heading { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: .6rem; align-items: baseline; }
+.model-setting .settings-field { display: grid; min-width: 0; gap: .3rem; }
+.model-setting select { font-size: .9rem; width: 100%; min-width: 0; min-height: 2.5rem; color: inherit; font-family: inherit; border: 1px solid var(--line); border-radius: .65rem; background: var(--shell); padding: .4rem .65rem; text-overflow: ellipsis; }
+.model-setting small { grid-column: 1 / -1; }
+.model-setting small:empty { display: none; }
+.model-fields > button { justify-self: start; }
+@media (max-width: 390px) { .model-setting { grid-template-columns: minmax(0, 1fr); } }

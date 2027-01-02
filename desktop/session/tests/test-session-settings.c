@@ -29,6 +29,17 @@ int main(void)
 
     ming_session_settings_load_json("{\"input\":{\"repeat_delay\":\"bad\"}}", &s);
     assert(s.repeat_delay == 500);
+    assert(!s.software_ui);
+    ming_session_settings_load_json("{\"appearance\":{\"software_ui\":true}}", &s);
+    assert(s.software_ui);
+    ming_session_settings_load_json("{\"appearance\":{\"software_ui\":\"true\"}}", &s);
+    assert(!s.software_ui);
+    assert(!strcmp(ming_session_ui_mode(NULL,NULL,false,false), "no-render-node"));
+    assert(!strcmp(ming_session_ui_mode("xnomodeset ming.graphics=compat2  ",NULL,false,true), "automatic"));
+    assert(!strcmp(ming_session_ui_mode("quiet nomodeset\n",NULL,true,true), "boot"));
+    assert(!strcmp(ming_session_ui_mode("ming.graphics=compat quiet",NULL,false,true), "boot"));
+    assert(!strcmp(ming_session_ui_mode("quiet",NULL,true,true), "user"));
+    assert(!strcmp(ming_session_ui_mode("quiet","gl",true,false), "environment"));
     puts("session-settings: PASS");
     return 0;
 }

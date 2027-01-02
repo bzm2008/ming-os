@@ -1,0 +1,11 @@
+* {box-sizing:border-box} body {margin:0;background:var(--page);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
+main {max-width:730px;margin:auto;padding:16px;display:grid;gap:12px}
+header,section,footer {background:var(--surface);padding:14px;border:1px solid var(--line);border-radius:var(--radius-card)}
+h1 {font-size:26px;margin:0} h2 {font-size:15px;margin:0 0 8px;display:flex;gap:12px;align-items:baseline}
+h2 span {color:var(--action);font-weight:700} time {margin-left:auto;font-family:monospace}
+p {margin:4px 0;color:var(--muted)} .brand{font-weight:700;font-size:11px;letter-spacing:1px;color:var(--action)}
+nav,.seg,ul {margin:0;display:flex;flex-wrap:wrap;gap:6px;list-style:none;padding:0}
+nav span,.seg span,li {border:1px solid var(--line);border-radius:var(--radius-control);padding:7px 12px}
+.selected {background:var(--surface);font-weight:700;color:var(--action)} .input {margin-top:8px}
+.viewfinder {min-height:134px;background:var(--view);color:var(--view-ink);border-radius:10px;display:grid;place-items:center;margin:8px 0;text-align:center}
+.primary {background:var(--action);color:#fff;border-color:var(--action)} .design-only,footer {color:var(--muted)}

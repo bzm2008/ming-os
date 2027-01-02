@@ -1,0 +1,66 @@
+{
+  "ghost-downloader": {
+    "current": {
+      "asset_id": 952904567,
+      "commit": "ac5047e553b9839f15816072f0ba463286b96642",
+      "filename": "Ghost-Downloader-v4.7.3-Linux-x86_64.AppImage",
+      "license_file": "LICENSE",
+      "license_sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+      "license_size": 35149,
+      "release_id": 499677224,
+      "sha256": "09c0c610d8b5bd81d59b81710a9224cd628e9cc3237eadf89bd4a6e9c5d3ba2d",
+      "size": 81558008,
+      "tag": "v4.7.3",
+      "tag_object": "ac5047e553b9839f15816072f0ba463286b96642"
+    },
+    "license": "GPL-3.0",
+    "previous": {
+      "asset_id": 939445476,
+      "commit": "029a2b8ad00cf3974f436db051a0708f66b513f3",
+      "filename": "Ghost-Downloader-v4.7.1-Linux-x86_64.AppImage",
+      "license_file": "LICENSE",
+      "license_sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+      "license_size": 35149,
+      "release_id": 497077851,
+      "sha256": "57f061df3252c125446d98cd5d139312221dd47ebea163b8f082b34b043f3d59",
+      "size": 79948280,
+      "tag": "v4.7.1",
+      "tag_object": "029a2b8ad00cf3974f436db051a0708f66b513f3"
+    },
+    "publisher_docs": [
+      "https://github.com/XiaoYouChR/Ghost-Downloader-3",
+      "https://github.com/XiaoYouChR/Ghost-Downloader-3/releases/tag/v4.7.1",
+      "https://github.com/XiaoYouChR/Ghost-Downloader-3/releases/tag/v4.7.3",
+      "https://raw.githubusercontent.com/XiaoYouChR/Ghost-Downloader-3/029a2b8ad00cf3974f436db051a0708f66b513f3/LICENSE",
+      "https://raw.githubusercontent.com/XiaoYouChR/Ghost-Downloader-3/ac5047e553b9839f15816072f0ba463286b96642/LICENSE",
+      "https://github.com/XiaoYouChR/Ghost-Downloader-3/releases/expanded_assets/v4.7.1",
+      "https://github.com/XiaoYouChR/Ghost-Downloader-3/releases/expanded_assets/v4.7.3"
+    ],
+    "repository": "XiaoYouChR/Ghost-Downloader-3",
+    "scope": "网盘与下载 · Ghost Downloader（幽灵下载管理器）官方 amd64 AppImage 双版本。静态审查候选；不预装、不启用 Feature Pack，不测试真实媒体、代理或外部下载源。后续 VM 仅使用本地回环合成文本和图片对象。",
+    "source_review": {
+      "anonymous_release_api_recheck_status": 403,
+      "application_runtime_verified": false,
+      "architecture": "amd64 (publisher filename; binary architecture pending)",
+      "channel": "Official GitHub Releases",
+      "complete_binary_license_clearance": false,
+      "date_utc": "2026-12-30",
+      "debian_13_abi_verified": false,
+      "expanded_assets_digest_rechecked": true,
+      "feature_pack_default_behavior_verified": false,
+      "feature_pack_market_in_current_release": true,
+      "feature_pack_network_behavior_verified": false,
+      "feature_pack_plugin_authorization_verified": false,
+      "fixed_commit_license_rechecked": true,
+      "full_content_digest_source": "GitHub release asset metadata; package body verification pending",
+      "installation_verified": false,
+      "license_scope": "GPL-3.0 text at the pinned source commits",
+      "new_application_count": 0,
+      "release_and_asset_id_source": "domestic-source11/ghost-downloader-public-identities.json; fresh anonymous API recheck blocked with HTTP 403. CI source verification remains required.",
+      "release_approved": false,
+      "review_hold": "Feature Pack default state, network access and plugin code/authorization require separate assessment. Upstream release notes document third-party pack management and optional registry/mirror access; neither default activation nor actual behavior has been verified.",
+      "tag_refs_rechecked": true,
+      "upgrade_verified": false
+    }
+  }
+}

@@ -1,0 +1,116 @@
+[
+  {
+    "summary": "反馈系统使用问题",
+    "component": "系统",
+    "step": "未指定",
+    "error_code": null
+  },
+  {
+    "summary": "无法打开无线网络密码框",
+    "component": "设置中心 · 无线网络",
+    "step": "显示密码输入框",
+    "error_code": "E_WIFI_INLINE"
+  },
+  {
+    "summary": "无法选择扫描到的网络",
+    "component": "设置中心 · 无线网络",
+    "step": "读取扫描结果",
+    "error_code": "E_WIFI_SCAN_RECORD"
+  },
+  {
+    "summary": "无线网络认证未通过",
+    "component": "设置中心 · 无线网络",
+    "step": "身份验证",
+    "error_code": "E_WIFI_AUTH_REQUIRED"
+  },
+  {
+    "summary": "无线网络连接超时",
+    "component": "设置中心 · 无线网络",
+    "step": "建立连接",
+    "error_code": "E_WIFI_TIMEOUT"
+  },
+  {
+    "summary": "无法连接无线网络",
+    "component": "设置中心 · 无线网络",
+    "step": "建立连接",
+    "error_code": "E_WIFI_CONNECT_FAILED"
+  },
+  {
+    "summary": "软件安装器正忙",
+    "component": "软件安装",
+    "step": "申请安装锁",
+    "error_code": "E_PACKAGE_BUSY"
+  },
+  {
+    "summary": "无法满足软件包依赖",
+    "component": "软件安装",
+    "step": "解析安装依赖",
+    "error_code": "E_RESOLVER_FAILED"
+  },
+  {
+    "summary": "无法确认软件是否安装成功",
+    "component": "软件安装",
+    "step": "确认安装状态",
+    "error_code": "E_INSTALL_NOT_VERIFIED"
+  },
+  {
+    "summary": "软件安装后无法启动",
+    "component": "软件安装",
+    "step": "验证启动入口",
+    "error_code": "E_LAUNCH_NOT_READY"
+  },
+  {
+    "summary": "桌面未显示新安装的软件",
+    "component": "软件安装",
+    "step": "刷新桌面入口",
+    "error_code": "E_DESKTOP_REFRESH_FAILED"
+  },
+  {
+    "summary": "桌面或任务栏显示异常",
+    "component": "桌面",
+    "step": "使用桌面",
+    "error_code": null
+  },
+  {
+    "summary": "无法正常关机",
+    "component": "电源管理",
+    "step": "关闭系统",
+    "error_code": null
+  },
+  {
+    "summary": "确认后等待超过 30 秒",
+    "component": "电源管理",
+    "step": "等待重启或关机",
+    "error_code": "E_POWER_SLOW"
+  },
+  {
+    "summary": "无法开始录制",
+    "component": "录制工作台",
+    "step": "开始录制",
+    "error_code": "E_RECORDER_CAPTURE"
+  },
+  {
+    "summary": "无法保存本次录制",
+    "component": "录制工作台",
+    "step": "保存录制",
+    "error_code": "E_RECORDER_SAVE"
+  },
+  {
+    "summary": "无法导出文档",
+    "component": "文档工作台",
+    "step": "导出文档",
+    "error_code": "E_PAPYRUS_EXPORT"
+  },
+  {
+    "summary": "已加入的数据空间离线",
+    "component": "文件管理器",
+    "step": "跨盘复制",
+    "error_code": "E_STORAGE_OFFLINE"
+  },
+  {
+    "summary": "网页视频无法正常播放",
+    "component": "浏览器",
+    "step": "播放视频",
+    "error_code": null
+  }
+]

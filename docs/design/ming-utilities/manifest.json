@@ -1,0 +1,8 @@
+{
+  "schemaVersion": "od-design-system-project/v1",
+  "id": "ming-utilities",
+  "name": "Ming OS 原生小应用",
+  "category": "Desktop Utilities",
+  "description": "用于铭算和 Ming 文件的统一视觉组件稿",
+  "files": {"design":"DESIGN.md","tokens":"tokens.css","components":"components.html"}
+}

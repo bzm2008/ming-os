@@ -347,20 +347,8 @@ static int kill_child(const ming_child *child, int sig)
     return kill(target, sig);
 }
 
-void ming_stop_child(ming_child *child, unsigned grace_ms)
+static void finish_stop(ming_child *child)
 {
-    if (child == NULL || !child->running)
-        return;
-    (void)kill_child(child, SIGTERM);
-    int64_t deadline = now_ms() + (int64_t)grace_ms;
-    for (;;) {
-        (void)ming_reap(child);
-        if (!child->running)
-            break;
-        if (now_ms() >= deadline)
-            break;
-        usleep(50 * 1000);
-    }
     /* 两种情况都要补一次组 SIGKILL：
      *   a) 宽限期到了 leader 还活着 → 升级 KILL；
      *   b) leader 已经退出，但**组里还有残留**（孙进程忽略了 SIGTERM）。
@@ -378,8 +366,46 @@ void ming_stop_child(ming_child *child, unsigned grace_ms)
         }
     }
     /* 最后回收一次（阻塞，防止僵尸）。 */
-    int status = 0;
-    waitpid(child->pid, &status, 0);
+    if (child->running) {
+        while (waitpid(child->pid, NULL, 0) < 0 && errno == EINTR)
+            continue;
+    }
     child->running = false;
     child->ready = false;
+}
+
+void ming_stop_children(ming_child **children, size_t count, unsigned grace_ms)
+{
+    /* 先按原顺序发送 TERM。最后一个收到通知的组件也有完整宽限期，
+     * 多个慢组件不会让退出时间叠加成 N × grace_ms。 */
+    for (size_t i = 0; i < count; i++) {
+        if (children[i] && children[i]->running)
+            (void)kill_child(children[i], SIGTERM);
+        else
+            children[i] = NULL;
+    }
+    const int64_t deadline = now_ms() + (int64_t)grace_ms;
+    for (;;) {
+        bool waiting = false;
+        for (size_t i = 0; i < count; i++) {
+            ming_child *child = children[i];
+            if (!child)
+                continue;
+            (void)ming_reap(child);
+            if (child->running && now_ms() < deadline) {
+                waiting = true;
+                continue;
+            }
+            finish_stop(child);
+            children[i] = NULL;
+        }
+        if (!waiting)
+            return;
+        usleep(50 * 1000);
+    }
+}
+
+void ming_stop_child(ming_child *child, unsigned grace_ms)
+{
+    ming_stop_children(&child, 1, grace_ms);
 }

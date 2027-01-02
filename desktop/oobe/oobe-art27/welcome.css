@@ -1,0 +1,64 @@
+window.welcome27 {
+    background: #86ab99; color: #1c3533;
+    font-family: "Noto Sans CJK SC", sans-serif; font-size: 15px;
+}
+.welcome27 .veil { background: rgba(5,50,46,.17); }
+.welcome27 .report-shade { background: rgba(5,32,30,.62); }
+.welcome27 .report-panel {
+    background: #fff; color: #1c3533; border-radius: 22px;
+    font-size: 11.25pt;
+}
+.welcome27 .report-title {
+    font-size: 1.24em; font-weight: 650; margin: 16px 20px 0;
+}
+.welcome27 .report-panel .report-list button { color: #1c3533; }
+.welcome27 .report-panel .report-status { color: #526d66; }
+.welcome27 .report-panel .report-limited { color: #9e4223; }
+.welcome27 .report-panel button:disabled { color: #617871; }
+.welcome27 .report-panel .report-actions { padding: 12px 16px; }
+.welcome27 .card {
+    background: #fff; border-radius: 28px;
+    box-shadow: 0 25px 70px rgba(3,47,48,.27);
+}
+.welcome27 .landscape {
+    background-color: #bbdfcc;
+    background-size: cover;
+    background-position: 66% 47%;
+    border-radius: 28px 0 0 28px;
+}
+.welcome27 .brand { font-size: 19px; font-weight: 600; margin: 34px; }
+.welcome27 .stage-title { color: #087358; font-weight: 600; font-size: 14px; margin-right: 6px; }
+.welcome27 .dot { min-width: 7px; min-height: 7px; background: #d5e6df; border-radius: 9px; }
+.welcome27 .dot.current { min-width: 25px; background: #0c8567; }
+.welcome27 .title { margin-top: 14px; font-size: 31px; font-weight: 600; letter-spacing: -1px; }
+.welcome27 .oobe-body { font-size: 15px; color: #526d66; margin: 9px 0 22px; }
+.welcome27 button {
+    min-height: 38px; border: none; box-shadow: none; text-shadow: none;
+    border-radius: 12px; padding: 3px 12px; background: transparent;
+    font-weight: 500; color: #087358;
+}
+.welcome27 button:hover { background: #e5f3ee; }
+.welcome27 button:focus-visible, .welcome27 checkbutton:focus-visible {
+    outline: 2px solid #09826a; outline-offset: 1px;
+}
+.welcome27 button.primary {
+    background: #087358; color: white; padding: 4px 28px; font-weight: 600;
+}
+.welcome27 button.primary:hover { background: #065e49; }
+.welcome27 button.connect-account { background: #e1f4ec; }
+.welcome27 button.connect-account:hover { background: #c6ebdb; }
+.welcome27 button.preview { color: #1c3533; border-radius: 12px; padding: 14px 0; font-size: 15px; }
+.welcome27 .preview-title { font-weight: 650; }
+.welcome27 button.divided { border-top: 1px solid #e5eeeb; }
+.welcome27 .tile { padding: 11px; background: #e1f4ec; border-radius: 14px; }
+.welcome27 .description { font-size: 14px; color: #536d66; font-weight: 400; }
+.welcome27 .note { color: #506b63; font-size: 13px; font-weight: 400; }
+.welcome27 .links button { min-height: 28px; padding: 0 4px; }
+.welcome27 .oobe-hint { color: #9e4223; font-size: 14px; }
+.welcome27 checkbutton { padding: 6px 8px; }
+.welcome27 checkbutton:checked { background: #e1f4ec; color: #087358; border-radius: 10px; }
+.welcome27.compact .title { font-size: 29px; }
+.welcome27.compact .oobe-body { font-size: 15px; margin: 8px 0 14px; }
+.welcome27.compact button.preview { padding: 12px 0; }
+.welcome27.compact .description { font-size: 14px; }
+.welcome27.compact .brand { margin: 28px; }

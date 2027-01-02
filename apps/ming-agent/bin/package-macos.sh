@@ -2,14 +2,14 @@
 set -euo pipefail
 
 if [[ $(uname -s) != Darwin || $(uname -m) != arm64 || $# != 2 ]]; then
-    printf 'Usage on macOS arm64: %s VERSION /absolute/output.{dmg,pkg}\n' "$0" >&2
+    printf 'Usage on macOS arm64: %s VERSION /absolute/output.{app,dmg,pkg}\n' "$0" >&2
     exit 2
 fi
 version=$1
 output=$2
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $output = /* && ! -e $output ]]
 case "$output" in
-    *.dmg) ;;
+    *.app|*.dmg) ;;
     *.pkg)
         if [[ ${MING_TEA_MAC_UNSIGNED_PKG_PREVIEW:-0} != 1 &&
               ( -z ${MING_TEA_MAC_SIGN_IDENTITY:-} || ${MING_TEA_MAC_SIGN_IDENTITY} = - ||
@@ -17,7 +17,7 @@ case "$output" in
             printf 'A release PKG requires both app and installer signing identities.\n' >&2
             exit 2
         fi ;;
-    *) printf 'Output must end in .dmg or .pkg.\n' >&2; exit 2 ;;
+    *) printf 'Output must end in .app, .dmg or .pkg.\n' >&2; exit 2 ;;
 esac
 
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.." && pwd)
@@ -45,6 +45,7 @@ while IFS= read -r -d '' file; do
     cp -p "$file" "$source/$relative"
 done < <(find "$repo/system/ming-ai" -maxdepth 1 -type f -name ming_sca.py -print0)
 bundle="$source/apps/ming-agent"
+swiftc -O "$agent/app-chat/computer-mac.swift" -o "$bundle/app-chat/computer-mac"
 mkdir -p "$bundle/.pi"
 cp -p "$agent/.pi/system-prompt.md" "$bundle/.pi/"
 cp -p "$agent/app-chat/ming-update.mjs" "$bundle/app-chat/"
@@ -65,6 +66,10 @@ for python_home in "$stage/python"/cpython-3.12.*-macos-aarch64-none; do
     fi
 done
 uv pip install --python "$resources/python/bin/python3.12" --target "$resources/python-packages" 'aiohttp==3.14.5'
+mkdir -p "$bundle/office"
+cp -p "$agent/office/ming-export.py" "$bundle/office/"
+uv pip install --python "$resources/python/bin/python3.12" --target "$bundle/office/vendor" \
+    'python-docx==1.2.0' 'openpyxl==3.1.5' 'python-pptx==1.0.2' 'reportlab==5.1.3'
 cat > "$resources/sca-python" <<'PYTHON'
 #!/bin/sh
 set -eu
@@ -77,7 +82,9 @@ PYTHON
 chmod 755 "$resources/sca-python"
 "$resources/sca-python" -c 'import aiohttp'
 
-printf '{"name":"ming-tea","productName":"Ming Tea","version":"%s","type":"module","main":"entry.mjs"}\n' "$version" > "$source/package.json"
+app_version=$version
+if [[ $output == *.app ]]; then app_version="$version-preview.local.1"; fi
+printf '{"name":"ming-tea","productName":"Ming Tea","version":"%s","type":"module","main":"entry.mjs"}\n' "$app_version" > "$source/package.json"
 node "$agent/bin/write-update-config.mjs" "$bundle/app-chat"
 cat > "$source/entry.mjs" <<'ENTRY'
 import { join } from 'node:path';
@@ -96,7 +103,9 @@ ENTRY
     -c "Set :CFBundleShortVersionString $version" -c "Set :CFBundleVersion $version" "$app/Contents/Info.plist"
 codesign --force --deep --sign "${MING_TEA_MAC_SIGN_IDENTITY:--}" "$app"
 codesign --verify --deep --strict "$app"
-if [[ $output == *.pkg ]]; then
+if [[ $output == *.app ]]; then
+    mv "$app" "$output"
+elif [[ $output == *.pkg ]]; then
     components="$stage/components.plist"
     cat > "$components" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>

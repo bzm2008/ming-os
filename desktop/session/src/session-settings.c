@@ -108,6 +108,7 @@ void ming_session_settings_default(ming_session_settings *out)
     out->repeat_rate = 25;
     out->tap_to_click = true;
     out->slow_keys = false;
+    out->software_ui = false;
     out->lock_on_screen_off = true;
     out->lock_on_resume = true;
     out->confirm_logout = true;
@@ -145,6 +146,7 @@ void ming_session_settings_load_json(const char *text, ming_session_settings *ou
 #define READ_FLAG(key, field) do { if (read_bool(text, key, &flag)) out->field = flag; } while (0)
     READ_FLAG("input.tap_to_click", tap_to_click);
     READ_FLAG("care.slow_keys", slow_keys);
+    READ_FLAG("appearance.software_ui", software_ui);
     READ_FLAG("session.lock_on_screen_off", lock_on_screen_off);
     READ_FLAG("session.lock_on_resume", lock_on_resume);
     READ_FLAG("session.confirm_logout", confirm_logout);
@@ -154,4 +156,29 @@ void ming_session_settings_load_json(const char *text, ming_session_settings *ou
 #undef READ_FLAG
     /* confirm_shutdown is a safety default: invalid callers cannot disable it
      * merely by omitting the key; a valid explicit false remains supported. */
+}
+
+static bool boot_option(const char *cmdline, const char *value)
+{
+    const size_t n = strlen(value);
+    for (const char *p = cmdline; p && *p; ) {
+        p += strspn(p, " \t\r\n");
+        size_t size = strcspn(p, " \t\r\n");
+        if (size == n && memcmp(p, value, n) == 0)
+            return true;
+        p += size;
+    }
+    return false;
+}
+
+const char *ming_session_ui_mode(const char *cmdline, const char *configured,
+                                 bool user_choice, bool render_node)
+{
+    if (configured && *configured)
+        return "environment";
+    if (boot_option(cmdline, "ming.graphics=compat") || boot_option(cmdline, "nomodeset"))
+        return "boot";
+    if (user_choice)
+        return "user";
+    return render_node ? "automatic" : "no-render-node";
 }

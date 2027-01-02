@@ -1,3 +1,5 @@
+import { accountModelId } from './sca-account.mjs';
+import { modelPolicy } from './model-policy.mjs';
 import { browserToolNames } from './ming-browser.mjs';
 import { EventEmitter, once } from 'node:events';
 import { spawn } from 'node:child_process';
@@ -14,14 +16,15 @@ import { isPrivateFile } from './private-path.mjs';
 import { TaskStore } from './tasks.mjs';
 import { desktopFailureMessage } from './desktop-errors.mjs';
 import { papyrusToolNames } from './papyrus.mjs';
+import { officeTools } from './office-export.mjs';
+import { ChatFiles, chatFileCount, normalizeChatFile } from './chat-files.mjs';
 
 const launcher = fileURLToPath(new URL('../bin/pi', import.meta.url));
 const windowsLauncher = fileURLToPath(new URL('../bin/launch.mjs', import.meta.url));
 const terminalStatuses = ['completed', 'failed', 'stopped'];
-const tools = new Set(['create_app', 'delete_app', 'delegate_task', 'edit_app', 'get_task_status', 'list_apps', 'list_tasks',
-  'preview_app', 'read', 'react_to_message', 'rerun_task', 'search_web']);
-for (const name of [...papyrusToolNames, ...browserToolNames]) tools.add(name);
-
+const tools = new Set(['computer_use', 'create_app', 'delete_app', 'delegate_task', 'edit_app', 'get_task_status', 'list_apps', 'list_tasks',
+  'preview_app', 'propose_goal', 'read', 'react_to_message', 'rerun_task', 'search_web']);
+for (const name of [...Object.values(officeTools), ...papyrusToolNames, ...browserToolNames]) tools.add(name);
 const toolCallPattern = /^[a-zA-Z0-9_.|:-]{1,512}$/;
 
 function agentFields(agentId, agentDepth, parentAgentId) {
@@ -39,10 +42,16 @@ export class DesktopController extends EventEmitter {
   #closing;
   #contextProvider = async () => '';
   #reactionHandler;
+  #goalProposalHandler;
+  #createComputer;
+  #account;
   #retry;
+  files = new ChatFiles();
 
-  constructor() {
+  constructor({createComputer, account} = {}) {
     super();
+    this.#account = account;
+    this.#createComputer = createComputer;
     const path = join(desktopDirectory('desktop'), 'events.sqlite3');
     try { closeSync(openSync(path, 'wx', 0o600)); }
     catch (error) { if (error.code !== 'EEXIST') throw error; }
@@ -81,11 +90,19 @@ export class DesktopController extends EventEmitter {
         seq INTEGER NOT NULL, PRIMARY KEY(session_id, source_session, source_message)
       );`);
     this.#db.exec("CREATE TABLE IF NOT EXISTS session_models (session_id TEXT PRIMARY KEY REFERENCES sessions(id), model_id TEXT NOT NULL)");
+    for (const table of ['session_models', 'desktop_runs']) {
+      if (!this.#db.prepare(`PRAGMA table_info(${table})`).all().some(column => column.name === 'model_policy')) {
+        this.#db.exec(`ALTER TABLE ${table} ADD COLUMN model_policy TEXT`);
+      }
+    }
     if (!this.#db.prepare('PRAGMA table_info(desktop_runs)').all().some(column => column.name === 'model_id')) {
       this.#db.exec("ALTER TABLE desktop_runs ADD COLUMN model_id TEXT NOT NULL DEFAULT 'auto'");
     }
     if (!this.#db.prepare('PRAGMA table_info(desktop_runs)').all().some(column => column.name === 'reply_to_target')) {
       this.#db.exec('ALTER TABLE desktop_runs ADD COLUMN reply_to_target TEXT');
+    }
+    if (!this.#db.prepare('PRAGMA table_info(desktop_runs)').all().some(column => column.name === 'attachments')) {
+      this.#db.exec("ALTER TABLE desktop_runs ADD COLUMN attachments TEXT NOT NULL DEFAULT '[]'");
     }
     this.#transaction(() => this.#recover());
     queueMicrotask(() => this.#drain());
@@ -103,13 +120,13 @@ export class DesktopController extends EventEmitter {
         json_extract(payload, '$.runId')=? AND json_extract(payload, '$.taskGroup')='child' ORDER BY seq`)
         .all(active.session_id, active.run_id);
       for (const {payload} of events) {
-        const {taskId, title, status} = JSON.parse(payload);
-        if (status === 'running') tasks.set(taskId, title);
-        else tasks.delete(taskId);
+        const {seq, sessionId, runId, ...task} = JSON.parse(payload);
+        if (task.status === 'running') tasks.set(task.taskId, task);
+        else tasks.delete(task.taskId);
       }
-      for (const [taskId, title] of tasks) {
-        this.#insert(active.session_id, active.run_id, {kind: 'task', taskGroup: 'child', taskId,
-          parentTaskId: active.run_id, title, status: 'failed'});
+      for (const task of tasks.values()) {
+        this.#insert(active.session_id, active.run_id, {...task,
+          parentTaskId: task.parentTaskId ?? active.run_id, status: 'failed'});
       }
       if (run && (run.kind === 'goal' || run.queued)) this.#insert(active.session_id, active.run_id, this.#taskEvent(run, 'failed'));
       this.#insert(active.session_id, active.run_id, {kind: 'end', status: 'failed', detail: '上次运行意外结束。'});
@@ -125,6 +142,11 @@ export class DesktopController extends EventEmitter {
   setReactionHandler(handler) {
     if (typeof handler !== 'function') throw new TypeError('Expected a reaction handler.');
     this.#reactionHandler = handler;
+  }
+
+  setGoalProposalHandler(handler) {
+    if (typeof handler !== 'function') throw new TypeError('Expected a goal proposal handler.');
+    this.#goalProposalHandler = handler;
   }
 
   canDispatchGoal() {
@@ -174,7 +196,7 @@ export class DesktopController extends EventEmitter {
       if (linked) this.#db.prepare('INSERT INTO notes VALUES (?, ?, ?, ?)').run(sessionId, source.sessionId, source.messageId, note.seq);
       return note;
     });
-    if (inserted) this.emit('event', event);
+    if (inserted) this.#publish(event);
     return event;
   }
 
@@ -236,7 +258,7 @@ export class DesktopController extends EventEmitter {
         .run(run.sessionId, run.id, event.toolCallId, result);
       return this.#insert(run.sessionId, run.id, event);
     });
-    this.emit('event', saved);
+    this.#publish(saved);
   }
 
   #session(id) {
@@ -270,12 +292,12 @@ export class DesktopController extends EventEmitter {
     this.#session(sessionId);
     return this.#transaction(() => {
       const active = this.#db.prepare('SELECT run_id FROM active_run WHERE session_id=?').get(sessionId);
-      const events = this.#db.prepare('SELECT payload FROM events WHERE session_id=? ORDER BY seq').all(sessionId)
-        .map(({payload}) => {
-          const event = JSON.parse(payload);
-          if (['user', 'text', 'note'].includes(event.kind)) event.messageId ??= `${sessionId}:${event.seq}`;
-          return event;
-        });
+      const rows = this.#db.prepare('SELECT payload FROM events WHERE session_id=? ORDER BY seq').iterate(sessionId);
+      const events = Array.from(rows, ({payload}) => {
+        const event = JSON.parse(payload);
+        if (['user', 'text', 'note'].includes(event.kind)) event.messageId ??= `${sessionId}:${event.seq}`;
+        return event;
+      });
       const queuedRunIds = this.#db.prepare("SELECT id FROM desktop_runs WHERE session_id=? AND status='queued' ORDER BY rowid")
         .all(sessionId).map(({id}) => id);
       return {sessionId, events, activeRunId: active?.run_id ?? null, ...(queuedRunIds.length ? {queuedRunIds} : {})};
@@ -334,17 +356,22 @@ export class DesktopController extends EventEmitter {
     if (typeof text !== 'string' || !text.trim() || Buffer.byteLength(text) > 65_536) throw new Error('请输入有效的消息。');
   }
 
-  #enqueue(sessionId, kind, text, {title, source, dispatchId, modelId, replyToTarget} = {}) {
+  #enqueue(sessionId, kind, text, {title, source, dispatchId, modelId, policy, replyToTarget, attachments = []} = {}) {
     const session = this.#session(sessionId);
     const replyTarget = replyToTarget ? JSON.stringify(replyToTarget) : null;
+    const attachmentJson = JSON.stringify(attachments);
+    const selection = policy !== undefined || modelId !== undefined
+      ? modelPolicy(policy, modelId) : this.getModelPolicy(sessionId);
+    const policyJson = JSON.stringify(selection);
     const events = [];
     const row = this.#transaction(() => {
       if (dispatchId) {
         const existing = this.#db.prepare('SELECT * FROM desktop_runs WHERE dispatch_id=?').get(dispatchId);
         if (existing) {
           if (existing.session_id !== sessionId) throw new Error('任务标识已用于其他会话。');
-          if (existing.kind !== kind || existing.text !== text || existing.reply_to_target !== replyTarget ||
-              modelId !== undefined && existing.model_id !== modelId) {
+          if (existing.kind !== kind || existing.text !== text || existing.reply_to_target !== replyTarget || existing.attachments !== attachmentJson ||
+              modelId !== undefined && existing.model_id !== modelId ||
+              policy !== undefined && existing.model_policy !== policyJson) {
             throw new Error('任务标识已用于不同内容。');
           }
           return existing;
@@ -356,22 +383,23 @@ export class DesktopController extends EventEmitter {
       if (kind === 'prompt') {
         if (session.title === '新会话') this.#db.prepare('UPDATE sessions SET title=? WHERE id=?').run(this.#title(text), sessionId);
         const visibleText = replyToTarget
-          ? `引用动态（${replyToTarget.unitId}）\n${replyToTarget.text.trim()}\n\n${text}` : text;
+          ? `引用资讯（${replyToTarget.unitId}）\n${replyToTarget.text.trim()}\n\n${text}` : text;
         const user = this.#insert(sessionId, id, {kind: 'user', text: visibleText,
           ...(replyToTarget ? {replyToTarget} : {}),
+          ...(attachments.length ? {attachments} : {}),
           ...(dispatchId ? {clientMsgId: dispatchId.split(':').at(-1)} : {}), ...(active ? {status: 'queued'} : {})});
         messageId = user.messageId;
         events.push(user);
       }
       const run = {id, session_id: sessionId, kind, text, title: title ?? '', source: source ? JSON.stringify(source) : null,
         dispatch_id: dispatchId ?? null, message_id: messageId, status: 'queued', queued: Number(active), reply_to_target: replyTarget};
-      this.#db.prepare('INSERT INTO desktop_runs (id,session_id,kind,text,title,source,dispatch_id,message_id,status,queued,model_id,reply_to_target) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
+      this.#db.prepare('INSERT INTO desktop_runs (id,session_id,kind,text,title,source,dispatch_id,message_id,status,queued,model_id,reply_to_target,attachments,model_policy) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
         run.id, run.session_id, run.kind, run.text, run.title, run.source, run.dispatch_id, run.message_id, run.status, run.queued,
-        modelId ?? this.getSessionModel(sessionId), run.reply_to_target);
+        selection.main.model, run.reply_to_target, attachmentJson, policyJson);
       if (kind === 'goal' || active) events.push(this.#insert(sessionId, id, this.#taskEvent(run, 'queued')));
       return run;
     });
-    for (const event of events) this.emit('event', event);
+    for (const event of events) this.#publish(event);
     this.#drain();
     return row;
   }
@@ -407,6 +435,18 @@ export class DesktopController extends EventEmitter {
     });
   }
 
+  #publish(event) {
+    // The event is already committed. An unavailable integration must not interrupt
+    // delivery to the chat window or prevent the next queued run from starting.
+    const report = () => console.warn('铭荼事件订阅处理失败', event.kind, event.seq);
+    for (const listener of this.rawListeners('event')) {
+      try {
+        const result = listener.call(this, event);
+        if (result?.then) Promise.resolve(result).catch(report);
+      } catch { report(); }
+    }
+  }
+
   #finish(run, status, detail) {
     const events = this.#transaction(() => {
       this.#db.prepare('DELETE FROM active_run WHERE run_id=?').run(run.id);
@@ -417,13 +457,29 @@ export class DesktopController extends EventEmitter {
       return pending;
     });
     if (this.#active?.id === run.id) this.#active = undefined;
-    for (const event of events) this.emit('event', event);
+    for (const event of events) this.#publish(event);
     queueMicrotask(() => this.#drain());
   }
 
-  getSessionModel(sessionId) {
+  getModelPolicy(sessionId) {
     this.#session(sessionId);
-    return this.#db.prepare('SELECT model_id FROM session_models WHERE session_id=?').get(sessionId)?.model_id ?? 'auto';
+    const row = this.#db.prepare('SELECT * FROM session_models WHERE session_id=?').get(sessionId);
+    // Older clients stored the free account's automatic route as an explicit model.
+    if (row?.model_policy) return modelPolicy(JSON.parse(row.model_policy));
+    return modelPolicy(undefined, row?.model_id === 'free' ? 'auto' : row?.model_id);
+  }
+
+  setModelPolicy(sessionId, value) {
+    this.#session(sessionId);
+    const policy = modelPolicy(value);
+    this.#db.prepare(`INSERT INTO session_models(session_id, model_id, model_policy) VALUES(?,?,?)
+      ON CONFLICT(session_id) DO UPDATE SET model_id=excluded.model_id, model_policy=excluded.model_policy`)
+      .run(sessionId, policy.main.model, JSON.stringify(policy));
+    return {modelId: policy.main.model, policy};
+  }
+
+  getSessionModel(sessionId) {
+    return this.getModelPolicy(sessionId).main.model;
   }
 
   #validateModel(modelId) {
@@ -435,22 +491,27 @@ export class DesktopController extends EventEmitter {
   setSessionModel(sessionId, modelId) {
     this.#session(sessionId);
     this.#validateModel(modelId);
-    this.#db.prepare('INSERT INTO session_models VALUES(?,?) ON CONFLICT(session_id) DO UPDATE SET model_id=excluded.model_id').run(sessionId, modelId);
+    const policy = this.getModelPolicy(sessionId);
+    policy.main.model = modelId;
+    this.setModelPolicy(sessionId, policy);
     return { modelId };
   }
 
-  send(sessionId, text, {dispatchId, modelId, replyToTarget} = {}) {
+  send(sessionId, text, {dispatchId, modelId, policy, replyToTarget, attachments = []} = {}) {
     this.#validateText(text);
     if (dispatchId !== undefined && (typeof dispatchId !== 'string' || !dispatchId || dispatchId.length > 300)) throw new Error('任务标识无效。');
     if (modelId !== undefined) this.#validateModel(modelId);
     if (replyToTarget !== undefined) {
       if (!replyToTarget || replyToTarget.type !== 'feed_unit' || typeof replyToTarget.unitId !== 'string' ||
           !/^[A-Za-z0-9_-]{1,160}$/u.test(replyToTarget.unitId) || typeof replyToTarget.text !== 'string' ||
-          !replyToTarget.text.trim() || replyToTarget.text.length > 1000) throw new Error('动态引用无效。');
+          !replyToTarget.text.trim() || replyToTarget.text.length > 1000) throw new Error('资讯引用无效。');
       const envelope = `MING_USER_MESSAGE_V1\n${JSON.stringify({text, reply_to_target: replyToTarget})}`;
-      if (Buffer.byteLength(envelope) > 65_536) throw new Error('动态引用或消息内容过长。');
+      if (Buffer.byteLength(envelope) > 65_536) throw new Error('资讯引用或消息内容过长。');
     }
-    const run = this.#enqueue(sessionId, 'prompt', text, {title: this.#title(text), dispatchId, modelId, replyToTarget});
+    if (!Array.isArray(attachments) || attachments.length > chatFileCount ||
+        new Set(attachments.map(file => file?.id)).size !== attachments.length) throw new Error('附件列表无效。');
+    const run = this.#enqueue(sessionId, 'prompt', text, {title: this.#title(text), dispatchId, modelId, policy, replyToTarget,
+      attachments: attachments.map(normalizeChatFile)});
     return {runId: run.id};
   }
 
@@ -484,6 +545,7 @@ export class DesktopController extends EventEmitter {
     let state;
     let provider;
     let killTimer;
+    let computer;
     try {
       signal.throwIfAborted();
       if (/^\s*!/.test(text)) {
@@ -492,12 +554,26 @@ export class DesktopController extends EventEmitter {
         return;
       }
       const {startScaProvider} = await import('./sca-provider.mjs');
-      const context = await this.#contextProvider(run.sessionId);
-      provider = await startScaProvider();
+      const goalId = run.kind === 'goal' && run.source ? JSON.parse(run.source).id : undefined;
+      const context = await this.#contextProvider(run.sessionId, goalId);
+      const attachments = await this.files.promptContext(run.sessionId, JSON.parse(run.attachments ?? '[]'));
+      // Resolve once at execution time, including scheduled and relayed runs.
+      // Keep the persisted Auto intent across plan changes and queue retries.
+      const policy = modelPolicy(JSON.parse(run.model_policy ?? '{}'), run.model_id ?? 'auto');
+      const account = await this.#account?.();
+      if (account && Object.values(policy).some(row => row.model === 'auto')) {
+        const automatic = accountModelId(account);
+        for (const row of Object.values(policy)) if (row.model === 'auto') row.model = automatic;
+      }
+      // Keep every tool turn in this worker on the same local login revision.
+      provider = await startScaProvider({revision: account?.revision});
       signal.throwIfAborted();
       const env = {...process.env, MING_AGENT_DESKTOP_SESSION: run.sessionId, MING_AGENT_DESKTOP_RUN: run.id,
         MING_SCA_SESSION_URL: provider.baseUrl, MING_SCA_SESSION_KEY: provider.apiKey,
-        MING_SCA_MODEL: run.model_id ?? 'auto'};
+        MING_SCA_POLICY: JSON.stringify(policy), MING_SCA_MODEL: policy.main.model};
+      const interactive = this.#createComputer && run.kind === 'prompt' && !run.source && !run.dispatch_id && env.MING_AGENT_HOSTED !== '1';
+      if (interactive) env.MING_COMPUTER_USE = '1';
+      else delete env.MING_COMPUTER_USE;
       if (run.source) env.MING_AGENT_DESKTOP_SOURCE = run.source;
       else delete env.MING_AGENT_DESKTOP_SOURCE;
       for (const key of ['SILICONFLOW_API_KEY', 'MING_AGENT_MOBILE', 'MING_AGENT_MOBILE_TOKEN',
@@ -526,7 +602,33 @@ export class DesktopController extends EventEmitter {
               incoming = incoming.then(async () => {
                 try { await this.#reactionHandler?.(run.sessionId, event); } catch { /* Invalid or stale target. */ }
               });
-            } else this.#handleWorkerEvent(run, event);
+            } else if (event.kind === 'computer-request' && interactive && desktopId.test(event.requestId) &&
+                typeof event.toolCallId === 'string' && toolCallPattern.test(event.toolCallId)) {
+              incoming = incoming.then(async () => {
+                if (signal.aborted || state) return;
+                const reply = {type: 'computer-result', requestId: event.requestId};
+                try {
+                  computer ??= await this.#createComputer(signal);
+                  const snapshot = await computer.execute(event.input, (status, detail) => {
+                    this.#record(run, {kind: 'approval', toolName: 'computer_use', toolCallId: event.toolCallId, status, detail});
+                  });
+                  if (!signal.aborted) send({...reply, snapshot});
+                } catch (error) {
+                  if (!signal.aborted) send({...reply, error: String(error.message || '无法完成电脑操作。').slice(0, 240)});
+                }
+              });
+            } else if (event.kind === 'goal-proposal-request') {
+              incoming = incoming.then(() => this.#handleWorkerEvent(run, event, send));
+            } else if (event.kind === 'file') {
+              incoming = incoming.then(async () => {
+                try {
+                  const attachment = await this.files.importArtifact(run.sessionId, event.libraryPath);
+                  this.#record(run, {kind: 'file', attachment});
+                } catch {
+                  this.#record(run, {kind: 'note', text: '生成的文件暂时无法在对话中打开，请查看资源库。'});
+                }
+              });
+            } else this.#handleWorkerEvent(run, event, send);
           }
         } catch {
           child.kill('SIGKILL');
@@ -535,8 +637,10 @@ export class DesktopController extends EventEmitter {
       try {
         send({type: 'prompt', text, ...(run.reply_to_target ? {replyToTarget: JSON.parse(run.reply_to_target)} : {}),
           context: typeof context === 'string' ? context.slice(0, 24_000) : '',
+          attachments,
           messageId: run.message_id});
         const [code] = await once(child, 'close');
+        computer?.close();
         await incoming;
         if (code !== 0 && !state) state = {status: 'failed', detail: '本地 Pi 启动失败，请检查安装文件后重试。'};
       } finally {
@@ -547,17 +651,39 @@ export class DesktopController extends EventEmitter {
       state = {status: 'failed', detail: desktopFailureMessage(error)};
     } finally {
       clearTimeout(killTimer);
+      computer?.close();
       try { await provider?.close(); } catch { /* The child has already exited. */ }
       const status = terminalStatuses.includes(state?.status) ? state.status : 'failed';
       for (const [id, task] of run.children) {
         this.#record(run, {...task, taskId: id, status: signal.aborted ? 'stopped' : 'failed'});
       }
-      this.#finish(run, signal.aborted ? 'stopped' : status,
-        signal.aborted ? undefined : state?.detail ?? (status === 'failed' ? desktopFailureMessage() : undefined));
+      let detail = state?.detail ?? (status === 'failed' ? desktopFailureMessage() : undefined);
+      if (status === 'failed' && run.savedProposal) {
+        detail = `目标提案已保存，等待你确认。最后的回复未完成，请到「目标」查看，无需重复创建。${detail}`;
+      }
+      this.#finish(run, signal.aborted ? 'stopped' : status, signal.aborted ? undefined : detail);
     }
   }
 
-  #handleWorkerEvent(run, event) {
+  #handleWorkerEvent(run, event, send) {
+    if (event.kind === 'goal-proposal-request' && typeof event.requestId === 'string' && desktopId.test(event.requestId)) {
+      return Promise.resolve().then(async () => {
+        try {
+          if (!this.#goalProposalHandler || !run.message_id) throw new Error('无法保存目标提案。');
+          const goal = await this.#goalProposalHandler({sessionId: run.sessionId, messageId: run.message_id,
+            title: event.title, condition: event.condition, dueAt: event.dueAt, repeat: event.repeat, steps: event.steps});
+          this.#record(run, {kind: 'goal-proposal', goalId: goal.id, title: goal.title, condition: goal.condition,
+            dueAt: goal.dueAt, repeat: goal.repeat, steps: goal.steps, status: goal.status});
+          run.savedProposal = {toolCallId: event.toolCallId, goalId: goal.id};
+          send({type: 'goal-proposal-result', requestId: event.requestId,
+            goal: {id: goal.id, title: goal.title, dueAt: goal.dueAt, repeat: goal.repeat,
+              status: goal.status, message: '目标提案已保存，等待用户确认。'}});
+        } catch (error) {
+          send({type: 'goal-proposal-result', requestId: event.requestId,
+            error: String(error?.message || '无法保存目标提案。').slice(0, 300)});
+        }
+      });
+    }
     if (event.kind === 'text' && typeof event.text === 'string') {
       this.#record(run, {kind: 'text', text: event.text});
       return;
@@ -585,6 +711,8 @@ export class DesktopController extends EventEmitter {
     if (agentId && agentId !== run.id && !run.children.has(agentId)) return;
     if (kind === 'tool' && ['running', 'completed', 'failed'].includes(status)) {
       this.#record(run, {kind, toolCallId, toolName, status,
+        ...(toolName === 'propose_goal' && status === 'completed' && run.savedProposal?.toolCallId === toolCallId &&
+          {goalId: run.savedProposal.goalId}),
         ...agentFields(agentId ?? run.id, agentDepth ?? 0, parentAgentId ?? (agentId === run.id ? null : run.id))}, result);
     } else if (kind === 'approval' && ['waiting', 'allowed', 'denied', 'timeout'].includes(status)) {
       this.#record(run, {kind, toolCallId, toolName, status, ...(typeof detail === 'string' ? {detail: detail.slice(0, 120)} : {})});
@@ -658,8 +786,22 @@ export class DesktopController extends EventEmitter {
         this.#insert(sessionId, runId, {kind: 'end', status: 'stopped'})];
     });
     if (!events) return false;
-    for (const event of events) this.emit('event', event);
+    for (const event of events) this.#publish(event);
     return true;
+  }
+
+  stopCloudRuns() {
+    const events = this.#transaction(() => {
+      const queued = this.#db.prepare("SELECT * FROM desktop_runs WHERE kind IN ('prompt','goal') AND status='queued' ORDER BY rowid").all();
+      if (!queued.length) return [];
+      this.#db.prepare("UPDATE desktop_runs SET status='stopped' WHERE kind IN ('prompt','goal') AND status='queued'").run();
+      return queued.flatMap(run => [
+        this.#insert(run.session_id, run.id, this.#taskEvent(run, 'stopped')),
+        this.#insert(run.session_id, run.id, {kind: 'end', status: 'stopped'}),
+      ]);
+    });
+    if (['prompt', 'goal'].includes(this.#active?.kind)) this.#active.abort.abort();
+    for (const event of events) this.#publish(event);
   }
 
   close() {

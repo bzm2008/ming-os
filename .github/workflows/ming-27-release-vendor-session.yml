@@ -1,0 +1,136 @@
+name: Ming 27 release official DEB desktop sessions
+on:
+  push:
+    branches: [codex/ming-os-27-release]
+    paths: ['tools/vm27/vendor-release-candidate', 'tools/vm27/vendor-release-checkpoint']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  scope:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      apps: ${{ steps.select.outputs.apps }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - id: select
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          allowed = ['wechat', 'qq', 'tencent-meeting', 'xmind', 'utools', 'workbuddy']
+          path = Path('tools/vm27/vendor-release-checkpoint')
+          apps = allowed
+          if path.exists():
+              assert path.is_file() and not path.is_symlink() and path.stat().st_size < 1024
+              apps = json.loads(path.read_text())
+          assert isinstance(apps, list) and 1 <= len(apps) <= len(allowed)
+          assert all(isinstance(app, str) and app in allowed for app in apps)
+          assert len(set(apps)) == len(apps)
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              print('apps=' + json.dumps(apps, separators=(',', ':')), file=output)
+          PY
+  vendor-session:
+    needs: scope
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        app: ${{ fromJSON(needs.scope.outputs.apps) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Bind the release-only four-field pin to the exact image job
+        id: image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          install -d -m700 "$RUNNER_TEMP/vendor-report"
+          echo '{"passed":false,"stage":"image-identity"}' > "$RUNNER_TEMP/vendor-report/report.json"
+          pin=tools/vm27/vendor-release-candidate
+          [[ -f "$pin" && ! -L "$pin" && $(awk 'END {print NR}' "$pin") == 1 ]]
+          [[ $(cat "$pin") =~ ^[1-9][0-9]{5,15}\ [a-f0-9]{40}\ [a-f0-9]{64}\ [1-9][0-9]{8,9}$ ]]
+          read -r run sha digest size <<< "$(cat "$pin")"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" '
+            .head_repository.full_name=="bzm2008/ming-os" and .head_sha==$sha and
+            .head_branch=="codex/ming-os-27-release" and .path==".github/workflows/ming-27-iso.yml"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e '
+            any(.jobs[]; .name=="image" and .conclusion=="success")'
+          gh run download "$run" -n "ming27-release-$sha" --dir "$RUNNER_TEMP/media"
+          for file in build.json audit.json profile.json ming-os-27.0.0-amd64.iso; do
+            test -f "$RUNNER_TEMP/media/$file" && test ! -L "$RUNNER_TEMP/media/$file" || exit 1
+          done
+          jq -e --arg sha "$sha" --arg hash "$digest" --argjson bytes "$size" '
+            .source_commit==$sha and .iso_sha256==$hash and .iso_size==$bytes and
+            .architecture=="amd64" and .version=="27.0.0" and .profile=="release-candidate" and
+            .release_eligible==true and .xiahai_included==false' "$RUNNER_TEMP/media/build.json"
+          jq -e '.ok == true and .rootfs.errors == []' "$RUNNER_TEMP/media/audit.json"
+          jq -e '.ship_authorized==false and .production_signed==false' "$RUNNER_TEMP/media/profile.json"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ steps.image.outputs.sha }}
+          path: pinned-vendor-source
+          persist-credentials: false
+          sparse-checkout: |
+            assets/ming-store.py
+            assets/ming-store-core.py
+            assets/ming-store-control.py
+            assets/ming_market27.py
+            assets/ming_install_review.py
+            assets/ming_apt_plan.py
+            assets/ming-store-catalog/vendor-official.json
+            assets/ming-permissions.py
+            assets/ming_permissions27.py
+            assets/ming_portal27.py
+            desktop/shell/ming-shell
+            desktop/shell/ming_shell/__init__.py
+            desktop/shell/ming_shell/taskbar27.py
+            desktop/shell/ming_shell/tray27.py
+            desktop/shell/ming_shell/tray27_bus.py
+            desktop/shell/ming_shell/tray27_gtk.py
+          sparse-checkout-cone-mode: false
+      - name: Exercise the installed GTK Store and offline application on a fresh KVM disk
+        env:
+          CANDIDATE_SHA: ${{ steps.image.outputs.sha }}
+          VENDOR_APP: ${{ matrix.app }}
+        run: |
+          set -euo pipefail
+          test "$(git -C pinned-vendor-source rev-parse HEAD)" = "$CANDIDATE_SHA"
+          test -c /dev/kvm
+          sudo apt-get -qq update
+          sudo apt-get -o Acquire::Retries=3 -yqq install --no-install-recommends qemu-system-x86 qemu-utils \
+            fdisk e2fsprogs python3-pil python3-guestfs tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng
+          if ! compgen -G "/boot/vmlinuz-*" >/dev/null; then
+            sudo apt-get -yqq --no-install-recommends install linux-image-virtual
+          fi
+          /usr/bin/python3 -B -m unittest discover -s tests -p test_vendor_session27.py
+          /usr/bin/python3 -B -m unittest discover -s tests -p test_tray_action27.py
+          sudo timeout --kill-after=12s 1800s env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 \
+            GITHUB_ACTIONS=true CI=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" \
+            LIBGUESTFS_BACKEND=direct CANDIDATE_SHA="$CANDIDATE_SHA" \
+            /usr/bin/python3 -B tools/vm27/vendor_probe.py "$RUNNER_TEMP" "$VENDOR_APP"
+          jq -e '.passed and .stage=="verified" and .root_journal_confirmed and .link_down
+                 and (.windows | length)==2 and (.app!="workbuddy" or
+                   (.window_lifecycle_passed and .normal_exit and .renderer_restricted
+                    and .metadata_and_deb_received and .remove_submitted and
+                    (.offline_boots==["reopen","remove"])))' "$RUNNER_TEMP/vendor-report/report.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: ming27-release-vendor-${{ matrix.app }}
+          path: |
+            ${{ runner.temp }}/vendor-report/report.json
+            ${{ runner.temp }}/vendor-report/review.png
+            ${{ runner.temp }}/vendor-report/permissions.png
+          if-no-files-found: error
+          retention-days: 14

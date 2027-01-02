@@ -1,0 +1,110 @@
+name: Ming 27 independent media and VM readback
+on:
+  push:
+    branches: [codex/ming-os-27-rc3]
+    paths: ['tools/vm27/review-candidate', 'tools/vm27/review-checkpoint']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  readback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify repository, build job, artifact and all four boot receipts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          read -r run sha digest matrix <tools/vm27/review-candidate
+          [[ "$run" =~ ^[0-9]+$ && "$matrix" =~ ^[0-9]+$ && "$sha" =~ ^[0-9a-f]{40}$ && "$digest" =~ ^[0-9a-f]{64}$ ]]
+          mkdir "$RUNNER_TEMP/proof"
+          for id in "$run" "$matrix"; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id" | jq -e --arg repo "$GITHUB_REPOSITORY" \
+              '.head_repository.full_name==$repo and .head_branch=="codex/ming-os-27-rc3" and
+               (.path==".github/workflows/ming-27-iso.yml" or .path==".github/workflows/ming-27-vm.yml")'
+          done
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" \
+            '.head_sha==$sha and .path==".github/workflows/ming-27-iso.yml"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e 'any(.jobs[]; .name=="image" and .conclusion=="success")'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$matrix/jobs" | jq -e \
+            '[.jobs[]|select((.name|test("vm \\((bios|uefi), (2048|4096)\\)$")) and .conclusion=="success")]|length==4'
+          gh run download "$run" -n "ming27-beta-$sha" --dir "$RUNNER_TEMP/media"
+          gh run download "$matrix" -p 'ming27-vm-*' --dir "$RUNNER_TEMP/matrix"
+          cd "$RUNNER_TEMP/media"
+          jq -e --arg sha "$sha" --arg digest "$digest" \
+            '.source_commit==$sha and .iso_sha256==$digest and (.version=="27.0.0-rc.3") and (.profile=="beta-candidate") and (.release_eligible==true)' build.json
+          sha256sum --check --strict SHA256SUMS
+          cp build.json SHA256SUMS profile.json live.sha256 index-check.json boot.txt package-check.json audit.json packages.txt "$RUNNER_TEMP/proof/"
+          cd "$GITHUB_WORKSPACE"
+          python3 -IB tools/vm27/verify.py "$RUNNER_TEMP/media" "$RUNNER_TEMP/matrix" >"$RUNNER_TEMP/proof/review.json"
+          python3 -IB - "$RUNNER_TEMP" "$run" "$matrix" <<'PY'
+          import json,sys,pathlib,hashlib,shutil
+          root=pathlib.Path(sys.argv[1])
+          dest=root/'proof'
+          result=json.loads((dest/'review.json').read_bytes())
+          assert result['build']==json.loads((dest/'build.json').read_bytes())
+          assert len(result['machines'])==4
+          assert sum(len(a) for a in result['power_seconds'].values())==84
+          assert all(max(a)<=10 for a in result['power_seconds'].values())
+          for name in result['machines']:
+              folder=root/'matrix'/('ming27-vm-'+name)
+              record=json.loads((folder/'first-run.json').read_bytes())
+              assert record==dict(owner_enrolled=True,skip_persisted=True,repeated_launch=False,legacy_complete=True)
+              result['machines'][name]['onboarding']=record
+              if result['build']['version'].startswith('27.0.0-rc.'):
+                  assert all(d.get('brand_verified') for d in json.loads((folder/'window-timing.json').read_bytes()).values())
+              target=dest/name
+              target.mkdir()
+              frames=['welcome','desktop','desktop-again','settings','files','store','menu']
+              if name=='uefi-2048':
+                  frames += ['live','layout','finished','greeter','search','tea','recorder','papyrus','tasks','reboot-confirmation','shutdown-confirmation']
+              for frame in frames:
+                  p=folder/(frame+'.png')
+                  assert p.is_file() and not p.is_symlink()
+                  shutil.copyfile(p,target/p.name)
+          result.update(media_run=int(sys.argv[2]),matrix_run=int(sys.argv[3]),scope="offline installation and power only")
+          (dest/'review.json').write_text(json.dumps(result,indent=2))
+          files={str(p.relative_to(dest)):hashlib.sha256(p.read_bytes()).hexdigest()
+                 for p in sorted(dest.rglob('*')) if p.is_file()}
+          (dest/'files.sha256').write_text(''.join(f"{v}  {k}\n" for k,v in files.items()))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ming27-four-boot-readback
+          path: ${{ runner.temp }}/proof/
+          if-no-files-found: error
+          retention-days: 14
+  private-copy:
+    # Only this one internal handoff. The ordinary readback never consumes
+    # a delta; it still boots and hashes the original GitHub media.
+    if: >-
+      github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-dev' &&
+      startsWith(github.event.head_commit.message, 'lab: verify review against rc-02 96ae6b7820f3')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Recheck both complete archives and each reconstructed block
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -IB tools/vm27/archive_diff.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qinglan-private-archive-transfer
+          path: ${{ runner.temp }}/transfer/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qinglan-private-preview-transfer
+          path: ${{ runner.temp }}/preview-transfer/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2

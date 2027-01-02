@@ -53,6 +53,17 @@ class InputRepairTests(unittest.TestCase):
             self.assertFalse(second["changed"])
             self.assertFalse((home / ".xinputrc.ming-legacy-backup").exists())
 
+    def test_missing_file_repair_keeps_custom_groups_and_settings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = pathlib.Path(directory)
+            config = home / ".config/fcitx5"
+            config.mkdir(parents=True)
+            (config / "profile").write_text("Name=custom\n")
+            (config / "config").write_text("[Hotkey]\n# custom\n")
+            self.repair.repair_home(home)
+            self.assertEqual((config / "profile").read_text(), "Name=custom\n")
+            self.assertEqual((config / "config").read_text(), "[Hotkey]\n# custom\n")
+
 
 if __name__ == "__main__":
     unittest.main()

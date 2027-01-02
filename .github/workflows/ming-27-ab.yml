@@ -1,0 +1,77 @@
+name: Ming 27 offline application measurements
+on:
+  push:
+    branches: [codex/ming-os-27-release]
+    paths: ['tools/vm27/ab-request']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  applications:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 210
+    strategy:
+      fail-fast: false
+      matrix:
+        memory: [2048, 4096]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Bind each ISO to the pinned successful build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          fetch_image() {
+            local side=$1 branch=$2 artifact=$3 run=$4 commit=$5 digest=$6 bytes=$7
+            [[ "$run" =~ ^[1-9][0-9]{5,15}$ && "$commit" =~ ^[a-f0-9]{40}$ ]]
+            [[ "$digest" =~ ^[a-f0-9]{64}$ && "$bytes" =~ ^[1-9][0-9]{8,9}$ ]]
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$commit" --arg branch "$branch" '
+              .head_repository.full_name=="bzm2008/ming-os" and .head_sha==$sha and .head_branch==$branch
+              and .path==".github/workflows/ming-27-iso.yml"'
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e '
+              any(.jobs[]; .name=="image" and .conclusion=="success")'
+            gh run download "$run" -n "ming27-$artifact-$commit" --dir "$RUNNER_TEMP/ab-$side"
+            jq -e --arg sha "$commit" --arg hash "$digest" --argjson bytes "$bytes" '
+              .source_commit==$sha and .iso_sha256==$hash and .iso_size==$bytes and .release_eligible==true' \
+              "$RUNNER_TEMP/ab-$side/build.json"
+          }
+          fetch_image baseline codex/ming-os-27-rc3 beta 52245909844 840c035ac465630abb3e45ed395cd2292239c8bb \
+            83c3a882c04bce82d7240f577bceb927eeb97e04679dba4ba6710244879ad3ad 1859053568
+          if [[ $(awk 'END {print NR}' tools/vm27/ab-request) == 2 ]]; then
+            read -r run sha digest bytes <<< "$(tail -1 tools/vm27/ab-request)"
+            fetch_image candidate codex/ming-os-27-release release "$run" "$sha" "$digest" "$bytes"
+          fi
+      - name: Prepare KVM and guestfs on the ephemeral runner
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          sudo apt-get -qq update
+          sudo apt-get -o Acquire::Retries=3 -yqq install --no-install-recommends qemu-system-x86 qemu-utils \
+            fdisk e2fsprogs python3-guestfs python3-pil tesseract-ocr tesseract-ocr-eng tesseract-ocr-chi-sim
+          if ! compgen -G "/boot/vmlinuz-*" >/dev/null; then
+            sudo apt-get -o Acquire::Retries=3 -yqq install --no-install-recommends linux-image-virtual
+          fi
+      - name: Install and measure in a detached network namespace
+        run: |
+          set -euo pipefail
+          sudo unshare --net -- env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 \
+            GITHUB_ACTIONS=true CI=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" \
+            GITHUB_RUN_ID="$GITHUB_RUN_ID" GITHUB_SHA="$GITHUB_SHA" \
+            LIBGUESTFS_BACKEND=direct /usr/bin/python3 -B tools/vm27/ab_probe.py "$RUNNER_TEMP" "${{ matrix.memory }}"
+          for report in "$RUNNER_TEMP"/ab-results/*/report.json; do
+            jq -e '.launch_passed==true and .clean_shutdown==true and .stage=="finished" and
+                   (.mode!="hour" or .endurance_passed==true)' "$report"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: ming27-ab-${{ matrix.memory }}
+          path: |
+            ${{ runner.temp }}/ab-results/paired.json
+            ${{ runner.temp }}/ab-results/*/report.json
+            ${{ runner.temp }}/ab-results/*/*.png
+          retention-days: 7
+          if-no-files-found: warn

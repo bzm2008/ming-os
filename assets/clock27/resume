@@ -1,0 +1,5 @@
+#!/bin/sh
+if [ "${1:-}" = post ]; then
+    /usr/bin/systemctl --no-block start ming-clock-check.service
+fi
+exit 0

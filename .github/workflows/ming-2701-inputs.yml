@@ -1,0 +1,40 @@
+name: Ming 27.0.1 private X11 window drag and Shift
+on:
+  push:
+    branches: [codex/ming-os-27-0-1]
+    paths: ['tools/qa/inputs2701/request']
+permissions:
+  contents: read
+jobs:
+  inputs:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-0-1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Prepare Debian GTK, Qt and Fcitx tools
+        run: |
+          set -euo pipefail
+          mkdir -m700 "$RUNNER_TEMP/inputs"
+          printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/inputs/commit.txt"
+          docker build -t ming-input-test --build-arg QA_UID="$(id -u)" tools/qa/inputs2701
+      - name: Compile ming-wm and exercise private Xvfb, XTEST and native input services
+        timeout-minutes: 9
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt=no-new-privileges \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,size=1300m --tmpfs /run:rw,nosuid,nodev,size=32m \
+            -v "$PWD:/source:ro" -v "$RUNNER_TEMP/inputs:/proof" ming-input-test
+          for scenario in fresh upgraded restart; do
+            jq -e '.passed and .qt6 and .gtk3 and .ssd and .left_shift and .right_shift and .combos' \
+              "$RUNNER_TEMP/inputs/$scenario.json"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming-2701-inputs
+          path: ${{ runner.temp }}/inputs/
+          retention-days: 14
+          if-no-files-found: warn

@@ -566,7 +566,8 @@ class TestAppListAndKeys(LauncherRenderTest):
     def test_keyboard_home_and_end(self):
         launcher = self.make_launcher()
         launcher.show()
-        launcher._on_key_pressed(None, self.mod.KEY_END, 0, 0)
+        self.assertEqual(self.mod.KEY_END, 0xff57)
+        launcher._on_key_pressed(None, 0xff57, 0, 0)
         self.assertEqual(launcher.selected_index, len(launcher.apps) - 1)
         launcher._on_key_pressed(None, self.mod.KEY_HOME, 0, 0)
         self.assertEqual(launcher.selected_index, 0)

@@ -1,0 +1,64 @@
+name: Ming 27.0.2 notification center private session
+on:
+  push:
+    branches: [codex/ming-os-27-0-2]
+    paths: ['tools/qa/notify2702/request']
+permissions:
+  contents: read
+jobs:
+  private-session:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-0-2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Create a clean GTK desktop with an isolated session bus
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          grep -Eq '^notify [0-9]{2}$' tools/qa/notify2702/request
+          install -d -m700 "$RUNNER_TEMP/notify-frames"
+          docker build --build-arg TEST_USER="$(id -u)" -t ming2702-notify - <<'DOCKER'
+          FROM debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f
+          ARG TEST_USER
+          RUN apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update -qq && \
+              DEBIAN_FRONTEND=noninteractive apt-get -yqq install --no-install-recommends \
+              python3-gi python3-gi-cairo python3-pil python3-xlib python3-dbus python3-pytest \
+              gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-gdkpixbuf-2.0 libx11-6 libxcb1 \
+              xauth xvfb x11-utils dbus-x11 libnotify-bin imagemagick fonts-noto-cjk adwaita-icon-theme \
+              procps librsvg2-common xdotool gsettings-desktop-schemas at-spi2-core python3-pyatspi locales && \
+              localedef -i zh_CN -f UTF-8 zh_CN.UTF-8 && \
+              useradd -M -d /tmp/home -u "$TEST_USER" mingci
+          DOCKER
+      - name: Exercise libnotify, the GTK bell, history, per-peer actions, DND and lock privacy
+        run: |
+          set -euo pipefail
+          docker run --rm --network=none --cap-drop ALL --security-opt=no-new-privileges --read-only \
+            --user "$(id -u):$(id -g)" --pids-limit 200 --memory 2g --cpus 2 \
+            --tmpfs /tmp:rw,nosuid,nodev,mode=1777,size=320m \
+            -v "$PWD:/code:ro" -v "$RUNNER_TEMP/notify-frames:/frames:rw" -w /code \
+            -e HOME=/tmp/home -e XDG_RUNTIME_DIR=/tmp/session -e LANG=C.UTF-8 \
+            -e GSK_RENDERER=cairo -e GTK_A11Y=none -e MING_DISPOSABLE_X11=1 \
+            -e PYTHONDONTWRITEBYTECODE=1 -e MING_UI_EVIDENCE_DIR=/frames ming2702-notify \
+            bash -euc '
+              mkdir -m700 "$HOME" "$XDG_RUNTIME_DIR"
+              PYTHONPATH=desktop/shell:desktop/shell/tests python3 -B -m unittest \
+                test_notify test_notify_dbus test_notifications27 test_dock27_behavior
+              python3 -B desktop/shell/tests/notifications27.py
+              MING_ATSPI_PROBE=1 LANG=zh_CN.UTF-8 LANGUAGE=zh_CN:zh timeout -k 5s 75s xvfb-run -a -s "-screen 0 1366x768x24 -nolisten tcp" \
+                dbus-run-session -- python3 -B tools/qa/notify2702/session.py
+              for name in libnotify history locked; do test -s "/frames/notify-$name.png"; done
+              test -s /frames/notifications.json && test -s /frames/bell-a11y.json && test -s /frames/action-a11y.json && test -s /frames/dnd-a11y.json
+            '
+          cd "$RUNNER_TEMP/notify-frames"
+          sha256sum notify-{libnotify,history,locked}.png notifications.json > SHA256SUMS
+          printf '%s\n' "$GITHUB_SHA" > verified-source.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming2702-notify-session
+          path: ${{ runner.temp }}/notify-frames/
+          if-no-files-found: warn
+          retention-days: 14

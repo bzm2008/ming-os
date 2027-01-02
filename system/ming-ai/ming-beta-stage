@@ -1,0 +1,132 @@
+#!/usr/bin/python3 -IB
+"""One locally confirmed, signed A/B transaction. No access tokens, network or reboot."""
+import fcntl
+import os
+from pathlib import Path
+import pwd
+import select
+import shutil
+import stat
+import subprocess
+import sys
+from contextlib import contextmanager
+
+sys.path.insert(0,"/usr/local/lib/ming-os")
+from ming_beta_manifest import Error, MAX_JSON, SHA, ReleasePolicy, file_stamp, local_version, matches, require
+
+PATH="/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin"
+ROOT=Path("/var/lib/ming-update/ab-staging")
+
+
+# This single private name is reserved for a beta transaction. The holder of
+# /run/ming-beta-stage.lock is the only writer. Boot-time tmpfiles removes
+# only this scratch name after an abrupt power loss, never other ISO files.
+INFLIGHT = "ming-beta-transfer-v1.inflight.iso"
+
+
+@contextmanager
+def staging_image():
+    path = ROOT / INFLIGHT
+    # An exclusive create rejects pre-existing files and symlinks. No part
+    # of the cache path, download name or user input chooses this path.
+    def exclusive(target, flags):
+        return os.open(target, flags | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with open(path, "x+b", opener=exclusive) as image:
+        created = os.fstat(image.fileno())
+        try:
+            yield image
+        finally:
+            # Do not remove a replacement object on any error path.
+            if os.path.lexists(path) and os.path.samestat(created, path.lstat()):
+                path.unlink()
+
+
+def open_cache(uid):
+    # Traverse only the authenticated user's standard private directory by fd.
+    # No configuration, arbitrary path, mount point or environment supplied by the UI.
+    user=pwd.getpwuid(uid)
+    require(user.pw_dir=="/home/"+user.pw_name and user.pw_name not in ("minglive","root")
+            and user.pw_name not in (".","..") and "/" not in user.pw_name)
+    flags=os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW
+    fd=os.open("/home",flags)
+    try:
+        home=os.fstat(fd)
+        require(home.st_uid==0 and not home.st_mode&0o022)
+        for name in (user.pw_name,".cache","ming-os-beta"):
+            child=os.open(name,flags,dir_fd=fd)
+            os.close(fd)
+            fd=child
+            info=os.fstat(fd)
+            require(info.st_uid==uid and not info.st_mode&0o022)
+        require(stat.S_IMODE(info.st_mode)==0o700)
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def request(uid,folder,digest):
+    flags=os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_NOCTTY
+    with os.fdopen(os.open("release.json",flags,dir_fd=folder),"rb") as fp:
+        require(0<file_stamp(os.fstat(fp.fileno()),uid)[2]<=MAX_JSON)
+        raw=fp.read(MAX_JSON+1)
+    policy=ReleasePolicy()
+    current=local_version()
+    doc=policy.verify(raw,current)
+    require(doc and doc["checksum"]==digest)
+    require(Path("/etc/ming-update/slots.json").is_file())
+    if not ROOT.exists():
+        ROOT.mkdir(mode=0o700,parents=True,exist_ok=True)
+    info=ROOT.lstat()
+    require(ROOT.resolve(strict=True)==ROOT and stat.S_ISDIR(info.st_mode)
+            and info.st_uid==info.st_gid==0 and stat.S_IMODE(info.st_mode)==0o700)
+    require(shutil.disk_usage(ROOT).free>=doc["size"]+512*1024**2)
+    fd=os.open("image.iso",flags,dir_fd=folder)
+    with os.fdopen(fd,"rb") as stream, staging_image() as image:
+        stamp=file_stamp(os.fstat(fd),uid)
+        require(stamp[2]==doc["size"])
+        os.fchmod(image.fileno(),0o600)
+        matches(stream,doc,write_to=image)
+        require(stamp==file_stamp(os.fstat(fd),uid))
+        image.flush()
+        os.fsync(image.fileno())
+        image.seek(0x8001)
+        require(image.read(5)==b"CD001")
+        # Nothing is staged until a post-polkit freshness check also succeeds.
+        # This handshake cannot authorize elevation or substitute for a signature.
+        print("RECHECK",flush=True)
+        require(select.select([sys.stdin],[],[],150)[0])
+        require(sys.stdin.buffer.readline(66)==(digest+"\n").encode("ascii"))
+        require(policy.verify(raw,local_version())==doc)
+        # Reuse the exact existing inactive-slot, OTA identity, personal-data
+        # preflight and rollback guards. Do not replace a running system or restart.
+        result=subprocess.run(["/usr/local/sbin/ming-ota-ab-stage","--require-beta-release","--iso",image.name,
+            "--version",doc["version"],"--build-id",doc["build_id"],"--checksum",digest],
+            stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=False)
+        require(result.returncode==0)
+        print("STAGED",flush=True)
+
+
+def main():
+    try:
+        require(os.getuid()==os.geteuid()==0 and len(sys.argv)==2 and SHA.fullmatch(sys.argv[1]))
+        uid=int(os.environ.get("PKEXEC_UID",""))
+        require(1000<=uid<60000 and not Path("/run/live/medium").exists())
+        os.chdir("/")
+        os.environ.clear()
+        os.environ.update(PATH=PATH,LANG="C.UTF-8",LC_ALL="C.UTF-8",HOME="/root")
+        os.umask(0o077)
+        folder=open_cache(uid)
+        try:
+            with os.fdopen(os.open("/run/ming-beta-stage.lock",os.O_WRONLY|os.O_NOFOLLOW|os.O_CREAT,0o600),"wb") as lock:
+                fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                request(uid,folder,sys.argv[1])
+        finally:
+            os.close(folder)
+        return 0
+    except (OSError,ValueError,Error,KeyError,subprocess.SubprocessError):
+        return 2
+
+
+if __name__=="__main__":
+    raise SystemExit(main())

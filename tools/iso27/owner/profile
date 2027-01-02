@@ -1,0 +1,27 @@
+#!/bin/bash
+# Inside the unpublished image builder only. No permanent autologin target.
+set -Eeuo pipefail
+[[ $PWD == /tmp/ming-build && $EUID == 0 && -f iso27/.building && $(cat iso27/version) == 27.0.[23] ]]
+getent passwd ming-recover >/dev/null && exit 1
+useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin ming-recover
+test "$(passwd -S ming-recover | awk '{print $2}')" = L
+install -Dm755 iso27/owner/access.py /usr/libexec/ming-owner-access
+install -Dm644 iso27/owner/ming-local-enrollment.service /usr/lib/systemd/system/ming-local-enrollment.service
+install -d /etc/systemd/system/lightdm.service.d
+cat >/etc/systemd/system/lightdm.service.d/45-ming-console.conf <<'UNIT'
+[Unit]
+Wants=ming-local-enrollment.service
+After=ming-local-enrollment.service
+[Service]
+ExecStart=
+ExecStart=/usr/libexec/ming-owner-access launch
+UNIT
+# Use the distribution's auto-login service ONLY for a never-enrolled local
+# owner. Require a live root proof on each authentication, not just at boot.
+test ! -e /etc/pam.d/ming-deferred
+grep -Eq '^@include[[:space:]]+common-account' /etc/pam.d/lightdm-autologin
+{
+  printf '%s\n' '#%PAM-1.0' 'auth requisite pam_exec.so quiet /usr/libexec/ming-owner-access pam'
+  cat /etc/pam.d/lightdm-autologin
+} >/etc/pam.d/ming-deferred
+chmod 0644 /etc/pam.d/ming-deferred

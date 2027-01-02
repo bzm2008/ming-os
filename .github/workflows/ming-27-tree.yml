@@ -1,0 +1,34 @@
+name: Ming 27 tree evaluation
+on:
+  push:
+    branches: [codex/ming-os-27-dev]
+    paths: ['tools/beta27/tree-lab.py', '.github/workflows/ming-27-tree.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    container: debian:13
+    steps:
+      - name: Prepare isolated OSTree lab
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get -yqq install --no-install-recommends python3 ostree gnupg ca-certificates git
+          useradd -m compare
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 935be669ab13e3f3a797886b1a9f144648455c58
+          path: _old
+          persist-credentials: false
+      - name: Compare consecutive signed payloads
+        run: runuser -u compare -- env HOME=/home/compare GITHUB_ACTIONS=true python3 -B tools/beta27/tree-lab.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ming27-tree-comparison
+          path: /home/compare/tree.json
+          retention-days: 7

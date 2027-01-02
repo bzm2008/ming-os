@@ -1,0 +1,88 @@
+#!/bin/bash
+# Root-owned, private systemd observation in disposable deployment B only.
+set -Eeuo pipefail
+exec >/dev/ttyS0 2>&1
+trap 'echo MING_TREE_CHECK_FAILED "$LINENO"' ERR
+[[ $(cat /sys/class/dmi/id/product_name) == MingTreeInstalled && $(ls /sys/class/net) == lo ]]
+[[ $(cat /sys/block/vda/serial) == MINGQA-INSTALLED && ! -e /dev/vdb ]]
+[[ $(cat /etc/ming-ota-slot) == B && ! -e /run/live/medium ]]
+link=$(sed -n 's/.*ostree=\([^ ]*\).*/\1/p' /proc/cmdline)
+[[ $link =~ ^/ostree/boot\.[01]/ming/[0-9a-f]{64}/[0-9]+$ ]]
+deployment=$(readlink -e "/sysroot$link")
+[[ $deployment =~ ^/sysroot/ostree/deploy/ming/deploy/([0-9a-f]{64})\.[0-9]+$ ]]
+commit=${BASH_REMATCH[1]}
+[[ $(stat -c '%d:%i' "$deployment") == "$(stat -c '%d:%i' /)" ]]
+[[ ,$(findmnt -nro OPTIONS -T /usr), == *,ro,* ]]
+[[ $(stat -c '%d:%i' /var) == "$(stat -c '%d:%i' /sysroot/ostree/deploy/ming/var)" ]]
+[[ -d /var/lib/lightdm && -s /var/lib/dpkg/status && -d /var/log ]]
+echo QA_VAR_OK
+if [[ -d /sys/firmware/efi ]]; then
+    flags=(/sys/firmware/efi/efivars/SecureBoot-*)
+    modes=(/sys/firmware/efi/efivars/SetupMode-*)
+    test "${#flags[@]}" = 1 && test "${#modes[@]}" = 1
+    [[ $(od -An -tu1 -j4 -N1 "${flags[0]}" | xargs) == 1 &&
+       $(od -An -tu1 -j4 -N1 "${modes[0]}" | xargs) == 0 ]]
+    mode=$(cat /sys/kernel/security/lockdown)
+    case "$mode" in
+        'none [integrity] confidentiality') kind=integrity ;;
+        'none integrity [confidentiality]') kind=confidentiality ;;
+        *) false ;;
+    esac
+    echo "QA_SECURE_NATIVE 1 0 $kind"
+fi
+[[ $(findmnt -nro UUID -T /home) == "$(cat /etc/ming-tree-home)" ]]
+[[ $(findmnt -nro UUID -T /) == "$(cat /etc/ming-tree-root)" ]]
+[[ $(cat /home/mingtester/.config/ming-os/oobe-account-done) == configured ]]
+[[ $(id -u mingtester) -ge 1000 ]]
+if [[ -f /etc/ming-tree-evidence ]]; then
+    python3 -IB - <<'PYTHON'
+import hashlib, json, os, subprocess
+from pathlib import Path
+item = json.loads(Path("/etc/ming-tree-evidence").read_bytes())
+build = json.loads(Path("/etc/ming-os-build.json").read_bytes())
+assert build["version"] == "27.0.1" and build["source_commit"] == item["source"]
+assert build["build_id"] == item["build_id"] and Path("/etc/ming-version").read_text().strip() == build["version"]
+assert os.uname().release == item["kernel"]
+assert Path("/usr/lib/modules", item["kernel"], "modules.dep").is_file()
+assert not Path("/etc/ming-update/owner-pending.json").exists()
+assert Path("/etc/ming-update/account-migration.json").is_file()
+for path, digest in {**item["files"], "/var/lib/dpkg/status": item["status"]}.items():
+    assert hashlib.sha256(Path(path).read_bytes()).hexdigest() == digest
+assert not subprocess.check_output(["dpkg", "--audit"], timeout=8).strip()
+packages = hashlib.sha256(subprocess.check_output(["dpkg-query", "-W"], timeout=8)).hexdigest()
+assert packages == item["packages"]
+print("QA_PATCH_INVENTORY", packages, item["status"], os.uname().release, flush=True)
+PYTHON
+fi
+echo "MING_TREE_ROOT $commit"
+for p in /usr/bin/ming-wm /usr/local/bin/ming-files /etc/ming-os-build.json; do
+    echo "MING_TREE_FILE $(sha256sum "$p")"
+done
+case " $(cat /proc/cmdline) " in
+    *" ming.reject=1 "*)
+        echo MING_TREE_REJECT
+        systemctl --no-block reboot
+        ;;
+    *)
+        runuser -u mingtester -- /usr/bin/python3 -IB - <<'PYTHON'
+import os
+from pathlib import Path
+os.umask(0o077)
+folder = Path("/home/mingtester/MingTreeCheck")
+assert folder.resolve() == folder and folder.stat().st_uid == os.geteuid()
+assert (folder / "before.txt").read_bytes() == b"Original Ming document\n"
+state = folder / "state.json"
+after = folder / "after.txt"
+if not after.exists():
+    assert state.read_bytes() == b'{"page":1}\n'
+    with after.open("xb") as stream:
+        stream.write(b"New Ming document\n")
+    tmp = state.with_suffix(".new")
+    with tmp.open("xb") as stream:
+        stream.write(b'{"page":2}\n')
+    os.replace(tmp, state)
+assert after.read_bytes() == b"New Ming document\n" and state.read_bytes() == b'{"page":2}\n'
+PYTHON
+        echo MING_TREE_OK
+        ;;
+esac

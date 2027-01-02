@@ -156,14 +156,18 @@ static void test_drag_target_clamp_right(void **state)
     assert_int_equal(out.x, SCREEN.w - 48);
 }
 
-/* A9 水平裁剪左侧：窗口不能被拖到屏幕左边之外（同样留 48 可见）。 */
+/* At both scales retain three complete controls plus 24px to drag back. */
 static void test_drag_target_clamp_left(void **state)
 {
     ming_rect_t out;
     (void)state;
 
     ming_drag_target(402, 328, 0, 0, -5000, 300, &SCREEN, &out);
-    assert_int_equal(out.x, SCREEN.x - 402 + 48);
+    assert_int_equal(out.x, SCREEN.x - 402 + 4 + 28 * 3 + 24);
+    ming_frame_height = 54;
+    ming_drag_target(402, 328, 0, 0, -5000, 300, &SCREEN, &out);
+    ming_frame_height = MING_FRAME_TOP;
+    assert_int_equal(out.x, SCREEN.x - 402 + 4 + 40 * 3 + 24);
 }
 
 /* A10 垂直裁剪：**标题栏必须完整留在屏内**（不可恢复状态的硬闸）。
@@ -405,7 +409,7 @@ static void test_focus_same_window_not_changed(void **state)
     assert_false(ft.changed);
 }
 
-/* D3 ICCCM 4.1.7：声明了 WM_TAKE_FOCUS → 发 ClientMessage 而不是强设 focus。
+/* D3 ICCCM 4.1.7：声明了 WM_TAKE_FOCUS → 发 ClientMessage；直接焦点另查 InputHint。
  * GTK/Qt 依赖这条把键盘焦点交给内部真正要收键盘的子控件。 */
 static void test_focus_take_focus_protocol(void **state)
 {
@@ -811,7 +815,7 @@ static void test_wiring_drag_pointer_grab(void **state)
 }
 
 /* F5 焦点：input focus + WM_TAKE_FOCUS 两条路径都在，且都在 focus_window 里
- * 按 ming_focus_transition 的结论二选一（不是两处各自乱设）。 */
+ * 按 ming_focus_transition 的结论分派协议，再按 InputHint 决定是否协助。 */
 static void test_wiring_focus_paths(void **state)
 {
     (void)state;
@@ -820,6 +824,10 @@ static void test_wiring_focus_paths(void **state)
                             "xcb_set_input_focus", 1500u);
     assert_source_has_after("wm.c", "ming_focus_transition(wm->active",
                             "MING_ATOM_WM_TAKE_FOCUS", 1500u);
+    assert_source_has_after("wm.c", "tf.data.data32[1] = wm->click_time;",
+                            "ming_click_focus_unowned(wm->c, wm->root)", 550u);
+    assert_source_has_after("wm.c", "ming_click_focus_unowned(wm->c, wm->root)",
+                            "client_accepts_direct_focus(wm, cl)", 100u);
 }
 
 /* F6 缺陷 2：**客户端窗口**订阅 PROPERTY_CHANGE（否则改标题永不刷新）。

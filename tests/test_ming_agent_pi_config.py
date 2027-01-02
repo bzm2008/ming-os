@@ -101,6 +101,7 @@ def test_print_routes_exact_model_with_capability_policy(tmp_path, prompt, reply
     preload = tmp_path / "mock-siliconcloud.mjs"
     preload.write_text("""
         import assert from 'node:assert/strict';
+        import {existsSync} from 'node:fs';
         const mockFetch = async (input, init) => {
           const request = new Request(input, init);
           assert.ok([
@@ -118,8 +119,12 @@ def test_print_routes_exact_model_with_capability_policy(tmp_path, prompt, reply
           const toolList = system.match(/已注册工具：([^。]+)。/)[1].split(', ');
           const tools = payload.tools.map(({function: tool}) => tool.name).sort();
           assert.deepEqual(toolList, tools);
-          assert.deepEqual(tools, ['create_app', 'delete_app', 'edit_app', 'get_task_status', 'list_apps', 'list_tasks',
-                                  'preview_app', 'read', 'rerun_task', 'search_web']);
+          const office = existsSync('/usr/bin/python3') && existsSync('office/vendor/pptx/__init__.py')
+            ? ['create_docx', 'create_pdf', 'create_pptx', 'create_xlsx'] : [];
+          const papyrus = existsSync('/usr/bin/papyrus-workbench')
+            ? ['papyrus_create', 'papyrus_export', 'papyrus_list', 'papyrus_propose', 'papyrus_read'] : [];
+          assert.deepEqual(tools, ['create_app', ...office, 'delete_app', 'edit_app', 'get_task_status', 'list_apps', 'list_tasks',
+                                  ...papyrus, 'preview_app', 'read', 'rerun_task', 'search_web']);
           const base = { id: 'fixture', object: 'chat.completion.chunk', model: 'Qwen/Qwen3.5-4B' };
           const chunk = (delta, finish_reason = null) =>
             `data: ${JSON.stringify({...base, choices: [{index: 0, delta, finish_reason}]})}\\n\\n`;

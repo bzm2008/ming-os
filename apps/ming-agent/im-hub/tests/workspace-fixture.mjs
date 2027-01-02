@@ -20,6 +20,7 @@ export async function createWorkspace(t, {feedbackService} = {}) {
     format: 'esm', external: ['cloudflare:workers'], write: false});
   const mf = new Miniflare(convertV4MiniflareOptions({name: 'ming-test', modules: true, script: bundle.outputFiles[0].text, compatibilityDate: '2026-11-26',
     durableObjects: {CONV: {className: 'ConversationDO', useSQLite: true}, BINDING: {className: 'BindingDO', useSQLite: true}, WORKSPACE: {className: 'WorkspaceDO', useSQLite: true}},
+    r2Buckets: ['FILES'],
     bindings: {IM_HUB_SIGNING_SECRET: secret, MOCK_BINDINGS: 'true', SCA_FEEDBACK_ENABLED: feedbackService ? 'true' : 'false'},
     ...(feedbackService && {outboundService: feedbackService})}));
   t.after(() => mf.dispose());

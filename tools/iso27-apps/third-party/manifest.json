@@ -1,0 +1,649 @@
+{
+  "counts": {
+    "existing_readme_full_license": 3,
+    "full_license_text_provided": 14,
+    "packages": 16,
+    "requires_review": 2
+  },
+  "packages": [
+    {
+      "declarations": {
+        "npm_author": {
+          "name": "AWS SDK for JavaScript Team",
+          "url": "https://aws.amazon.com/sdk-for-javascript/"
+        },
+        "upstream_author": {
+          "name": "AWS SDK for JavaScript Team",
+          "url": "https://aws.amazon.com/sdk-for-javascript/"
+        }
+      },
+      "files": [
+        {
+          "bytes": 11352,
+          "destination": "LICENSE",
+          "file": "texts/edea91454b811f127fbdea3d86f378f6719bd372ed440abf82b232f6fca06c3d.txt",
+          "kind": "verbatim-official-repository-license",
+          "sha256": "edea91454b811f127fbdea3d86f378f6719bd372ed440abf82b232f6fca06c3d",
+          "source_url": "https://raw.githubusercontent.com/aws/aws-sdk-js-v3/dee2abd898e7d1c69dd5ca5d74ecdce92e47d19d/LICENSE"
+        }
+      ],
+      "integrity": "sha512-U4mHaDRPWAn63yhl7FXIzbppNmW1F+4dSLeuiUpej2v3Xb6rGwvayEJ8SdlrdMV+/mZtd+GStTEP2HqurEzXtw==",
+      "license_declared": "Apache-2.0",
+      "lock_path": "node_modules/@aws-sdk/credential-provider-http",
+      "name": "@aws-sdk/credential-provider-http",
+      "npm_archive": "https://registry.npmjs.org/@aws-sdk/credential-provider-http/-/credential-provider-http-3.972.86.tgz",
+      "official_commit_history_url": "https://api.github.com/repos/aws/aws-sdk-js-v3/commits?path=packages-internal%2Fcredential-provider-http%2Fpackage.json&until=2026-11-10T19%3A41%3A10.983Z&per_page=12",
+      "original_notice_detection": "confirmed-no-package-root-license-text",
+      "registry_repository": "git+https://github.com/aws/aws-sdk-js-v3.git",
+      "requires_review": false,
+      "source_binding": "npm-publish-time-and-official-package-path-commit-version",
+      "source_commit": "dee2abd898e7d1c69dd5ca5d74ecdce92e47d19d",
+      "source_commit_date": "2026-11-10T19:16:06Z",
+      "source_package_license": "Apache-2.0",
+      "source_package_sha256": "9fd4903e74c73bf08b1bbe8362ea1bd6ec4e1216604349cfcf4f5146643b4550",
+      "source_package_url": "https://raw.githubusercontent.com/aws/aws-sdk-js-v3/dee2abd898e7d1c69dd5ca5d74ecdce92e47d19d/packages-internal/credential-provider-http/package.json",
+      "source_published_at": "2026-11-10T19:41:10.983Z",
+      "tarball_bytes": 5165,
+      "tarball_verified_sha512": true,
+      "version": "3.972.86"
+    },
+    {
+      "declarations": {
+        "npm_author": {
+          "name": "AWS SDK for JavaScript Team",
+          "url": "https://aws.amazon.com/sdk-for-javascript/"
+        },
+        "upstream_author": {
+          "name": "AWS SDK for JavaScript Team",
+          "url": "https://aws.amazon.com/sdk-for-javascript/"
+        }
+      },
+      "files": [
+        {
+          "bytes": 11352,
+          "destination": "LICENSE",
+          "file": "texts/edea91454b811f127fbdea3d86f378f6719bd372ed440abf82b232f6fca06c3d.txt",
+          "kind": "verbatim-official-repository-license",
+          "sha256": "edea91454b811f127fbdea3d86f378f6719bd372ed440abf82b232f6fca06c3d",
+          "source_url": "https://raw.githubusercontent.com/aws/aws-sdk-js-v3/5b4a724f2ac4006ea5a98c2fed6c629f6845b9bd/LICENSE"
+        }
+      ],
+      "integrity": "sha512-96bcp9Pe/Xd60OEwncZ+kAQTQSu+fJnpUGz1qE6ghF5jnETmrk8XMU86mIP3lolvnCgR61XbZ+Ht6hdBjiQOmQ==",
+      "license_declared": "Apache-2.0",
+      "lock_path": "node_modules/@aws-sdk/credential-provider-login",
+      "name": "@aws-sdk/credential-provider-login",
+      "npm_archive": "https://registry.npmjs.org/@aws-sdk/credential-provider-login/-/credential-provider-login-3.972.92.tgz",
+      "official_commit_history_url": "https://api.github.com/repos/aws/aws-sdk-js-v3/commits?path=packages-internal%2Fcredential-provider-login%2Fpackage.json&until=2026-11-11T20%3A10%3A09.625Z&per_page=12",
+      "original_notice_detection": "confirmed-no-package-root-license-text",
+      "registry_repository": "git+https://github.com/aws/aws-sdk-js-v3.git",
+      "requires_review": false,
+      "source_binding": "npm-publish-time-and-official-package-path-commit-version",
+      "source_commit": "5b4a724f2ac4006ea5a98c2fed6c629f6845b9bd",
+      "source_commit_date": "2026-11-11T19:15:17Z",
+      "source_package_license": "Apache-2.0",
+      "source_package_sha256": "c56230629d54c13f204a3b2a2460ef5d063bf4614a1e7332a568b002c92c882a",
+      "source_package_url": "https://raw.githubusercontent.com/aws/aws-sdk-js-v3/5b4a724f2ac4006ea5a98c2fed6c629f6845b9bd/packages-internal/credential-provider-login/package.json",
+      "source_published_at": "2026-11-11T20:10:09.625Z",
+      "tarball_bytes": 6502,
+      "tarball_verified_sha512": true,
+      "version": "3.972.92"
+    },
+    {
+      "declarations": {
+        "npm_author": {
+          "name": "AWS SDK for JavaScript Team",
+          "url": "https://aws.amazon.com/sdk-for-javascript/"
+        },
+        "upstream_author": {
+          "name": "AWS SDK for JavaScript Team",
+          "url": "https://aws.amazon.com/sdk-for-javascript/"
+        }
+      },
+      "declared_path_note": "Registry repository.directory packages/nested-clients is stale for this release; official exact version is at packages-internal/nested-clients/package.json in the recorded co-release commit.",
+      "files": [
+        {
+          "bytes": 11352,
+          "destination": "LICENSE",
+          "file": "texts/edea91454b811f127fbdea3d86f378f6719bd372ed440abf82b232f6fca06c3d.txt",
+          "kind": "verbatim-official-repository-license",
+          "sha256": "edea91454b811f127fbdea3d86f378f6719bd372ed440abf82b232f6fca06c3d",
+          "source_url": "https://raw.githubusercontent.com/aws/aws-sdk-js-v3/dee2abd898e7d1c69dd5ca5d74ecdce92e47d19d/LICENSE"
+        }
+      ],
+      "integrity": "sha512-acHTTzMB13CU6dU4sxABYExMI3PQM2zStWH2MiUwJp/7QKTrLg2f7mbzSXoegW2kYOk2tdqQYagsZrWB8Xv7eA==",
+      "license_declared": "Apache-2.0",
+      "lock_path": "node_modules/@aws-sdk/nested-clients",
+      "name": "@aws-sdk/nested-clients",
+      "npm_archive": "https://registry.npmjs.org/@aws-sdk/nested-clients/-/nested-clients-3.998.3.tgz",
+      "original_notice_detection": "confirmed-no-package-root-license-text",
+      "registry_repository": "git+https://github.com/aws/aws-sdk-js-v3.git",
+      "requires_review": false,
+      "source_binding": "npm-publish-time-co-release-package-path-moved",
+      "source_commit": "dee2abd898e7d1c69dd5ca5d74ecdce92e47d19d",
+      "source_commit_date": "2026-11-10T19:16:06Z",
+      "source_package_license": "Apache-2.0",
+      "source_package_sha256": "4cf2466cf2c4b6ae49022622474ef56d57031f9fc08c4f1fdc9d4ec1d1a2895d",
+      "source_package_url": "https://raw.githubusercontent.com/aws/aws-sdk-js-v3/dee2abd898e7d1c69dd5ca5d74ecdce92e47d19d/packages-internal/nested-clients/package.json",
+      "source_published_at": "2026-11-10T19:41:05.944Z",
+      "tarball_bytes": 92535,
+      "tarball_verified_sha512": true,
+      "version": "3.998.3"
+    },
+    {
+      "declarations": {
+        "npm_author": "Mario Zechner",
+        "upstream_author": "Mario Zechner"
+      },
+      "files": [
+        {
+          "bytes": 1069,
+          "destination": "LICENSE",
+          "file": "texts/0457f5bcec3b3b211605dfb5d1a49042fd638f3686a410fe099c24a25af13c48.txt",
+          "kind": "verbatim-official-repository-license",
+          "sha256": "0457f5bcec3b3b211605dfb5d1a49042fd638f3686a410fe099c24a25af13c48",
+          "source_url": "https://raw.githubusercontent.com/earendil-works/pi/faac585884ae2c013a6b1400f3e9e77f10b34bac/LICENSE"
+        }
+      ],
+      "integrity": "sha512-IU/x+2XtE4KIdIkEndZssdLPbIUR38Btj+Q7vjIIXIK7GSamLtDH5jOw/dzBWAvWFAgZ2dslF5sPc6GcGOnS+w==",
+      "license_declared": "MIT",
+      "lock_path": "node_modules/@earendil-works/pi-agent-core",
+      "name": "@earendil-works/pi-agent-core",
+      "npm_archive": "https://registry.npmjs.org/@earendil-works/pi-agent-core/-/pi-agent-core-1.6.0.tgz",
+      "original_notice_detection": "confirmed-no-package-root-license-text",
+      "provenance_signature_independently_verified": false,
+      "provenance_source": "git+https://github.com/earendil-works/pi@refs/tags/v1.6.0",
+      "provenance_subject_sha512_matches": true,
+      "provenance_url": "https://registry.npmjs.org/-/npm/v1/attestations/@earendil-works%2fpi-agent-core@1.6.0",
+      "registry_repository": "git+https://github.com/earendil-works/pi.git",
+      "requires_review": false,
+      "source_binding": "npm-provenance-subject-sha512",
+      "source_commit": "faac585884ae2c013a6b1400f3e9e77f10b34bac",
+      "source_package_license": "MIT",
+      "source_package_sha256": "63f6c2c9904b6fc790467d3fd1228d5cad0325bac8638e239a03aed7e83a3616",
+      "source_package_url": "https://raw.githubusercontent.com/earendil-works/pi/faac585884ae2c013a6b1400f3e9e77f10b34bac/packages/agent/package.json",
+      "tarball_bytes": 63320,
+      "tarball_verified_sha512": true,
+      "version": "1.6.0"
+    },
+    {
+      "declarations": {
+        "npm_author": "Mario Zechner",
+        "upstream_author": "Mario Zechner"
+      },
+      "files": [
+        {
+          "bytes": 1069,
+          "destination": "LICENSE",
+          "file": "texts/0457f5bcec3b3b211605dfb5d1a49042fd638f3686a410fe099c24a25af13c48.txt",
+          "kind": "verbatim-official-repository-license",
+          "sha256": "0457f5bcec3b3b211605dfb5d1a49042fd638f3686a410fe099c24a25af13c48",
+          "source_url": "https://raw.githubusercontent.com/earendil-works/pi/faac585884ae2c013a6b1400f3e9e77f10b34bac/LICENSE"
+        }
+      ],
+      "integrity": "sha512-9hL+eygFDEiFp//cydeUfmFsKmEqpmvsNPb10Y1W8+m5K9O+sx1hMStfu6nukrBD5sl6mP4RykCYBBNEgsVLfw==",
+      "license_declared": "MIT",
+      "lock_path": "node_modules/@earendil-works/pi-ai",
+      "name": "@earendil-works/pi-ai",
+      "npm_archive": "https://registry.npmjs.org/@earendil-works/pi-ai/-/pi-ai-1.6.0.tgz",
+      "original_notice_detection": "confirmed-no-package-root-license-text",
+      "provenance_signature_independently_verified": false,
+      "provenance_source": "git+https://github.com/earendil-works/pi@refs/tags/v1.6.0",
+      "provenance_subject_sha512_matches": true,
+      "provenance_url": "https://registry.npmjs.org/-/npm/v1/attestations/@earendil-works%2fpi-ai@1.6.0",
+      "registry_repository": "git+https://github.com/earendil-works/pi.git",
+      "requires_review": false,
+      "source_binding": "npm-provenance-subject-sha512",
+      "source_commit": "faac585884ae2c013a6b1400f3e9e77f10b34bac",
+      "source_package_license": "MIT",
+      "source_package_sha256": "d5c0803c4fbabe9559ce471a5adb0a6bc26ebae2e2391130f1de9fc7e97eec48",
+      "source_package_url": "https://raw.githubusercontent.com/earendil-works/pi/faac585884ae2c013a6b1400f3e9e77f10b34bac/packages/ai/package.json",
+      "tarball_bytes": 894422,
+      "tarball_verified_sha512": true,
+      "version": "1.6.0"
+    },
+    {
+      "declarations": {
+        "npm_author": "Earendil Works",
+        "upstream_author": "Earendil Works"
+      },
+      "files": [
+        {
+          "bytes": 1069,
+          "destination": "LICENSE",
+          "file": "texts/0457f5bcec3b3b211605dfb5d1a49042fd638f3686a410fe099c24a25af13c48.txt",
+          "kind": "verbatim-official-repository-license",
+          "sha256": "0457f5bcec3b3b211605dfb5d1a49042fd638f3686a410fe099c24a25af13c48",
+          "source_url": "https://raw.githubusercontent.com/earendil-works/pi/faac585884ae2c013a6b1400f3e9e77f10b34bac/LICENSE"
+        }
+      ],
+      "integrity": "sha512-GAgAy7iJCVbeiuqq2dTIuNj3aXTMUeTF8Nu8LZs72e8ueGGDU5L3/D8VxzTHALIpQ1/q8u1tfmB3iYS2Nopchw==",
+      "license_declared": "MIT",
+      "lock_path": "node_modules/@earendil-works/pi-codemode",
+      "name": "@earendil-works/pi-codemode",
+      "npm_archive": "https://registry.npmjs.org/@earendil-works/pi-codemode/-/pi-codemode-1.6.0.tgz",
+      "original_notice_detection": "confirmed-no-package-root-license-text",
+      "provenance_signature_independently_verified": false,
+      "provenance_source": "git+https://github.com/earendil-works/pi@refs/tags/v1.6.0",
+      "provenance_subject_sha512_matches": true,
+      "provenance_url": "https://registry.npmjs.org/-/npm/v1/attestations/@earendil-works%2fpi-codemode@1.6.0",
+      "registry_repository": "git+https://github.com/earendil-works/pi.git",
+      "requires_review": false,
+      "source_binding": "npm-provenance-subject-sha512",
+      "source_commit": "faac585884ae2c013a6b1400f3e9e77f10b34bac",
+      "source_package_license": "MIT",
+      "source_package_sha256": "0a0fad2fdb803feaa85f0a876646f4715eeb58cd5b5c397f6172f5320f9d2e94",
+      "source_package_url": "https://raw.githubusercontent.com/earendil-works/pi/faac585884ae2c013a6b1400f3e9e77f10b34bac/packages/codemode/package.json",
+      "tarball_bytes": 106951,
+      "tarball_verified_sha512": true,
+      "version": "1.6.0"
+    },
+    {
+      "declarations": {
+        "npm_author": "Mario Zechner",
+        "upstream_author": "Mario Zechner"
+      },
+      "files": [
+        {
+          "bytes": 1069,
+          "destination": "LICENSE",
+          "file": "texts/0457f5bcec3b3b211605dfb5d1a49042fd638f3686a410fe099c24a25af13c48.txt",
+          "kind": "verbatim-official-repository-license",
+          "sha256": "0457f5bcec3b3b211605dfb5d1a49042fd638f3686a410fe099c24a25af13c48",
+          "source_url": "https://raw.githubusercontent.com/earendil-works/pi/faac585884ae2c013a6b1400f3e9e77f10b34bac/LICENSE"
+        }
+      ],
+      "integrity": "sha512-zX1BVEsshx7A2MRuQ6jfr3RJGWw4Wn+vLq5ZfmlvS1RskhRmByaSZVXH/zcwRrWHO7qPgs98pNCbPOEti/t0fQ==",
+      "license_declared": "MIT",
+      "lock_path": "node_modules/@earendil-works/pi-coding-agent",
+      "name": "@earendil-works/pi-coding-agent",
+      "npm_archive": "https://registry.npmjs.org/@earendil-works/pi-coding-agent/-/pi-coding-agent-1.6.0.tgz",
+      "original_notice_detection": "confirmed-no-package-root-license-text",
+      "provenance_signature_independently_verified": false,
+      "provenance_source": "git+https://github.com/earendil-works/pi@refs/tags/v1.6.0",
+      "provenance_subject_sha512_matches": true,
+      "provenance_url": "https://registry.npmjs.org/-/npm/v1/attestations/@earendil-works%2fpi-coding-agent@1.6.0",
+      "registry_repository": "git+https://github.com/earendil-works/pi.git",
+      "requires_review": false,
+      "source_binding": "npm-provenance-subject-sha512",
+      "source_commit": "faac585884ae2c013a6b1400f3e9e77f10b34bac",
+      "source_package_license": "MIT",
+      "source_package_sha256": "ea92c5541390fa391ed7157f153a44e931b4aef52f811ebf25cfb0bbafcdb9bb",
+      "source_package_url": "https://raw.githubusercontent.com/earendil-works/pi/faac585884ae2c013a6b1400f3e9e77f10b34bac/packages/coding-agent/package.json",
+      "tarball_bytes": 7965591,
+      "tarball_verified_sha512": true,
+      "version": "1.6.0"
+    },
+    {
+      "declarations": {
+        "npm_author": "Earendil Works",
+        "upstream_author": "Earendil Works"
+      },
+      "files": [
+        {
+          "bytes": 1069,
+          "destination": "LICENSE",
+          "file": "texts/0457f5bcec3b3b211605dfb5d1a49042fd638f3686a410fe099c24a25af13c48.txt",
+          "kind": "verbatim-official-repository-license",
+          "sha256": "0457f5bcec3b3b211605dfb5d1a49042fd638f3686a410fe099c24a25af13c48",
+          "source_url": "https://raw.githubusercontent.com/earendil-works/pi/faac585884ae2c013a6b1400f3e9e77f10b34bac/LICENSE"
+        }
+      ],
+      "integrity": "sha512-dhqAR6MP8Fp3b8LEcBFOyxMZpGSozUAdzF0Dbl7OvojsjZrQsDV3ZKn85WRbwjHb4WjQUCVBsIZXwoyQxXeunw==",
+      "license_declared": "MIT",
+      "lock_path": "node_modules/@earendil-works/pi-mcp",
+      "name": "@earendil-works/pi-mcp",
+      "npm_archive": "https://registry.npmjs.org/@earendil-works/pi-mcp/-/pi-mcp-1.6.0.tgz",
+      "original_notice_detection": "confirmed-no-package-root-license-text",
+      "provenance_signature_independently_verified": false,
+      "provenance_source": "git+https://github.com/earendil-works/pi@refs/tags/v1.6.0",
+      "provenance_subject_sha512_matches": true,
+      "provenance_url": "https://registry.npmjs.org/-/npm/v1/attestations/@earendil-works%2fpi-mcp@1.6.0",
+      "registry_repository": "git+https://github.com/earendil-works/pi.git",
+      "requires_review": false,
+      "source_binding": "npm-provenance-subject-sha512",
+      "source_commit": "faac585884ae2c013a6b1400f3e9e77f10b34bac",
+      "source_package_license": "MIT",
+      "source_package_sha256": "ad6da32f0c94f6234cf164464722b93c7554a56ebc6085e439d321b5b89601b9",
+      "source_package_url": "https://raw.githubusercontent.com/earendil-works/pi/faac585884ae2c013a6b1400f3e9e77f10b34bac/packages/mcp/package.json",
+      "tarball_bytes": 150849,
+      "tarball_verified_sha512": true,
+      "version": "1.6.0"
+    },
+    {
+      "declarations": {
+        "npm_author": "Earendil Works",
+        "upstream_author": "Earendil Works"
+      },
+      "files": [
+        {
+          "bytes": 1069,
+          "destination": "LICENSE",
+          "file": "texts/0457f5bcec3b3b211605dfb5d1a49042fd638f3686a410fe099c24a25af13c48.txt",
+          "kind": "verbatim-official-repository-license",
+          "sha256": "0457f5bcec3b3b211605dfb5d1a49042fd638f3686a410fe099c24a25af13c48",
+          "source_url": "https://raw.githubusercontent.com/earendil-works/pi/faac585884ae2c013a6b1400f3e9e77f10b34bac/LICENSE"
+        }
+      ],
+      "integrity": "sha512-jD0VRCUcFzWQ5zN82pOuoHNN42/3pu4E5krtpiKknvPq4g2m+fuO38lj+xnZhuVpYcd2G0qlmr8lE6ZMzkad7Q==",
+      "license_declared": "MIT",
+      "lock_path": "node_modules/@earendil-works/pi-schema",
+      "name": "@earendil-works/pi-schema",
+      "npm_archive": "https://registry.npmjs.org/@earendil-works/pi-schema/-/pi-schema-1.6.0.tgz",
+      "original_notice_detection": "nested-typebox-license-present-but-pi-mit-root-text-absent",
+      "provenance_signature_independently_verified": false,
+      "provenance_source": "git+https://github.com/earendil-works/pi@refs/tags/v1.6.0",
+      "provenance_subject_sha512_matches": true,
+      "provenance_url": "https://registry.npmjs.org/-/npm/v1/attestations/@earendil-works%2fpi-schema@1.6.0",
+      "registry_repository": "git+https://github.com/earendil-works/pi.git",
+      "requires_review": false,
+      "source_binding": "npm-provenance-subject-sha512",
+      "source_commit": "faac585884ae2c013a6b1400f3e9e77f10b34bac",
+      "source_package_license": "MIT",
+      "source_package_sha256": "177c64f16d671183f4493429754a56b998379205023f6820e057859ec90d64de",
+      "source_package_url": "https://raw.githubusercontent.com/earendil-works/pi/faac585884ae2c013a6b1400f3e9e77f10b34bac/packages/schema/package.json",
+      "tarball_bytes": 145243,
+      "tarball_verified_sha512": true,
+      "version": "1.6.0"
+    },
+    {
+      "declarations": {
+        "npm_author": "Mario Zechner",
+        "upstream_author": "Mario Zechner"
+      },
+      "files": [
+        {
+          "bytes": 1069,
+          "destination": "LICENSE",
+          "file": "texts/0457f5bcec3b3b211605dfb5d1a49042fd638f3686a410fe099c24a25af13c48.txt",
+          "kind": "verbatim-official-repository-license",
+          "sha256": "0457f5bcec3b3b211605dfb5d1a49042fd638f3686a410fe099c24a25af13c48",
+          "source_url": "https://raw.githubusercontent.com/earendil-works/pi/faac585884ae2c013a6b1400f3e9e77f10b34bac/LICENSE"
+        }
+      ],
+      "integrity": "sha512-MNL0TvtpgoSfX7mBLSVgzxTW6yvT8VLEpHvbWnZsIp92FtqVvx+4q9DxWZdX8KvcQqBs0GseAgVnLdVFinjN9Q==",
+      "license_declared": "MIT",
+      "lock_path": "node_modules/@earendil-works/pi-telemetry",
+      "name": "@earendil-works/pi-telemetry",
+      "npm_archive": "https://registry.npmjs.org/@earendil-works/pi-telemetry/-/pi-telemetry-1.6.0.tgz",
+      "original_notice_detection": "confirmed-no-package-root-license-text",
+      "provenance_signature_independently_verified": false,
+      "provenance_source": "git+https://github.com/earendil-works/pi@refs/tags/v1.6.0",
+      "provenance_subject_sha512_matches": true,
+      "provenance_url": "https://registry.npmjs.org/-/npm/v1/attestations/@earendil-works%2fpi-telemetry@1.6.0",
+      "registry_repository": "git+https://github.com/earendil-works/pi.git",
+      "requires_review": false,
+      "source_binding": "npm-provenance-subject-sha512",
+      "source_commit": "faac585884ae2c013a6b1400f3e9e77f10b34bac",
+      "source_package_license": "MIT",
+      "source_package_sha256": "491ec2a88fd55455b15cf7b5930ff04f4124a79fa85a6432b0b9d49b6f1006ca",
+      "source_package_url": "https://raw.githubusercontent.com/earendil-works/pi/faac585884ae2c013a6b1400f3e9e77f10b34bac/packages/telemetry/package.json",
+      "tarball_bytes": 51971,
+      "tarball_verified_sha512": true,
+      "version": "1.6.0"
+    },
+    {
+      "declarations": {
+        "npm_author": "Mario Zechner",
+        "upstream_author": "Mario Zechner"
+      },
+      "files": [
+        {
+          "bytes": 1069,
+          "destination": "LICENSE",
+          "file": "texts/0457f5bcec3b3b211605dfb5d1a49042fd638f3686a410fe099c24a25af13c48.txt",
+          "kind": "verbatim-official-repository-license",
+          "sha256": "0457f5bcec3b3b211605dfb5d1a49042fd638f3686a410fe099c24a25af13c48",
+          "source_url": "https://raw.githubusercontent.com/earendil-works/pi/faac585884ae2c013a6b1400f3e9e77f10b34bac/LICENSE"
+        }
+      ],
+      "integrity": "sha512-nVtWZ4rYr3KHDla3skGAWG5XoITEUJCoEx1AsWv1yKxV7+v86ulD2hxVn/P+COI6jsoeQmj3orqHbCHZwAUsUg==",
+      "license_declared": "MIT",
+      "lock_path": "node_modules/@earendil-works/pi-tui",
+      "name": "@earendil-works/pi-tui",
+      "npm_archive": "https://registry.npmjs.org/@earendil-works/pi-tui/-/pi-tui-1.6.0.tgz",
+      "original_notice_detection": "confirmed-no-package-root-license-text",
+      "provenance_signature_independently_verified": false,
+      "provenance_source": "git+https://github.com/earendil-works/pi@refs/tags/v1.6.0",
+      "provenance_subject_sha512_matches": true,
+      "provenance_url": "https://registry.npmjs.org/-/npm/v1/attestations/@earendil-works%2fpi-tui@1.6.0",
+      "registry_repository": "git+https://github.com/earendil-works/pi.git",
+      "requires_review": false,
+      "source_binding": "npm-provenance-subject-sha512",
+      "source_commit": "faac585884ae2c013a6b1400f3e9e77f10b34bac",
+      "source_package_license": "MIT",
+      "source_package_sha256": "46cdc7232becbfd7deb052c0421a2437e56568a4b8c997d60f27eb165217a770",
+      "source_package_url": "https://raw.githubusercontent.com/earendil-works/pi/faac585884ae2c013a6b1400f3e9e77f10b34bac/packages/tui/package.json",
+      "tarball_bytes": 551385,
+      "tarball_verified_sha512": true,
+      "version": "1.6.0"
+    },
+    {
+      "declarations": {
+        "npm_author": "Nathan Rajlich <nathan@tootallnate.net> (http://n8.io/)",
+        "upstream_author": "Nathan Rajlich <nathan@tootallnate.net> (http://n8.io/)"
+      },
+      "files": [
+        {
+          "archive_readme_sha256": "f1425c3b72330fe4fb2aa5a2fb152e939bdf534692a32b5f0b38f74147b98556",
+          "bytes": 1108,
+          "destination": "LICENSE.md",
+          "file": "texts/b3681ff73335c04770aa0367aa4ca72e77e5ca55007fc0bcb9d564d00cce20f4.txt",
+          "kind": "verbatim-license-section-in-exact-npm-readme",
+          "official_readme_sha256": "f1425c3b72330fe4fb2aa5a2fb152e939bdf534692a32b5f0b38f74147b98556",
+          "official_section_byte_equal": true,
+          "sha256": "b3681ff73335c04770aa0367aa4ca72e77e5ca55007fc0bcb9d564d00cce20f4",
+          "source_member": "package/README.md",
+          "source_url": "https://raw.githubusercontent.com/TooTallNate/node-agent-base/c4b8ea2e1a11bae023bb09b708050a50418204e9/README.md"
+        }
+      ],
+      "integrity": "sha512-RZNwNclF7+MS/8bDg70amg32dyeZGZxiDuQmZxKLAlQjr3jGyLx+4Kkk58UO7D2QdgFIQCovuSuZESne6RG6XQ==",
+      "license_declared": "MIT",
+      "lock_path": "node_modules/axios/node_modules/agent-base",
+      "name": "agent-base",
+      "npm_archive": "https://registry.npmjs.org/agent-base/-/agent-base-6.0.2.tgz",
+      "original_notice_detection": "false-negative-existing-full-license-in-readme",
+      "registry_repository": "git://github.com/TooTallNate/node-agent-base.git",
+      "requires_review": false,
+      "source_binding": "npm-registered-gitHead",
+      "source_commit": "c4b8ea2e1a11bae023bb09b708050a50418204e9",
+      "source_package_license": "MIT",
+      "source_package_sha256": "05daa619e51686fd21d15f987f943f6692c56b9f489f555cbaf42a4263d5c5e8",
+      "source_package_url": "https://raw.githubusercontent.com/TooTallNate/node-agent-base/c4b8ea2e1a11bae023bb09b708050a50418204e9/package.json",
+      "tarball_bytes": 9273,
+      "tarball_verified_sha512": true,
+      "version": "6.0.2"
+    },
+    {
+      "declarations": {
+        "npm_author": "Nathan Rajlich <nathan@tootallnate.net> (http://n8.io/)",
+        "upstream_author": "Nathan Rajlich <nathan@tootallnate.net> (http://n8.io/)"
+      },
+      "files": [
+        {
+          "archive_readme_sha256": "32f0856d2c43df7d05cca960fdee84e1e38ab545bd7b2186433dfa41aa90a712",
+          "bytes": 1108,
+          "destination": "LICENSE.md",
+          "file": "texts/b3681ff73335c04770aa0367aa4ca72e77e5ca55007fc0bcb9d564d00cce20f4.txt",
+          "kind": "verbatim-license-section-in-exact-npm-readme",
+          "official_readme_sha256": "32f0856d2c43df7d05cca960fdee84e1e38ab545bd7b2186433dfa41aa90a712",
+          "official_section_byte_equal": true,
+          "sha256": "b3681ff73335c04770aa0367aa4ca72e77e5ca55007fc0bcb9d564d00cce20f4",
+          "source_member": "package/README.md",
+          "source_url": "https://raw.githubusercontent.com/TooTallNate/node-https-proxy-agent/d0d80cc0482f20495aa8595f802e1a9f3b1b3409/README.md"
+        }
+      ],
+      "integrity": "sha512-dFcAjpTQFgoLMzC2VwU+C/CbS7uRL0lWmxDITmqm7C+7F0Odmj6s9l6alZc6AELXhrnggM2CeWSXHGOdX2YtwA==",
+      "license_declared": "MIT",
+      "lock_path": "node_modules/axios/node_modules/https-proxy-agent",
+      "name": "https-proxy-agent",
+      "npm_archive": "https://registry.npmjs.org/https-proxy-agent/-/https-proxy-agent-5.0.1.tgz",
+      "original_notice_detection": "false-negative-existing-full-license-in-readme",
+      "registry_repository": "git://github.com/TooTallNate/node-https-proxy-agent.git",
+      "requires_review": false,
+      "source_binding": "npm-registered-gitHead",
+      "source_commit": "d0d80cc0482f20495aa8595f802e1a9f3b1b3409",
+      "source_package_license": "MIT",
+      "source_package_sha256": "d41d9127cbed43df8e2d404bfaf41361942a8afeb82eb57ccf8515e04eb33d1d",
+      "source_package_url": "https://raw.githubusercontent.com/TooTallNate/node-https-proxy-agent/d0d80cc0482f20495aa8595f802e1a9f3b1b3409/package.json",
+      "tarball_bytes": 8412,
+      "tarball_verified_sha512": true,
+      "version": "5.0.1"
+    },
+    {
+      "declarations": {
+        "npm_author": "Nathan Rajlich <nathan@tootallnate.net> (http://n8.io/)",
+        "upstream_author": "Nathan Rajlich <nathan@tootallnate.net> (http://n8.io/)"
+      },
+      "files": [
+        {
+          "archive_readme_sha256": "a7cc4332acfa1f9b6530e01aac77fefe74f2efa32579215fddaa473013f9a25c",
+          "bytes": 1108,
+          "destination": "LICENSE.md",
+          "file": "texts/3072ef4a004c4f92b37eae61cdc3e27225c0a7d2f5e144700e40b9c5a5a7a9b9.txt",
+          "kind": "verbatim-license-section-in-exact-npm-readme",
+          "official_readme_sha256": "a7cc4332acfa1f9b6530e01aac77fefe74f2efa32579215fddaa473013f9a25c",
+          "official_section_byte_equal": true,
+          "sha256": "3072ef4a004c4f92b37eae61cdc3e27225c0a7d2f5e144700e40b9c5a5a7a9b9",
+          "source_member": "package/README.md",
+          "source_url": "https://raw.githubusercontent.com/TooTallNate/node-data-uri-to-buffer/85cd8c854aefbf1bb636789d80364cfac8ea1583/README.md"
+        }
+      ],
+      "integrity": "sha512-0R9ikRb668HB7QDxT1vkpuUBtqc53YyAwMwGeUFKRojY/NWKvdZ+9UYtRfGmhqNbRkTSVpMbmyhXipFFv2cb/A==",
+      "license_declared": "MIT",
+      "lock_path": "node_modules/data-uri-to-buffer",
+      "name": "data-uri-to-buffer",
+      "npm_archive": "https://registry.npmjs.org/data-uri-to-buffer/-/data-uri-to-buffer-4.0.1.tgz",
+      "original_notice_detection": "false-negative-existing-full-license-in-readme",
+      "registry_repository": "git://github.com/TooTallNate/node-data-uri-to-buffer.git",
+      "requires_review": false,
+      "source_binding": "npm-registered-gitHead",
+      "source_commit": "85cd8c854aefbf1bb636789d80364cfac8ea1583",
+      "source_package_license": "MIT",
+      "source_package_sha256": "ad4f90a737ab5d8af4dad265e9218456e3779ca5beb70df38dd5feecf80121dd",
+      "source_package_url": "https://raw.githubusercontent.com/TooTallNate/node-data-uri-to-buffer/85cd8c854aefbf1bb636789d80364cfac8ea1583/package.json",
+      "tarball_bytes": 3680,
+      "tarball_verified_sha512": true,
+      "version": "4.0.1"
+    },
+    {
+      "declarations": {
+        "npm_author": "Nathan Rajlich <nathan@tootallnate.net> (http://n8.io/)",
+        "upstream_author": "Nathan Rajlich <nathan@tootallnate.net> (http://n8.io/)"
+      },
+      "files": [
+        {
+          "bytes": 972,
+          "destination": "NPM-PACKAGE.json",
+          "file": "evidence/proxy-agent-negotiate.npm-package.json",
+          "kind": "npm-package.json",
+          "sha256": "7b7c2579ea138d20d4f7699ca78ef16c526f35168dbf694f1d47cc861b0954d4",
+          "source_url": "https://registry.npmjs.org/proxy-agent-negotiate/-/proxy-agent-negotiate-1.1.0.tgz#package/package.json"
+        },
+        {
+          "bytes": 981,
+          "destination": "UPSTREAM-PACKAGE.json",
+          "file": "evidence/proxy-agent-negotiate.upstream-package.json",
+          "kind": "upstream-package.json",
+          "sha256": "22afa667fffb3ada1f7d56955ed59f396936f80c55ce09a229fe0afb3247c77a",
+          "source_url": "https://raw.githubusercontent.com/TooTallNate/proxy-agents/b7e5f7ccce1a3ac5b339cc4c587974e8989cbc16/packages/negotiate/package.json"
+        },
+        {
+          "bytes": 1422,
+          "destination": "NOTICE.upstream",
+          "file": "evidence/proxy-agent-negotiate.notice-upstream.txt",
+          "kind": "notice-upstream.txt",
+          "sha256": "cc1fccda0df528828f4e5c6e3d343a922c2a2c8191a9e242784340ddad89d20f",
+          "source_url": "https://raw.githubusercontent.com/TooTallNate/proxy-agents/b7e5f7ccce1a3ac5b339cc4c587974e8989cbc16/packages/negotiate/package.json"
+        }
+      ],
+      "integrity": "sha512-N8IBcM3UgCVzz2L2Lqv8DVntDnnC8/hiV4nEDUPkqq72TPUgYWjQc+bdZlBPZK9LzPAvOY//gAt0S0DApoOXWQ==",
+      "license_declared": "MIT",
+      "lock_path": "node_modules/proxy-agent-negotiate",
+      "name": "proxy-agent-negotiate",
+      "npm_archive": "https://registry.npmjs.org/proxy-agent-negotiate/-/proxy-agent-negotiate-1.1.0.tgz",
+      "original_notice_detection": "confirmed-no-independent-package-license-text",
+      "provenance_signature_independently_verified": false,
+      "provenance_source": "git+https://github.com/TooTallNate/proxy-agents@refs/heads/main",
+      "provenance_subject_sha512_matches": true,
+      "provenance_url": "https://registry.npmjs.org/-/npm/v1/attestations/proxy-agent-negotiate@1.1.0",
+      "registry_repository": "git+https://github.com/TooTallNate/proxy-agents.git",
+      "requires_review": true,
+      "source_binding": "npm-provenance-subject-sha512",
+      "source_commit": "b7e5f7ccce1a3ac5b339cc4c587974e8989cbc16",
+      "source_package_license": "MIT",
+      "source_package_sha256": "22afa667fffb3ada1f7d56955ed59f396936f80c55ce09a229fe0afb3247c77a",
+      "source_package_url": "https://raw.githubusercontent.com/TooTallNate/proxy-agents/b7e5f7ccce1a3ac5b339cc4c587974e8989cbc16/packages/negotiate/package.json",
+      "tarball_bytes": 1924,
+      "tarball_verified_sha512": true,
+      "unresolved_reason": "The exact published npm package and its official source package manifest declare MIT. No complete package-specific or repository-root license text was found in the exact tarball, official package directory, or official repository root. The author declaration below is reproduced as metadata, not a reconstructed copyright notice.",
+      "version": "1.1.0"
+    },
+    {
+      "declarations": {
+        "npm_author": "Standard Webhooks",
+        "upstream_author": "Standard Webhooks"
+      },
+      "files": [
+        {
+          "bytes": 1033,
+          "destination": "NPM-PACKAGE.json",
+          "file": "evidence/standardwebhooks.npm-package.json",
+          "kind": "npm-package.json",
+          "sha256": "e4ad9ddbe70ae4f97ac950eff3d40f7b5a030bc7edd10049b04fc5f916d83b32",
+          "source_url": "https://registry.npmjs.org/standardwebhooks/-/standardwebhooks-1.3.0.tgz#package/package.json"
+        },
+        {
+          "bytes": 1033,
+          "destination": "UPSTREAM-PACKAGE.json",
+          "file": "evidence/standardwebhooks.upstream-package.json",
+          "kind": "upstream-package.json",
+          "sha256": "e4ad9ddbe70ae4f97ac950eff3d40f7b5a030bc7edd10049b04fc5f916d83b32",
+          "source_url": "https://raw.githubusercontent.com/standard-webhooks/standard-webhooks/daee8284cfe9d4e435ec16e3e68a8f30084d6aaf/libraries/javascript/package.json"
+        },
+        {
+          "bytes": 11357,
+          "destination": "LICENSE.repository",
+          "file": "texts/c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4.txt",
+          "kind": "verbatim-repository-license-not-package-specific",
+          "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+          "source_url": "https://raw.githubusercontent.com/standard-webhooks/standard-webhooks/daee8284cfe9d4e435ec16e3e68a8f30084d6aaf/LICENSE"
+        },
+        {
+          "bytes": 1483,
+          "destination": "NOTICE.upstream",
+          "file": "evidence/standardwebhooks.notice-upstream.txt",
+          "kind": "notice-upstream.txt",
+          "sha256": "ab3a0997083e35d4cc04cc30d063af2d31bf42fdfd17189f39a1fac3bc812e3f",
+          "source_url": "https://raw.githubusercontent.com/standard-webhooks/standard-webhooks/daee8284cfe9d4e435ec16e3e68a8f30084d6aaf/libraries/javascript/package.json"
+        }
+      ],
+      "integrity": "sha512-5W9skHjqAm2dlA9wWvglTP+oX47JX4lFXVk1aJV7+TG1snvTR4QXaVgPscEzvOw9GRreeavMwbqEeL+MGhZHCg==",
+      "license_declared": "MIT",
+      "lock_path": "node_modules/standardwebhooks",
+      "name": "standardwebhooks",
+      "npm_archive": "https://registry.npmjs.org/standardwebhooks/-/standardwebhooks-1.3.0.tgz",
+      "original_notice_detection": "confirmed-no-independent-package-license-text",
+      "provenance_signature_independently_verified": false,
+      "provenance_source": "git+https://github.com/standard-webhooks/standard-webhooks@refs/tags/v1.3.0",
+      "provenance_subject_sha512_matches": true,
+      "provenance_url": "https://registry.npmjs.org/-/npm/v1/attestations/standardwebhooks@1.3.0",
+      "registry_repository": "git+https://github.com/standard-webhooks/standard-webhooks.git",
+      "requires_review": true,
+      "source_binding": "npm-provenance-subject-sha512",
+      "source_commit": "daee8284cfe9d4e435ec16e3e68a8f30084d6aaf",
+      "source_package_license": "MIT",
+      "source_package_sha256": "e4ad9ddbe70ae4f97ac950eff3d40f7b5a030bc7edd10049b04fc5f916d83b32",
+      "source_package_url": "https://raw.githubusercontent.com/standard-webhooks/standard-webhooks/daee8284cfe9d4e435ec16e3e68a8f30084d6aaf/libraries/javascript/package.json",
+      "tarball_bytes": 4738,
+      "tarball_verified_sha512": true,
+      "unresolved_reason": "The exact published JavaScript package and official package manifest declare MIT; the same upstream commit has an Apache-2.0 repository-root LICENSE and no package-specific license text. This repository LICENSE is supplied solely as provenance material; it is not asserted to be the license of the JavaScript package.",
+      "version": "1.3.0"
+    }
+  ],
+  "schema": 1,
+  "scope": "Exact C02 shipped node dependency notice readback; source documents and unresolved statements only; no legal clearance or public distribution authorization.",
+  "source_build": {
+    "commit": "dab506fa751988996ae2ff402aa12378910999eb",
+    "iso_sha256": "5b0034edca761e4ae4c9214c14808520aaf4d451d98842c5f91baa0279f7b426"
+  }
+}

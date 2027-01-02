@@ -121,7 +121,7 @@ class Rc3AppearanceContracts(unittest.TestCase):
         for suffix in (".png", ".jpg", ".jpeg"):
             self.assertIn(suffix, SETTINGS)
         self.assertIn("discover_builtin_wallpapers()", SETTINGS)
-        self.assertIn('apply_value = key if key in BUILTIN_WALLPAPERS else path', SETTINGS)
+        self.assertIn('apply_value = key if not self.native_shell and key in BUILTIN_WALLPAPERS else path', SETTINGS)
 
     def test_wallpaper_discovery_does_not_duplicate_named_builtin_images(self):
         discover = self.wallpaper_discovery()

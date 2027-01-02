@@ -1,0 +1,33 @@
+{
+  "app": "uuyc",
+  "package": "uuyc",
+  "version": "4.53.0.8311-1",
+  "architecture": "amd64",
+  "bytes": 54139980,
+  "sha256": "1a12441fc115fd023840990afc94afdc2feeb28a211a4f9d624685f4cb4b215c",
+  "inspection_run": 52536611558,
+  "vm_run": 52541621237,
+  "control": {
+    "postinst": "c855b78d018abe7db382b2d316d0e7e84962ffd40c0bde03c8566de06858a8f7",
+    "postrm": "0ec5a6fb51b03ebcb3788d69e5db3a7392d39085b6bc03d8d08de43efe9fc114",
+    "preinst": "06306eb6fb19aa85b3c0db52dea022a4cddae8824d31411ecfd178f14979f88e",
+    "prerm": "29c606b18fc1cd7936eb8a72b0a04621d33b179fc0f525cfeb38f42a210783e7"
+  },
+  "data": {
+    "lib/systemd/system/uuyc.service": "68928dfc4b875dba3a987f532a75116104723a2d79eb9758b4658310ca71d030",
+    "lib/systemd/system/uuyc.socket": "9cc32ce9fc0f0fcc217e1b3ddc09965c1deb99c64a5a37790b5fc7c1eabaf41c",
+    "opt/uuyc/bin/uuyc": "fa8cf1fbfdc5e445fe455addaa6515caf5b9fb11aa2e74cbfe98bc71db5b6f0a",
+    "opt/uuyc/bin/uuyc_server": "3cf1ab97b16d0d5c6236c8c6e20b9b8e3bad708204cb7ad0bff08f7381decae3",
+    "opt/uuyc/bin/uuyc_service": "502f36a4df01d43cb7aeb977abcafd5f84104e50634075bc46839421a52fba46",
+    "opt/uuyc/libexec/fusermount3": "2c90229f21cb1f14da923cd4fced637561654a64a7a19aae6e8baec20b97d091",
+    "usr/bin/uuyc": "96b8c90f82372a48467ff5941a307c6c5bef4b06295aa7c307672caa8b47e759",
+    "usr/lib/systemd/user/uuyc-upgrade-progress@.service": "62572ce5046ad6107d6087abbceb33d7cf1dcb9de720a2c0becc7270bfef4d72",
+    "usr/lib/uuyc/gnome_drag_monitor.py": "067355447fefaf1c37976d112f05b0c05baa7683de73ee65eba67dd90cfca201",
+    "usr/lib/uuyc/start-after-install": "00d6c09ed3e768fca7375303868943bedf8caca084d695f29a6beba20ece414f",
+    "usr/lib/uuyc/uninstall.sh": "23a711f33d56446034556ec08275f29580ff324d9088175b798488078d23d140",
+    "usr/lib/uuyc/uuyc-gui-session-start": "cfff9fc797f0dc55d73e894873e33e012e2720663ea46ee1b9f0a2fd1ed2fc62",
+    "usr/lib/uuyc/uuyc-webview.apparmor": "a3e85a5107a4070aacdb9194af48f0bf011d499bd0ecb4c2d7898c83c83fb002",
+    "usr/lib/uuyc/webview-apparmor": "64460739a89de81fab1a61a3512422fb399ececc0079000dd5c4cfbbfecb1f4e",
+    "usr/share/applications/uuyc.desktop": "91f31dade291855ab24ffb5ad1a9f7538a071c7bc7d1531e2fae0e7023cb3533"
+  }
+}

@@ -1,0 +1,97 @@
+name: Ming 27 NVMe UEFI comparison and independent BIOS read marker
+on:
+  push:
+    branches: [codex/ming-os-27-0-1]
+    paths: ['tools/qa/mbr2701/control-request']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  bios-witness:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-0-1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          sudo apt-get -qq update
+          sudo apt-get -yqq install --no-install-recommends qemu-system-x86 nasm python3-pil
+          sudo timeout 170s unshare --net -- env -i PATH=/usr/sbin:/usr/bin:/bin LANG=C.UTF-8 GITHUB_REPOSITORY="$GITHUB_REPOSITORY" \
+            GITHUB_REF="$GITHUB_REF" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" /usr/bin/python3 -IB tools/qa/mbr2701/firmware.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming2701-bios-control
+          path: ${{ runner.temp }}/mbr-results/
+          retention-days: 14
+  uefi:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-0-1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { bus: nvme, gib: 64 }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Bind one exact original ISO and its source job
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          test "$RUNNER_TEMP" = /home/runner/work/_temp
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(wc -l < tools/qa/mbr2701/control-request)" -eq 1
+          if grep -Exq 'base23 [0-9]{2}' tools/qa/mbr2701/control-request; then
+            sha=aea70b2b6331f1e987dbbbea2c61446636e960e2
+            id=52780378400
+            branch=codex/ming-os-27-release
+            workflow=ming-27-iso.yml
+          else
+            grep -Exq 'patch [0-9]{7,14} [a-f0-9]{40} [a-f0-9]{64} [1-9][0-9]{9} [0-9]{2}' tools/qa/mbr2701/control-request
+            read -r mode id sha digest size attempt < tools/qa/mbr2701/control-request
+            branch=codex/ming-os-27-0-1
+            workflow=ming-2701-iso.yml
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id" | jq -e --arg sha "$sha" --arg ref "$branch" --arg file "$workflow" '
+            .head_repository.full_name=="bzm2008/ming-os" and .head_sha==$sha and .event=="push" and
+            .head_branch==$ref and .path==(".github/workflows/"+$file)'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs" | jq -e --arg id "$id" '
+            [.jobs[]|select(.name=="image" and .conclusion=="success" and
+            ($id!="52780378400" or .id==163367455969))]|length==1'
+          gh run download "$id" -n "ming27-release-$sha" --dir "$RUNNER_TEMP/media"
+      - name: Prepare the offline disposable fixture
+        run: |
+          set -euo pipefail
+          sudo apt-get -qq -o Acquire::Retries=3 update
+          sudo apt-get install --no-install-recommends -o Acquire::Retries=3 -yqq qemu-system-x86 qemu-utils \
+            ovmf fdisk e2fsprogs python3-guestfs python3-pil tesseract-ocr tesseract-ocr-eng tesseract-ocr-chi-sim
+          if ! compgen -G '/boot/vmlinuz-*' >/dev/null; then
+            sudo apt-get -yqq install --no-install-recommends linux-image-virtual
+          fi
+      - name: Install via UI, boot without the ISO, verify independent NVMe GPT boot
+        run: |
+          set -euo pipefail
+          sudo timeout --kill-after=10s 1100s unshare --net -- env -i \
+            PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 CI=true GITHUB_ACTIONS=true MING_UEFI_NVME=1 \
+            GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" GITHUB_RUN_ID="$GITHUB_RUN_ID" \
+            GITHUB_SHA="$GITHUB_SHA" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" LIBGUESTFS_BACKEND=direct \
+            /usr/bin/python3 -IB tools/qa/mbr2701/runner.py "$RUNNER_TEMP" '${{ matrix.bus }}' '${{ matrix.gib }}'
+          jq -e '.passed and .firmware=="OVMF" and .whole_disk_selected and .disk_only_login and .desktop_shutdown and
+                 .disk_readback.policy=="blank_ab" and .disk_readback.table=="gpt" and
+                 .disk_readback.verified and .disk_readback.efi and .disk_readback.system_volumes==4' \
+                 "$RUNNER_TEMP/mbr-results/report.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming2701-uefi-${{ matrix.bus }}-${{ matrix.gib }}
+          path: ${{ runner.temp }}/mbr-results/
+          if-no-files-found: warn
+          retention-days: 14

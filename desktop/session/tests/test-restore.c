@@ -774,8 +774,7 @@ static void test_source_save_before_stop(void **state)
     } cases[] = {
         /* logout 的"停子进程"是经 ming_logout_run() 编排的（先 stop 后 exit） */
         { "static void do_logout(void)",       "ming_logout_run(" },
-        { "static power_action_result do_shutdown(void)", "stop_all_children(" },
-        { "static power_action_result do_reboot(void)",   "stop_all_children(" },
+        { "static power_action_result request_power(bool reboot_requested)", "logind_call(" },
         { "static power_action_result do_suspend(void)",  "do_lock();" },
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
@@ -785,6 +784,25 @@ static void test_source_save_before_stop(void **state)
         assert_true(order_ok(body, "restore_save(", cases[i].after));
         free(body);
     }
+    /* The power action is now shared. A rejected request must leave the
+     * desktop and the next recovery snapshot intact. */
+    char *power = func_body(src, "static power_action_result request_power(bool reboot_requested)");
+    char *shutdown = func_body(src, "static power_action_result do_shutdown(void)");
+    char *restart = func_body(src, "static power_action_result do_reboot(void)");
+    assert_non_null(power);
+    assert_non_null(shutdown);
+    assert_non_null(restart);
+    assert_non_null(strstr(shutdown, "request_power(false)"));
+    assert_non_null(strstr(restart, "request_power(true)"));
+    assert_null(strstr(power, "stop_all_children("));
+    assert_null(strstr(shutdown, "stop_all_children("));
+    assert_null(strstr(restart, "stop_all_children("));
+    assert_true(order_ok(power, "logind_call(", "g_shutdown_requested = 1"));
+    assert_true(order_ok(power, "g_restore_saved = false", "return POWER_ACTION_FAILED"));
+    assert_true(order_ok(power, "return POWER_ACTION_FAILED", "g_shutdown_requested = 1"));
+    free(power);
+    free(shutdown);
+    free(restart);
     /* 退出路径（SIGTERM）同样必须先写再停。 */
     assert_non_null(strstr(src, "if (!g_restore_saved)"));
     free(src);

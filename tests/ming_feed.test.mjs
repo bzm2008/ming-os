@@ -33,11 +33,10 @@ test('feed persists prompt, editions and unit reading/reactions independently of
   assert.ok(snapshot.editions[0].units[0].readAt);
   assert.equal(snapshot.editions[0].units[0].reaction, 'love');
   assert.equal(snapshot.editions[0].units[0].saved, true);
-  assert.throws(() => runtime.react({editionId: generated.id, unitId, reaction: '👍'}), /动态反应无效/);
+  assert.throws(() => runtime.react({editionId: generated.id, unitId, reaction: '👍'}), /资讯反应无效/);
   assert.throws(() => runtime.react({editionId: 'missing', unitId, reaction: 'love'}), /找不到/);
   await runtime.close();
 });
-
 test('feed keeps Muse card metadata, supports three reactions and records exposure signals', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'ming-feed-'));
   const runtime = createFeedRuntime({directory, generate: async () => ({title: '今日版次', units: [{
@@ -161,7 +160,10 @@ test('SCA generator sends the persistent topic through the broker and decodes sp
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     requests.push({path: req.url, body: JSON.parse(Buffer.concat(chunks).toString('utf8'))});
-    const body = Buffer.from(JSON.stringify({choices: [{message: {content: JSON.stringify(edition)}}]}));
+    const response = req.url === '/search' ? {topic: 'news', depth: 'advanced', answer: 'News summary', results: [
+      {title: 'AI report', url: 'https://news.example.test/ai', content: 'News text.', published: '2026-12-04T08:00:00Z'},
+    ]} : {choices: [{message: {content: JSON.stringify(edition)}}]};
+    const body = Buffer.from(JSON.stringify(response));
     res.writeHead(200, {'content-type': 'application/json'});
     for (let offset = 0; offset < body.length; offset += 7) res.write(body.subarray(offset, offset + 7));
     res.end();
@@ -174,13 +176,17 @@ test('SCA generator sends the persistent topic through the broker and decodes sp
     socket.once('error', reject);
   });
   const result = await generateFeedEdition({prompt: '家庭记账', recentTitles: ['上期内容']}, {connect});
-  assert.deepEqual(result, edition);
-  assert.equal(requests.length, 1);
-  assert.equal(requests[0].path, '/v1/chat/completions');
-  assert.equal(requests[0].body.model, 'auto');
-  assert.equal(requests[0].body.stream, false);
-  assert.deepEqual(JSON.parse(requests[0].body.messages[1].content), {coveragePrompt: '家庭记账', recentEditionTitles: ['上期内容']});
-  assert.match(requests[0].body.messages[0].content, /不要捏造实时新闻/);
+  assert.equal(requests.length, 2);
+  assert.deepEqual(requests.map(({path}) => path), ['/search', '/v1/chat/completions']);
+  assert.equal(requests[0].body.query, '家庭记账 最新新闻');
+  assert.equal(requests[1].body.model, 'auto');
+  assert.equal(requests[1].body.stream, false);
+  assert.deepEqual(JSON.parse(requests[1].body.messages[1].content), {coveragePrompt: '家庭记账',
+    recentEditionTitles: ['上期内容'], research: {answer: 'News summary', results: [{title: 'AI report',
+      url: 'https://news.example.test/ai', publishedAt: '2026-12-04T08:00:00Z', content: 'News text.'}]}});
+  assert.deepEqual(result.units[0].sources, [{title: 'AI report', url: 'https://news.example.test/ai',
+    publishedAt: '2026-12-04T08:00:00Z'}]);
+  assert.match(requests[1].body.messages[0].content, /不要捏造来源/);
 });
 
 test('current-news feed prompts search first and pass source URLs and dates into generation context', async t => {
@@ -194,7 +200,12 @@ test('current-news feed prompts search first and pass source URLs and dates into
     for await (const chunk of req) chunks.push(chunk);
     const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
     requests.push({path: req.url, body});
-    const response = req.url === '/search' ? search : {choices: [{message: {content: JSON.stringify(edition)}}]};
+  const generated = structuredClone(edition);
+  generated.units[0].sources = [
+    {title: 'Fixture AI report', url: 'https://news.example.test/ai', publishedAt: '2026-11-28T08:00:00Z'},
+    {title: '伪造来源', url: 'https://fake.example.test/story'},
+  ];
+  const response = req.url === '/search' ? search : {choices: [{message: {content: JSON.stringify(generated)}}]};
     res.writeHead(200, {'content-type': 'application/json'});
     res.end(JSON.stringify(response));
   });
@@ -206,15 +217,35 @@ test('current-news feed prompts search first and pass source URLs and dates into
     socket.once('error', reject);
   });
   const result = await generateFeedEdition({prompt: '最新 AI 新闻', recentTitles: ['上期内容']}, {connect});
-  assert.deepEqual(result, edition);
+  assert.deepEqual(result.units[0].sources, [{title: 'Fixture AI report', url: 'https://news.example.test/ai',
+    publishedAt: '2026-11-28T08:00:00Z'}]);
   assert.deepEqual(requests.map(({path}) => path), ['/search', '/v1/chat/completions']);
-  assert.deepEqual(requests[0].body, {query: '最新 AI 新闻', topic: 'news', depth: 'advanced'});
+  assert.deepEqual(requests[0].body, {query: '最新 AI 新闻 最新新闻', topic: 'news', depth: 'advanced'});
   assert.deepEqual(JSON.parse(requests[1].body.messages[1].content), {
     coveragePrompt: '最新 AI 新闻', recentEditionTitles: ['上期内容'],
     research: {answer: 'Recent AI reporting summary.', results: [
-      {title: 'Fixture AI report', url: 'https://news.example.test/ai', content: 'A reported development.',
-        published: '2026-11-28T08:00:00Z'},
+      {title: 'Fixture AI report', url: 'https://news.example.test/ai', publishedAt: '2026-11-28T08:00:00Z',
+        content: 'A reported development.'},
     ]},
   });
   assert.match(requests[1].body.messages[0].content, /来源 URL 和发布时间/);
+});
+
+test('daily feed checks up and creates one news edition for a missed local day', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'ming-feed-'));
+  let now = Date.parse('2026-12-05T09:00:00+08:00');
+  let generated = 0;
+  const runtime = createFeedRuntime({directory, clock: () => now, scheduleDaily: false,
+    generate: async () => { generated++; return edition; }});
+  runtime.setPrompt({prompt: '关注 AI、金融和消费趋势'});
+  const first = await runtime.checkDaily();
+  assert.equal(first.status, 'completed');
+  assert.equal(generated, 1);
+  assert.equal(await runtime.checkDaily(), null);
+  assert.equal(generated, 1);
+  now += 86_400_000;
+  const nextDay = await runtime.checkDaily();
+  assert.equal(nextDay.status, 'completed');
+  assert.equal(generated, 2);
+  await runtime.close();
 });

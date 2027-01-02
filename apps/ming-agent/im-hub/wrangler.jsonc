@@ -5,6 +5,7 @@
   "compatibility_date": "2026-11-26",
   "vars": { "SCA_FEEDBACK_ENABLED": "true" },
   "placement": { "mode": "smart" },
+  "r2_buckets": [{ "binding": "FILES", "bucket_name": "ming-im-hub-files" }],
   "durable_objects": {
     "bindings": [
       { "name": "CONV", "class_name": "ConversationDO" },

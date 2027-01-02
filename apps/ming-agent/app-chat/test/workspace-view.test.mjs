@@ -30,7 +30,7 @@ test('assistant message anchors keep the first sequence of a streamed reply', ()
 
 import { activityReason, filterResources, ideaFlow, resourceOrigin, memoryBudgetText, filterLibraryEntries, libraryPresetLabel, feedReplyTarget } from '../workspace-view.mjs';
 test('distinguishes content feed from execution activity records', () => {
-  assert.equal(destinations.feed.title, '动态');
+  assert.equal(destinations.feed.title, '资讯');
   assert.equal(destinations.activities.title, '活动记录');
   assert.notEqual(destinations.feed, destinations.activities);
 });
@@ -117,6 +117,24 @@ test('model picker presents a separate price subtitle and accessible name', () =
 test('zero pay-as-you-go balance gives a recharge hint and free plans keep catalog choices', () => {
   assert.equal(modelBalanceNotice({loggedIn: true, usage: {currency: 'CNY', balance: 0}}), '按量余额不足，请前往 SCA 主站充值后再试。');
   assert.equal(modelBalanceNotice({loggedIn: true, usage: {currency: 'CNY', balance: 0.01}}), '');
+});
+
+test('system-managed chat distinguishes package budget, included Auto, Free and pay-as-you-go', () => {
+  const managed = {loggedIn: true, systemManaged: true};
+  const paid = {...managed, mode: 'paid', usage: {currency: 'CNY', balance: 0}};
+  assert.equal(modelBalanceNotice({...paid, autoFree: {remaining: 1}}), '');
+  assert.match(modelBalanceNotice({...paid, autoFree: {remaining: 0}}), /套餐内 Auto 次数和套餐预算已用完.*不会使用按量余额/);
+  assert.equal(modelBalanceNotice(paid), '');
+  assert.equal(modelBalanceNotice({...paid, usage: {currency: 'CNY', balance: 0.01}, autoFree: {remaining: 0}}), '');
+  const payg = {...managed, mode: 'payg', usage: {currency: 'CNY', balance: 20}};
+  assert.match(modelBalanceNotice(payg), /只有按量余额.*不会使用这笔余额/);
+  assert.match(modelBalanceNotice({...managed, mode: 'free', usage: {remaining: 0}}), /Free.*次数已用完/);
+  assert.equal(modelBalanceNotice({...managed, mode: 'free', usage: {remaining: 1, balance: 0}}), '');
+  assert.match(modelBalanceNotice({...managed, plan: {key:'free'}, usage: {balance: 0}}), /暂无法确认/);
+  assert.equal(modelBalanceNotice({systemManaged: true, loggedIn:false}), '');
+  for (const account of [paid, payg, {...managed, mode: 'free', usage: {remaining: 0}}]) {
+    assert.doesNotMatch(modelBalanceNotice(account), /充值|切换.*模型/);
+  }
 });
 
 test('agent sections keep main first and number subagents by first appearance', () => {

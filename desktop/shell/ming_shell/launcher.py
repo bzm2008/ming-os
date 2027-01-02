@@ -73,7 +73,7 @@ KEY_KP_ENTER = 65421
 KEY_UP = 65362
 KEY_DOWN = 65364
 KEY_HOME = 65360
-KEY_END = 65361
+KEY_END = 65367
 
 # 应用网格每项图标像素（取自令牌 size-icon-xl，兜底 48）。
 _ICON_FALLBACK = 48

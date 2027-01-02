@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 
 const launcher = '/usr/bin/papyrus-workbench';
-const valid = new Set(['list','get','create','propose','export','design-list','design-get','design-create','design-revise','design-asset','design-reuse','design-export']);
+const valid = new Set(['render-docx','list','get','create','propose','export','design-list','design-get','design-create','design-revise','design-asset','design-reuse','design-export']);
 export function available() { return existsSync(launcher); }
 export const papyrusToolNames = Object.freeze([
   'papyrus_create', 'papyrus_export', 'papyrus_list', 'papyrus_propose', 'papyrus_read',

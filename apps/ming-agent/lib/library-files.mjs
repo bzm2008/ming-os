@@ -1,11 +1,13 @@
 import { copyFile, lstat, mkdir, readdir, rename, rm } from 'node:fs/promises';
-import { basename, extname, join, relative, resolve, sep } from 'node:path';
+import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { desktopDirectory } from './state.mjs';
 import { isPrivateDirectory } from './private-path.mjs';
 
 const folders = ['your_files', 'artifacts', 'podcasts', 'avatars', 'configuration', 'diagnostic', 'symbol'];
 const mediaExtensions = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.mp4', '.mov', '.webm']);
-const title = { your_files: 'Documents', artifacts: '产物', podcasts: '播客', avatars: '头像', configuration: '配置', diagnostic: '诊断', symbol: '符号' };
+const imageExtensions = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg']);
+const videoExtensions = new Set(['.mp4', '.mov', '.webm']);
+const title = { your_files: 'Documents', artifacts: '产物', podcasts: '播客', avatars: '头像', configuration: '配置', diagnostic: '诊断', symbol: '符号', images: '图片', videos: '视频' };
 
 export class LibraryFiles {
   #root;
@@ -66,10 +68,12 @@ export class LibraryFiles {
   }
 
   async list({ section = 'your_files', query = '', limit = 200, offset = 0 } = {}) {
-    if (!['recent', ...folders, 'media', 'files', 'search'].includes(section)) throw new Error('资源库分区无效。');
+    if (!['recent', ...folders, 'media', 'images', 'videos', 'files', 'search'].includes(section)) throw new Error('资源库分区无效。');
     const all = (await Promise.all(folders.map(folder => this.#walk(folder)))).flat();
     let entries = section === 'recent' ? all.sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt)).slice(0, 48)
       : section === 'media' ? all.filter(entry => entry.type === 'media')
+      : section === 'images' ? all.filter(entry => imageExtensions.has(extname(entry.name).toLowerCase()))
+      : section === 'videos' ? all.filter(entry => videoExtensions.has(extname(entry.name).toLowerCase()))
       : section === 'files' ? all.filter(entry => ['configuration', 'diagnostic', 'symbol'].includes(entry.section))
       : folders.includes(section) ? all.filter(entry => entry.section === section) : all;
     const words = String(query).normalize('NFKC').toLocaleLowerCase().trim().split(/\s+/u).filter(Boolean);
@@ -103,11 +107,11 @@ export class LibraryFiles {
     return target;
   }
 
-  async importFile({ sourcePath, section = 'your_files' }) {
-    if (!folders.includes(section) || typeof sourcePath !== 'string' || !sourcePath.startsWith('/')) throw new Error('导入文件无效。');
+  async importFile({ sourcePath, section = 'your_files', name = typeof sourcePath === 'string' ? basename(sourcePath) : '' }) {
+    if (!folders.includes(section) || typeof sourcePath !== 'string' || !isAbsolute(sourcePath) ||
+        typeof name !== 'string' || !name || name === '.' || name === '..' || /[/\\\0]/u.test(name)) throw new Error('导入文件无效。');
     const sourceInfo = await lstat(sourcePath);
     if (!sourceInfo.isFile() || sourceInfo.isSymbolicLink() || sourceInfo.size > 50 * 1024 * 1024) throw new Error('仅支持 50 MB 以内的普通文件。');
-    const name = basename(sourcePath);
     const target = this.#path(join(section, name));
     try { await lstat(target); throw new Error('此目录已有同名文件。'); }
     catch (error) { if (error.code !== 'ENOENT') throw error; }

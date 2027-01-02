@@ -84,6 +84,23 @@ function supportedPackage(target, url) {
   return packageExtensions[target]?.some(extension => pathname.endsWith(extension)) === true;
 }
 
+async function fetchUpdate(url, options, fetchImpl) {
+  const githubRelease = new URL(url).href.startsWith(GITHUB_PREVIEW_ASSET_BASE_URL);
+  const response = await fetchImpl(url, {
+    ...options,
+    redirect: githubRelease ? 'manual' : options.redirect,
+  });
+  if (!githubRelease || ![301, 302, 303, 307, 308].includes(response.status)) return response;
+
+  await response.body?.cancel();
+  const location = response.headers.get('location');
+  const assetUrl = location ? new URL(location, url) : null;
+  if (assetUrl?.origin !== 'https://release-assets.githubusercontent.com' || assetUrl.username || assetUrl.password) {
+    throw new Error('GitHub 更新重定向地址无效。');
+  }
+  return fetchImpl(assetUrl, {...options, redirect: 'error'});
+}
+
 export async function checkMingUpdate({
   env = process.env,
   currentVersion = '0.0.0',
@@ -108,7 +125,7 @@ export async function checkMingUpdate({
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), Math.max(500, Number(timeoutMs) || DEFAULT_TIMEOUT_MS));
     try {
-      const response = await fetchImpl(url, { headers: { accept: 'application/json' }, signal: controller.signal });
+      const response = await fetchUpdate(url, {headers: {accept: 'application/json'}, signal: controller.signal}, fetchImpl);
       if (!response.ok) {
         const detail = await response.json().catch(() => ({}));
         const notPublished = response.status === 404 && detail?.error?.code === 'ming_tea_release_not_published';
@@ -193,8 +210,8 @@ export async function downloadMingUpdate(update, directory, {fetchImpl = globalT
     const downloadUrls = [...new Set([asset.url, update.downloadFallbackUrl].filter(Boolean))];
     for (const downloadUrl of downloadUrls) {
       try {
-        const response = await fetchImpl(downloadUrl, {redirect: 'error', signal,
-          headers: {'accept-encoding': 'identity'}});
+        const response = await fetchUpdate(downloadUrl, {redirect: 'error', signal,
+          headers: {'accept-encoding': 'identity'}}, fetchImpl);
         if (!response.ok || !response.body) {
           await response.body?.cancel();
           throw new Error(`更新包下载失败（HTTP ${response.status}）。`);

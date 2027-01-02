@@ -1,16 +1,5 @@
-# 职责：OOBE 拉起侧的**纯逻辑 + I/O**单测 —— 不需要 GTK、不需要 X server，
-#       在 macOS 上直接 `python3 -m unittest` 即可跑。
-#       覆盖：契约 §1.15 的判定（`oobe.completed` 不为 true → 必须拉起）、
-#       settings.json 读取的四种失败模式、ming-oobe 的两条定位路径、
-#       拉起时的 argv 与失败处理。
-# 契约：docs/design/ming-desktop-config-schema.md §1.15
-#         "`oobe.completed = false` 时，`ming-shell` 必须自动拉起 OOBE，
-#          且**禁止**用户关闭它（只能最小化）。"
-# 状态：M5 第 1 步（OOBE 本体在 desktop/oobe/，本文件测"该不该拉、怎么拉"）
-# 负责人：ming-shell（桌面外壳）
-#
-# 跑法：
-#   python3 -m unittest discover -s desktop/shell/tests -t desktop/shell -v
+"""Only installer-enrolled, unfinished user sessions may open the welcome UI."""
+
 import os
 import sys
 import tempfile
@@ -25,45 +14,29 @@ from ming_shell import oobe_launch, shell_model       # noqa: E402
 
 
 class ShouldLaunchOobeTests(unittest.TestCase):
-    """契约 §1.15 的判定 —— **只有严格的 JSON true 才算已完成**。"""
-
-    def test_completed_true_does_not_launch(self):
+    def test_only_fresh_positive_receipt_qualifies(self):
+        for value in [None, [], 0, True, "x", {}, {"oobe": "yes"},
+                      {"oobe": {"completed": False}}, {"oobe": {"completed": "false"}}]:
+            with self.subTest(value=value):
+                self.assertFalse(shell_model.should_launch_oobe(value))
+                self.assertFalse(shell_model.should_launch_oobe(value, fresh_pending=1))
+                self.assertTrue(shell_model.should_launch_oobe(value, fresh_pending=True))
         self.assertFalse(shell_model.should_launch_oobe(
-            {"oobe": {"completed": True}}))
+            {"oobe": {"completed": True}}, fresh_pending=True))
 
-    def test_completed_false_launches(self):
-        self.assertTrue(shell_model.should_launch_oobe(
-            {"oobe": {"completed": False}}))
+    def test_missing_failed_or_slow_helper_suppresses_prompt(self):
+        import subprocess
+        for error in (FileNotFoundError(), subprocess.TimeoutExpired("check", 2)):
+            def missing(*args, **kwargs):
+                raise error
+            self.assertFalse(oobe_launch.fresh_install_pending(missing))
 
-    def test_completed_string_false_launches(self):
-        """字符串 `"false"` 是真值 —— 按 truthy 判断会**跳过引导**。
-
-        这是本函数用 `is True` 而不是 `if x:` 的核心理由：
-        一个写坏的配置文件会让新装机器永远见不到引导，而这台机器上
-        可能连网络都还没配。
-        """
-        self.assertTrue(shell_model.should_launch_oobe(
-            {"oobe": {"completed": "false"}}))
-
-    def test_completed_number_one_launches(self):
-        """数字 `1` 不是 `True` —— JSON 里 `true` 与 `1` 是不同类型。"""
-        self.assertTrue(shell_model.should_launch_oobe(
-            {"oobe": {"completed": 1}}))
-
-    def test_missing_oobe_key_launches(self):
-        self.assertTrue(shell_model.should_launch_oobe({}))
-
-    def test_empty_oobe_dict_launches(self):
-        self.assertTrue(shell_model.should_launch_oobe({"oobe": {}}))
-
-    def test_oobe_not_a_dict_launches(self):
-        self.assertTrue(shell_model.should_launch_oobe({"oobe": "yes"}))
-
-    def test_malformed_settings_launches_without_raising(self):
-        """畸形输入不许抛 —— 抛了 shell 会在 do_startup 里崩。"""
-        for bad in (None, "not a dict", [], 42):
-            with self.subTest(bad=bad):
-                self.assertTrue(shell_model.should_launch_oobe(bad))
+        for rc in (0, 1, 2, 127):
+            def check(cmd, **kwargs):
+                self.assertEqual(cmd, ["/usr/libexec/ming-first-run", "pending"])
+                self.assertLessEqual(kwargs["timeout"], 2)
+                return subprocess.CompletedProcess(cmd, rc)
+            self.assertEqual(oobe_launch.fresh_install_pending(check), rc == 0)
 
 
 class SettingsPathTests(unittest.TestCase):
@@ -125,11 +98,11 @@ class ReadSettingsTests(unittest.TestCase):
         path = self._write("[1, 2, 3]")
         self.assertEqual(oobe_launch.read_settings(path), {})
 
-    def test_broken_settings_still_leads_to_launch(self):
-        """端到端串起来：文件坏了 → 读成 {} → 判定为"未完成" → 该拉。"""
+    def test_broken_settings_do_not_enroll_old_user(self):
         path = self._write("{broken")
-        self.assertTrue(shell_model.should_launch_oobe(
-            oobe_launch.read_settings(path)))
+        data = oobe_launch.read_settings(path)
+        self.assertFalse(shell_model.should_launch_oobe(data))
+        self.assertTrue(shell_model.should_launch_oobe(data, fresh_pending=True))
 
 
 class LocateOobeTests(unittest.TestCase):

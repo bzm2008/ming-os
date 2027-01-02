@@ -97,7 +97,8 @@ class ReleaseGateContracts(unittest.TestCase):
         self.assertNotIn("ming-edge.desktop", launcher_block)
         self.assertNotIn("garlic-claw.desktop", launcher_block)
         self.assertNotIn("ming-update.desktop", launcher_block)
-        self.assertIn("xiahai-xiaoming.desktop", launcher_block)
+        self.assertNotIn("xiahai-xiaoming.desktop", launcher_block)
+        self.assertIn("ming-assistant.desktop", launcher_block)
 
     def test_update_is_only_exposed_inside_settings(self):
         self.assertNotIn("ming-update.dockitem", self.desktop)
@@ -196,9 +197,12 @@ class ReleaseGateContracts(unittest.TestCase):
         self.assertNotIn("cat > /usr/local/bin/ming-control-center", settings_hub)
         self.assertNotIn("install -m 0755 ${src} /usr/local/bin/ming-control-center", settings_hub)
 
-    def test_build_identity_targets_2642(self):
-        self.assertIn('readonly MING_OS_VERSION="26.4.2"', self.build)
-        self.assertIn('readonly ISO_VOLUME_ID="MING_OS_2642"', self.build)
+    def test_build_identity_targets_2645_preview(self):
+        self.assertIn('readonly MING_OS_VERSION="26.4.5-preview.1"', self.build)
+        self.assertIn('readonly ISO_VOLUME_ID="MING_OS_2645_PREVIEW"', self.build)
+        self.assertIn('readonly MING_OS_BUILD_SUFFIX="preview1"', self.build)
+        self.assertIn('BUILD_ID="2645-preview1-${BUILD_SOURCE_COMMIT:0:12}-', self.build)
+        self.assertIn('build_identity.get("version") != "26.4.5-preview.1"', self.build)
 
     def test_debootstrap_requires_and_uses_debian_archive_keyring(self):
         for marker in (

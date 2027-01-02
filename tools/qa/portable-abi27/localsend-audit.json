@@ -1,0 +1,376 @@
+{
+  "binary_license_cleared": false,
+  "brand": "localsend",
+  "commit": "55adbae45c08c8dfdaf49704037edf4c85942d0a",
+  "installed": false,
+  "launched": false,
+  "manifest_sha256": "81fc798c8aa39a7b5ba8e4534e278a10693f9527751464a88964532cf2ed08b0",
+  "new_application_count": 0,
+  "pair_anonymous_store_verified": true,
+  "pair_inspected": true,
+  "publisher_docs": [
+    "https://localsend.org/zh-CN/download",
+    "https://github.com/localsend/localsend/blob/e81861cbb444a423a86262b2731c917ba7ed2eaf/support/readme/README_ZH.md",
+    "https://github.com/localsend/localsend/releases/expanded_assets/v1.19.0",
+    "https://github.com/localsend/localsend/releases/expanded_assets/v1.19.1"
+  ],
+  "publisher_signature_verified": false,
+  "release_approved": false,
+  "repository": "localsend/localsend",
+  "schema": "ming.portable-pair.v1",
+  "scope": "\u5c40\u57df\u7f51\u6587\u4ef6\u4e92\u4f20 \u00b7 LocalSend \u5df2\u6709\u540c\u54c1\u724c\u661f\u706b\u6e20\u9053\uff0c\u672c\u9879\u4ec5\u5ba1\u67e5\u5b98\u65b9 amd64 AppImage \u53cc\u7248\u672c\uff0c\u4e0d\u91cd\u590d\u8ba1\u6570\u3002\u6e90\u7801\u8bb8\u53ef\u4e0d\u8bc1\u660e\u4e8c\u8fdb\u5236\u548c\u6240\u6709\u7b2c\u4e09\u65b9\u7ec4\u4ef6\u5177\u5907\u518d\u5206\u53d1\u8bb8\u53ef\u3002\u542f\u52a8\u3001\u5c40\u57df\u7f51\u76d1\u542c\u4e0e\u53d1\u73b0\u3001\u6587\u4ef6\u4f20\u8f93\u3001\u9000\u51fa\u3001\u5347\u7ea7\u548c\u5378\u8f7d\u5747\u5f85\u9694\u79bb\u9a8c\u6536\u3002",
+  "source_license": "Apache-2.0",
+  "stage": "finish",
+  "static_only": true,
+  "upgrade_tested": false,
+  "versions": {
+    "current": {
+      "analysis": {
+        "app_run": "AppRun",
+        "architecture": "amd64",
+        "desktop": [
+          {
+            "argument_count": 0,
+            "brand_hint": true,
+            "command": "localsend_app",
+            "dbus": false,
+            "evidence": {
+              "format": "desktop",
+              "hits": [],
+              "runtime_verified": false,
+              "truncated": false
+            },
+            "exec_sha256": "e9ecf8e978e0809b2bc9b425c6e02331cc36dce90414fea24bab09169c07f4aa",
+            "path": "org.localsend.localsend_app.desktop",
+            "signals": [],
+            "terminal": false
+          },
+          {
+            "argument_count": 0,
+            "brand_hint": true,
+            "command": "localsend_app",
+            "dbus": false,
+            "evidence": {
+              "format": "desktop",
+              "hits": [],
+              "runtime_verified": false,
+              "truncated": false
+            },
+            "exec_sha256": "e9ecf8e978e0809b2bc9b425c6e02331cc36dce90414fea24bab09169c07f4aa",
+            "path": "usr/share/applications/org.localsend.localsend_app.desktop",
+            "signals": [],
+            "terminal": false
+          }
+        ],
+        "entries": 1753,
+        "offset": 193728,
+        "programs": [
+          {
+            "evidence": {
+              "format": "elf",
+              "hits": [],
+              "runtime_verified": false,
+              "truncated": false
+            },
+            "image_audit": {
+              "runtime": {
+                "format": "elf",
+                "hits": [
+                  {
+                    "byte": 181214,
+                    "context": "elf-literal",
+                    "token": "zsync"
+                  }
+                ],
+                "runtime_verified": false,
+                "truncated": false
+              },
+              "runtime_bytes": 193728,
+              "runtime_complete": true,
+              "world_writable": {
+                "all_rows_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+                "category_counts": {},
+                "count": 0,
+                "effective_access_verified": false,
+                "extraction": "check-private-root-effective-modes-ancestors-and-cleanup",
+                "fuse": "read-only-if-mounted-ro",
+                "paths_by_mode_and_role": {},
+                "root_mode": "drwxr-xr-x",
+                "truncated": false
+              }
+            },
+            "kind": "amd64-elf",
+            "path": "AppRun",
+            "sha256": "c74e7e3a085c624260f0d144c02968d00fa9383f5d7fc46b32f1dc80d371d7ff",
+            "signals": []
+          },
+          {
+            "evidence": {
+              "format": "elf",
+              "hits": [],
+              "runtime_verified": false,
+              "truncated": false
+            },
+            "kind": "amd64-elf",
+            "path": "localsend_app",
+            "sha256": "6349234e3a0838b0db785e6ace687f62d6084dddc9d80c411ddac00740fe386a",
+            "signals": []
+          },
+          {
+            "evidence": {
+              "format": "text",
+              "hits": [],
+              "runtime_verified": false,
+              "truncated": false
+            },
+            "kind": "hook",
+            "path": "AppRun.env",
+            "sha256": "771f451bd083e7232c6b0fd3a64c5018ae744150aa22fc4ae4465311ce2c2895",
+            "signals": []
+          }
+        ],
+        "review_flags": [
+          "external-link"
+        ],
+        "runtime_sandbox_verified": false,
+        "runtime_signals": [
+          "self-update"
+        ],
+        "sandbox": "not-enforced-by-appimage-manager",
+        "service_activity_verified": false,
+        "service_or_sandbox_count": 15,
+        "service_or_sandbox_paths": [
+          "etc/init.d/dbus",
+          "lib/systemd/system",
+          "lib/systemd/system/dbus.service",
+          "lib/systemd/system/dbus.socket",
+          "lib/systemd/system/multi-user.target.wants",
+          "lib/systemd/system/multi-user.target.wants/dbus.service",
+          "lib/systemd/system/sockets.target.wants",
+          "lib/systemd/system/sockets.target.wants/dbus.socket",
+          "usr/lib/systemd/user",
+          "usr/lib/systemd/user/dbus.service",
+          "usr/lib/systemd/user/dbus.socket",
+          "usr/lib/systemd/user/dconf.service",
+          "usr/lib/systemd/user/sockets.target.wants",
+          "usr/lib/systemd/user/sockets.target.wants/dbus.socket",
+          "usr/share/dbus-1/services/ca.desrt.dconf.service"
+        ],
+        "startup_chain_verified": false,
+        "type": "AppImage-2"
+      },
+      "anonymous_http": [
+        {
+          "host": "api.github.com",
+          "quota_exhausted": false,
+          "status": 200
+        },
+        {
+          "host": "api.github.com",
+          "quota_exhausted": false,
+          "status": 302
+        },
+        {
+          "host": "release-assets.githubusercontent.com",
+          "quota_exhausted": false,
+          "status": 200
+        }
+      ],
+      "anonymous_store_verified": true,
+      "asset_url": "https://github.com/localsend/localsend/releases/download/v1.19.1/LocalSend-1.19.1-linux-x86-64.AppImage",
+      "download_verified": true,
+      "inspected": true,
+      "license_url": "https://github.com/localsend/localsend/blob/e81861cbb444a423a86262b2731c917ba7ed2eaf/LICENSE",
+      "method": "anonymous-store",
+      "pin": {
+        "asset_id": 866013371,
+        "commit": "e81861cbb444a423a86262b2731c917ba7ed2eaf",
+        "filename": "LocalSend-1.19.1-linux-x86-64.AppImage",
+        "license_file": "LICENSE",
+        "license_sha256": "38514afa30358fc21ef37551f3119b27d820427ece3c6f0ae014c7e47338c087",
+        "license_size": 11346,
+        "release_id": 478374958,
+        "sha256": "4759ffbe0e6bfe126ff27025b151a803333ed05afe97a9407b5457812a6800ff",
+        "size": 61809856,
+        "tag": "v1.19.1",
+        "tag_object": "e81861cbb444a423a86262b2731c917ba7ed2eaf"
+      },
+      "source_url": "https://github.com/localsend/localsend/tree/e81861cbb444a423a86262b2731c917ba7ed2eaf",
+      "source_verified": true
+    },
+    "previous": {
+      "analysis": {
+        "app_run": "AppRun",
+        "architecture": "amd64",
+        "desktop": [
+          {
+            "argument_count": 0,
+            "brand_hint": true,
+            "command": "localsend_app",
+            "dbus": false,
+            "evidence": {
+              "format": "desktop",
+              "hits": [],
+              "runtime_verified": false,
+              "truncated": false
+            },
+            "exec_sha256": "e9ecf8e978e0809b2bc9b425c6e02331cc36dce90414fea24bab09169c07f4aa",
+            "path": "org.localsend.localsend_app.desktop",
+            "signals": [],
+            "terminal": false
+          },
+          {
+            "argument_count": 0,
+            "brand_hint": true,
+            "command": "localsend_app",
+            "dbus": false,
+            "evidence": {
+              "format": "desktop",
+              "hits": [],
+              "runtime_verified": false,
+              "truncated": false
+            },
+            "exec_sha256": "e9ecf8e978e0809b2bc9b425c6e02331cc36dce90414fea24bab09169c07f4aa",
+            "path": "usr/share/applications/org.localsend.localsend_app.desktop",
+            "signals": [],
+            "terminal": false
+          }
+        ],
+        "entries": 1753,
+        "offset": 193728,
+        "programs": [
+          {
+            "evidence": {
+              "format": "elf",
+              "hits": [],
+              "runtime_verified": false,
+              "truncated": false
+            },
+            "image_audit": {
+              "runtime": {
+                "format": "elf",
+                "hits": [
+                  {
+                    "byte": 181214,
+                    "context": "elf-literal",
+                    "token": "zsync"
+                  }
+                ],
+                "runtime_verified": false,
+                "truncated": false
+              },
+              "runtime_bytes": 193728,
+              "runtime_complete": true,
+              "world_writable": {
+                "all_rows_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+                "category_counts": {},
+                "count": 0,
+                "effective_access_verified": false,
+                "extraction": "check-private-root-effective-modes-ancestors-and-cleanup",
+                "fuse": "read-only-if-mounted-ro",
+                "paths_by_mode_and_role": {},
+                "root_mode": "drwxr-xr-x",
+                "truncated": false
+              }
+            },
+            "kind": "amd64-elf",
+            "path": "AppRun",
+            "sha256": "c74e7e3a085c624260f0d144c02968d00fa9383f5d7fc46b32f1dc80d371d7ff",
+            "signals": []
+          },
+          {
+            "evidence": {
+              "format": "elf",
+              "hits": [],
+              "runtime_verified": false,
+              "truncated": false
+            },
+            "kind": "amd64-elf",
+            "path": "localsend_app",
+            "sha256": "49f415e3456d32095a18b9298218c97e46d7fd4ac878b44d205b19f8adb3c630",
+            "signals": []
+          },
+          {
+            "evidence": {
+              "format": "text",
+              "hits": [],
+              "runtime_verified": false,
+              "truncated": false
+            },
+            "kind": "hook",
+            "path": "AppRun.env",
+            "sha256": "97d3e47995747e6feaf2e880911b598c460266d8823bdb62f39a8e5fb3ac028d",
+            "signals": []
+          }
+        ],
+        "review_flags": [
+          "external-link"
+        ],
+        "runtime_sandbox_verified": false,
+        "runtime_signals": [
+          "self-update"
+        ],
+        "sandbox": "not-enforced-by-appimage-manager",
+        "service_activity_verified": false,
+        "service_or_sandbox_count": 15,
+        "service_or_sandbox_paths": [
+          "etc/init.d/dbus",
+          "lib/systemd/system",
+          "lib/systemd/system/dbus.service",
+          "lib/systemd/system/dbus.socket",
+          "lib/systemd/system/multi-user.target.wants",
+          "lib/systemd/system/multi-user.target.wants/dbus.service",
+          "lib/systemd/system/sockets.target.wants",
+          "lib/systemd/system/sockets.target.wants/dbus.socket",
+          "usr/lib/systemd/user",
+          "usr/lib/systemd/user/dbus.service",
+          "usr/lib/systemd/user/dbus.socket",
+          "usr/lib/systemd/user/dconf.service",
+          "usr/lib/systemd/user/sockets.target.wants",
+          "usr/lib/systemd/user/sockets.target.wants/dbus.socket",
+          "usr/share/dbus-1/services/ca.desrt.dconf.service"
+        ],
+        "startup_chain_verified": false,
+        "type": "AppImage-2"
+      },
+      "anonymous_http": [
+        {
+          "host": "api.github.com",
+          "quota_exhausted": false,
+          "status": 200
+        },
+        {
+          "host": "api.github.com",
+          "quota_exhausted": false,
+          "status": 302
+        },
+        {
+          "host": "release-assets.githubusercontent.com",
+          "quota_exhausted": false,
+          "status": 200
+        }
+      ],
+      "anonymous_store_verified": true,
+      "asset_url": "https://github.com/localsend/localsend/releases/download/v1.19.0/LocalSend-1.19.0-linux-x86-64.AppImage",
+      "download_verified": true,
+      "inspected": true,
+      "license_url": "https://github.com/localsend/localsend/blob/44f48f18a5503c43873570ff489d27ff1983e198/LICENSE",
+      "method": "anonymous-store",
+      "pin": {
+        "asset_id": 783957278,
+        "commit": "44f48f18a5503c43873570ff489d27ff1983e198",
+        "filename": "LocalSend-1.19.0-linux-x86-64.AppImage",
+        "license_file": "LICENSE",
+        "license_sha256": "38514afa30358fc21ef37551f3119b27d820427ece3c6f0ae014c7e47338c087",
+        "license_size": 11346,
+        "release_id": 455784052,
+        "sha256": "e72ce88383a32beec9701583c22e298037f7683f9590cea7b3a281f58c2ec2b3",
+        "size": 61752512,
+        "tag": "v1.19.0",
+        "tag_object": "44f48f18a5503c43873570ff489d27ff1983e198"
+      },
+      "source_url": "https://github.com/localsend/localsend/tree/44f48f18a5503c43873570ff489d27ff1983e198",
+      "source_verified": true
+    }
+  }
+}

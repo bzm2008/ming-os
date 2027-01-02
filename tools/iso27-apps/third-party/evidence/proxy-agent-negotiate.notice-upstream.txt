@@ -1,0 +1,17 @@
+Upstream licensing evidence; review required
+
+Package: proxy-agent-negotiate
+Version: 1.1.0
+Published package license declaration: "MIT"
+Published package author (verbatim metadata value): "Nathan Rajlich <nathan@tootallnate.net> (http://n8.io/)"
+Official source package license declaration: "MIT"
+Official source package author (verbatim metadata value): "Nathan Rajlich <nathan@tootallnate.net> (http://n8.io/)"
+Source commit: b7e5f7ccce1a3ac5b339cc4c587974e8989cbc16
+Exact npm artifact: https://registry.npmjs.org/proxy-agent-negotiate/-/proxy-agent-negotiate-1.1.0.tgz
+SHA-512 integrity: sha512-N8IBcM3UgCVzz2L2Lqv8DVntDnnC8/hiV4nEDUPkqq72TPUgYWjQc+bdZlBPZK9LzPAvOY//gAt0S0DApoOXWQ==
+Official source package: https://raw.githubusercontent.com/TooTallNate/proxy-agents/b7e5f7ccce1a3ac5b339cc4c587974e8989cbc16/packages/negotiate/package.json
+
+The exact published npm package and its official source package manifest declare MIT. No complete package-specific or repository-root license text was found in the exact tarball, official package directory, or official repository root. The author declaration below is reproduced as metadata, not a reconstructed copyright notice.
+
+The package and upstream manifests are retained separately. No missing MIT text or copyright has been reconstructed.
+This notice is evidence of an unresolved licensing question and does not constitute a conclusion on distribution authorization.

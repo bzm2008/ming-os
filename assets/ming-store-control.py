@@ -15,6 +15,10 @@ import json
 import os
 import pathlib
 import re
+import secrets
+import select
+import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -35,7 +39,7 @@ PROTECTED_PACKAGES = {
     "apt", "dpkg", "systemd", "policykit-1", "network-manager",
     "xfce4-session", "xfwm4", "lightdm", "linux-image-amd64",
     "grub-pc", "grub-efi-amd64", "firefox-esr", "ming-store",
-    "ming-settings", "ming-toolbox",
+    "ming-settings", "ming-toolbox", "python3", "ming-updates",
 }
 
 
@@ -71,7 +75,8 @@ def _load_core():
 def default_runner(command, timeout=300):
     completed = subprocess.run(
         list(command), stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=timeout,
-        check=False, shell=False,
+        check=False, shell=False, stdin=subprocess.DEVNULL,
+        env=dict(os.environ, LC_ALL="C.UTF-8", DEBIAN_FRONTEND="noninteractive"),
     )
     return completed.returncode, completed.stdout, completed.stderr
 
@@ -110,8 +115,177 @@ class StoreControl:
             allowed_hosts=getattr(self.core, "SPARK_ALLOWED_HOSTS", ()),
         )
         self.official_downloader = self.core.SecureDownloader(
-            max_bytes=8 * 1024 * 1024 * 1024, allowed_hosts={"github.com"})
+            max_bytes=8 * 1024 * 1024 * 1024, allowed_hosts={"github.com"},
+            redirect_hosts={"release-assets.githubusercontent.com"})
         self.artifact_root = pathlib.Path(artifact_root)
+        self.streaming = False
+        self.supports_review = False
+        self.last_report = 0.0
+
+    def _emit(self, phase, **values):
+        if self.streaming:
+            try:
+                print(json.dumps(dict(event="progress", state=phase, **values)), flush=True)
+            except BrokenPipeError:
+                self.streaming = False
+
+    def _download_status(self, received=None, total=None, host=None, percent=None):
+        # Only the read-only download phase accepts a pause. Never forward the
+        # input stream to APT, dpkg or package scripts.
+        if not self.streaming:
+            return
+        if select.select([0], [], [], 0)[0]:
+            if os.read(0, 1) in (b"p", b""):
+                raise StoreControlError("paused", "下载已暂停。继续时将重新验证来源。")
+        now = time.monotonic()
+        if now - self.last_report >= .4 or received == 0:
+            self.last_report = now
+            self._emit("downloading", received=received, total=total, host=host, percent=percent)
+
+    def _artifact(self, request, downloader, url, destination, digest):
+        # A new request always gets a new private directory. Only a partial
+        # keyed by the same user, provider and authenticated SHA can resume.
+        key = "%s/%s/%s" % (request.uid, request.provider, digest)
+        resume = self.artifact_root / (hashlib.sha256(key.encode()).hexdigest() + ".part")
+        partial = destination.with_suffix(".deb.part")
+        try:
+            os.replace(resume, partial)
+        except FileNotFoundError:
+            pass
+        try:
+            if isinstance(downloader, self.core.SecureDownloader):
+                downloader.progress = self._download_status
+                downloader.reserve_bytes = 64 * 1024**2
+                mirrors = self.core.spark_artifact_urls(url)[1:] if request.provider == "spark-public" else ()
+                return downloader.download(url, destination, digest, mirrors=mirrors)
+            return downloader.download(url, destination, digest)
+        except self.core.InsufficientSpace as exc:
+            raise StoreControlError("insufficient_space", str(exc)) from exc
+        except (self.core.DownloadRejected, self.core.IntegrityError) as exc:
+            if request.provider == "vendor-official":
+                raise StoreControlError(
+                    "integrity_failed", "厂商来源或安装包与目录不符，已停止安装。请检查商店更新，等待新版通过校验。"
+                ) from exc
+            raise StoreControlError("integrity_failed", "软件包来源或 SHA256 校验失败，已停止安装。") from exc
+        except (self.core.DownloadFailed, OSError) as exc:
+            if request.provider == "vendor-official":
+                raise StoreControlError(
+                    "network_failed", "未能从厂商下载，请检查网络或稍后重试。商店不会切换到第三方来源。"
+                ) from exc
+            raise StoreControlError("network_failed", "下载中断，重试时将尝试续传。") from exc
+        finally:
+            if partial.is_file() and not partial.is_symlink():
+                os.replace(partial, resume)
+                try:
+                    destination.parent.rmdir()
+                except OSError:
+                    pass
+
+    def _apt_download(self, command):
+        # Keep the archive lock only while actually downloading. APT manages
+        # partial archives and re-verifies hashes on the next authorized run.
+        argv = ["apt-get", "--download-only", "-o", "APT::Status-Fd=1", *command[1:]]
+        with subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, start_new_session=True,
+                              env=dict(os.environ, LC_ALL="C.UTF-8", DEBIAN_FRONTEND="noninteractive")) as proc:
+            tail = b""
+            try:
+                deadline = time.monotonic() + 900
+                percent = 0
+                while True:
+                    if time.monotonic() > deadline:
+                        raise StoreControlError("timeout", "下载超时，重试时将尝试续传。")
+                    self._download_status(percent=percent)
+                    if not select.select([proc.stdout], [], [], .25)[0]:
+                        continue
+                    block = os.read(proc.stdout.fileno(), 8192)
+                    if not block:
+                        break
+                    tail = (tail + block)[-16384:]
+                    status = re.findall(rb"dlstatus:[^:\n]*:(\d+)(?:\.\d+)?:", tail)
+                    if status:
+                        percent = min(100, int(status[-1][:3]))
+                if proc.wait(timeout=15):
+                    raise StoreControlError(*self._apt_error(tail.decode(errors="replace")))
+                self._download_status(percent=100)
+            finally:
+                if proc.poll() is None:
+                    # This process only fetches archives. Never signal the
+                    # separate installing process, even on a GUI disconnect.
+                    try:
+                        os.killpg(proc.pid, signal.SIGINT)
+                        proc.wait(timeout=5)
+                    except ProcessLookupError:
+                        pass
+                    except subprocess.TimeoutExpired:
+                        os.killpg(proc.pid, signal.SIGKILL)
+
+    def _confirm_dependencies(self, policy, plan):
+        if not plan["dependencies"] and not (self.supports_review and
+                                               plan["primary"]["source"].startswith("Debian")):
+            return
+        if not self.supports_review:
+            if self.environ.get("PKEXEC_UID"):
+                raise StoreControlError("dependency_failed", "本次安装需要检查额外依赖。请在新版商店中重新确认。")
+            return
+        # A signed repository or approved vendor authorizes the artifact
+        # identity. Only the desktop user can accept the resulting cost.
+        if not self.streaming:
+            raise StoreControlError("authorization_cancelled", "商店连接已结束，尚未安装。")
+        packet = policy.confirm_packet(plan)
+        try:
+            print(json.dumps(dict(event="dependency-review", plan=packet), ensure_ascii=True), flush=True)
+            approved = policy.confirmed(0, packet["approval"])
+        except (OSError, ValueError):
+            approved = False
+        if not approved:
+            raise StoreControlError("authorization_cancelled", "已取消依赖安装或确认已超时。未更改已安装软件。")
+
+    def _apt_install(self, request, target, *, package=None, version=None):
+        command = ("apt-get", "-y", "-o", "Dpkg::Use-Pty=0", "-o", "Acquire::Retries=3",
+                   "-o", "Acquire::AllowInsecureRepositories=false",
+                   "-o", "Acquire::AllowDowngradeToInsecureRepositories=false",
+                   "-o", "APT::Get::AllowUnauthenticated=false",
+                   "-o", "APT::Get::AllowDowngrades=false",
+                   "-o", "APT::Get::AllowChangeHeldPackages=false",
+                   "--no-remove", "--no-install-recommends", "install", target)
+        if self.runner is default_runner:
+            policy = self.core.install_review()
+            local = target.startswith("/")
+            if not local:
+                package, separator, version = target.partition("=")
+                if not separator:
+                    raise StoreControlError("candidate_changed", "软件包版本尚未确定，请刷新软件源。")
+            def resolve():
+                return policy.review(target, package, version, local=local)
+            try:
+                plan = resolve()
+                self._confirm_dependencies(policy, plan)
+                # A user can leave the dialog open while APT metadata or
+                # package state changes. Never download or apply a new plan.
+                if self.supports_review and (plan["dependencies"] or plan["primary"]["source"].startswith("Debian")):
+                    if policy.approval(plan) != policy.approval(resolve()):
+                        raise policy.Refused(policy.CHANGED, "candidate_changed")
+                if plan["needs_network"]:
+                    self._apt_download(command)
+                policy.checked_after_download(plan, resolve())
+                policy.ensure_client_closed(package)
+                command = policy.secure_target(command, cached=True)
+            except policy.Refused as error:
+                raise StoreControlError(error.code, str(error)) from error
+        elif self.streaming:
+            self._apt_download(command)
+        self._journal(request, "installing")
+        rc, _output, error = self._call(command, timeout=None)
+        if rc:
+            # Match only the chosen object. A failing maintainer script may
+            # already have left files on disk. Never offer another blind try.
+            if package and version:
+                current = self._installed(package)
+                if current.get("pending") and current.get("version") == version:
+                    raise StoreControlError("configuration_pending",
+                        "%s 已写入磁盘，安装尚未完成。请先在铭卫中检查软件包，不要重复安装。" % package)
+            raise StoreControlError(*self._apt_error(error))
 
     def _call(self, command, timeout=300):
         try:
@@ -166,72 +340,64 @@ class StoreControl:
             / (request_id + ".json")
         )
 
-    def _claimed_request_path(self, uid, request_id):
-        """Return the root-owned staging name used to consume a request.
-
-        The request is moved here before it is parsed.  This removes the
-        user-writable request pathname from the transaction before any
-        package operation starts, so a later cleanup cannot unlink a file
-        that a caller replaced in the meantime.
-        """
-        return self.claim_base / (str(uid) + "-" + request_id + ".request")
+    @contextmanager
+    def _request_directory(self, uid):
+        """Pin the caller's runtime directory and each user-owned component."""
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        directory = os.open(self.request_base, flags)
+        try:
+            for part in (str(uid), "ming-os", "store", "requests"):
+                child = os.open(part, flags, dir_fd=directory)
+                os.close(directory)
+                directory = child
+                if os.fstat(directory).st_uid != uid:
+                    raise StoreControlError("invalid_request", "商店请求目录不可信。", 2)
+            yield directory
+        finally:
+            os.close(directory)
 
     def _load_request(self, uid, action, request_id):
         if action not in ALLOWED_ACTIONS or not REQUEST_ID.fullmatch(request_id):
             raise StoreControlError("invalid_request", "商店请求格式无效。", 2)
         path = self._request_path(uid, request_id)
-        claimed = self._claimed_request_path(uid, request_id)
+        # /run/user/<uid> is a separate tmpfs under systemd. Keep the exclusive
+        # lock in /run, but consume the request on its own filesystem. Never
+        # unlink the original name after claiming it: it may have been reused.
+        claimed = "." + secrets.token_hex(16) + ".request"
         try:
-            # _claim_request() has already authenticated this directory and
-            # established the per-request lock.  os.replace performs the
-            # consume as one filesystem operation before we parse anything.
-            if claimed.exists():
-                raise StoreControlError(
-                    "request_in_progress", "该软件操作正在处理中，请勿重复提交。", 2)
-            os.replace(path, claimed)
-        except StoreControlError:
-            raise
-        except (FileNotFoundError, OSError) as exc:
-            raise StoreControlError(
-                "invalid_request", "无法领取商店请求，请重新操作。", 2
-            ) from exc
+            with self._request_directory(uid) as directory:
+                os.replace(path.name, claimed, src_dir_fd=directory, dst_dir_fd=directory)
+                try:
+                    descriptor = os.open(
+                        claimed, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+                    with os.fdopen(descriptor, "rb") as stream:
+                        info = os.fstat(stream.fileno())
+                        if not stat.S_ISREG(info.st_mode) or info.st_uid != uid:
+                            raise StoreControlError("invalid_request", "商店请求文件不可信。", 2)
+                        if stat.S_IMODE(info.st_mode) & 0o077:
+                            raise StoreControlError("invalid_request", "商店请求权限过宽。", 2)
+                        raw = stream.read(16 * 1024 + 1)
+                        if len(raw) > 16 * 1024:
+                            raise StoreControlError("invalid_request", "商店请求过大。", 2)
+                finally:
+                    os.unlink(claimed, dir_fd=directory)
+            request = self.core.StoreTransactionRequest.from_dict(json.loads(raw.decode("utf-8")))
+        except (OSError, ValueError, self.core.InvalidTransaction) as exc:
+            raise StoreControlError("invalid_request", "无法读取商店请求，请重新操作。", 2) from exc
+        if request.uid != uid or request.action != action or request.request_id != request_id:
+            raise StoreControlError("invalid_request", "商店请求身份不一致。", 2)
         try:
-            try:
-                nofollow = os.O_NOFOLLOW if hasattr(os, "O_NOFOLLOW") else 0
-                descriptor = os.open(claimed, os.O_RDONLY | nofollow)
-                with os.fdopen(descriptor, "r", encoding="utf-8") as stream:
-                    info = os.fstat(stream.fileno())
-                    if not stat.S_ISREG(info.st_mode) or info.st_uid != uid:
-                        raise StoreControlError("invalid_request", "商店请求文件不可信。", 2)
-                    if stat.S_IMODE(info.st_mode) & 0o077:
-                        raise StoreControlError("invalid_request", "商店请求权限过宽。", 2)
-                    if info.st_size > 16 * 1024:
-                        raise StoreControlError("invalid_request", "商店请求过大。", 2)
-                    payload = json.load(stream)
-            except StoreControlError:
-                raise
-            except (OSError, ValueError) as exc:
-                raise StoreControlError("invalid_request", "无法读取商店请求。", 2) from exc
-            request = self.core.StoreTransactionRequest.from_dict(payload)
-            if request.uid != uid or request.action != action or request.request_id != request_id:
-                raise StoreControlError("invalid_request", "商店请求身份不一致。", 2)
-            try:
-                created = calendar.timegm(time.strptime(
-                    request.created_at, "%Y-%m-%dT%H:%M:%SZ"))
-            except ValueError as exc:
-                raise StoreControlError("invalid_request", "商店请求时间无效。", 2) from exc
-            if abs(time.time() - created) > 20 * 60:
-                raise StoreControlError("expired_request", "商店请求已过期，请重新操作。", 2)
-            return claimed, request
-        finally:
-            # claimed lives in the trusted root-side directory, unlike the
-            # caller-controlled request pathname that was atomically moved.
-            try:
-                os.unlink(claimed)
-            except FileNotFoundError:
-                pass
+            created = calendar.timegm(time.strptime(
+                request.created_at, "%Y-%m-%dT%H:%M:%SZ"))
+        except ValueError as exc:
+            raise StoreControlError("invalid_request", "商店请求时间无效。", 2) from exc
+        if abs(time.time() - created) > 20 * 60:
+            raise StoreControlError("expired_request", "商店请求已过期，请重新操作。", 2)
+        return path.parent / claimed, request
 
     def _journal(self, request, state, detail=""):
+        if state in {"resolving", "verifying", "installing", "readback", "refreshing"}:
+            self._emit(state)
         event = {
             "schema": "ming.store.transaction.event.v1",
             "request_id": request.request_id,
@@ -286,17 +452,10 @@ class StoreControl:
                     key_fingerprint=fingerprint,
                     installation_enabled=bool(document.get("installation_enabled")) and valid)
 
-    @staticmethod
-    def _legacy_package_name(package):
-        value = str(package or "").strip().casefold()
-        bases = (
-            "spark-store", "ssinstall", "aptss", "apm", "amber-ce",
-            "bookworm-run", "trixie-run", "cn.flamescion.bookworm-compatibility-mode",
-        )
-        return any(value == base or value.startswith(base + "-") for base in bases)
+    def _legacy_package_name(self, package):
+        return self.core.legacy_runtime_package(package)
 
-    @classmethod
-    def _has_legacy_spark_dependency(cls, dependency_text):
+    def _has_legacy_spark_dependency(self, dependency_text):
         lines = str(dependency_text or "").splitlines()
         has_dependency_label = any(
             re.match(r"^\s*(?:Pre-)?Depends:\s*", line, re.IGNORECASE)
@@ -329,7 +488,7 @@ class StoreControl:
                     atom = alternative.strip()
                     atom = re.sub(r"\s*\([^)]*\)", "", atom).strip()
                     atom = atom.split(":", 1)[0].strip().casefold()
-                    if cls._legacy_package_name(atom):
+                    if self._legacy_package_name(atom):
                         return True
         return False
 
@@ -385,7 +544,8 @@ class StoreControl:
                     "runtime_missing", "软件包缓存目录不可用，请重新安装系统组件。", 2
                 ) from exc
             if (stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode)
-                    or (os.name != "nt" and stat.S_IMODE(info.st_mode) & 0o077)):
+                    or (os.name != "nt" and (
+                        info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) & 0o077))):
                 raise StoreControlError("runtime_untrusted", "软件包缓存目录不可信。", 2)
         target = self.artifact_root / str(request_id)
         if target.exists() and target.is_symlink():
@@ -399,8 +559,8 @@ class StoreControl:
             ) from exc
         if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
             raise StoreControlError("runtime_untrusted", "软件包事务目录不可信。", 2)
-        if os.name != "nt" and stat.S_IMODE(info.st_mode) & 0o077:
-            raise StoreControlError("runtime_untrusted", "软件包事务目录权限过宽。", 2)
+        if os.name != "nt" and (info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) & 0o077):
+            raise StoreControlError("runtime_untrusted", "软件包事务目录所有者或权限无效。", 2)
         return target
 
     @staticmethod
@@ -410,7 +570,7 @@ class StoreControl:
             filename = pathlib.PurePosixPath(
                 urllib.parse.urlsplit(str(resolved.get("download_url") or "")).path
             ).name
-        if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+ -]{0,127}\.deb", filename)
+        if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+~ -]{0,127}\.deb", filename)
                 or pathlib.PurePath(filename).name != filename):
             raise StoreControlError("provider_unavailable", "星火软件包文件名不安全。", 9)
         return filename
@@ -445,13 +605,7 @@ class StoreControl:
         artifact_dir = self._secure_artifact_dir(request.request_id)
         destination = artifact_dir / filename
         self._journal(request, "downloading")
-        try:
-            downloaded = self.downloader.download(url, destination, digest)
-        except StoreControlError:
-            raise
-        except Exception as exc:
-            state, message = self._apt_error(str(exc))
-            raise StoreControlError(state, message) from exc
+        downloaded = self._artifact(request, self.downloader, url, destination, digest)
         try:
             info = destination.lstat()
         except OSError as exc:
@@ -506,15 +660,7 @@ class StoreControl:
             raise StoreControlError(
                 "legacy_dependency", "该星火软件包依赖已退役的 Spark/APM/ACE 运行时，已拒绝安装。", 9)
         self._journal(request, "awaiting_authorization")
-        self._journal(request, "installing")
-        rc, _output, error = self._call((
-            "apt-get", "-y", "-o", "Dpkg::Use-Pty=0",
-            "-o", "Acquire::Retries=3", "--no-install-recommends",
-            "install", str(destination),
-        ), timeout=900)
-        if rc != 0:
-            state, message = self._apt_error(error)
-            raise StoreControlError(state, message)
+        self._apt_install(request, str(destination), package=package_name, version=expected_version)
         self._journal(request, "readback")
         state = self._installed(package_name)
         if (not state["installed"] or state["version"] != expected_version
@@ -535,49 +681,87 @@ class StoreControl:
         digest = str(resolved.get("sha256") or "").strip().lower()
         filename = str(resolved.get("artifact_filename") or "")
         if not package_name or not version or architecture != "amd64":
-            raise StoreControlError("provider_unavailable", "Ming 官方软件解析结果不完整。", 9)
+            raise StoreControlError("provider_unavailable", "目录软件解析结果不完整。", 9)
         if pathlib.PurePosixPath(filename).name != filename or not filename.endswith(".deb"):
-            raise StoreControlError("provider_unavailable", "Ming 官方软件包文件名不安全。", 9)
+            raise StoreControlError("provider_unavailable", "目录软件包文件名不安全。", 9)
         if not self.core.SHA256.fullmatch(digest):
-            raise StoreControlError("provider_unavailable", "Ming 官方软件包缺少 SHA256。", 9)
+            raise StoreControlError("provider_unavailable", "目录软件包缺少 SHA256。", 9)
+        downloader = self.official_downloader
+        if request.provider == "vendor-official":
+            rc, native, _ = self._call(("dpkg", "--print-architecture"), timeout=10)
+            if rc or native.strip() != architecture:
+                raise StoreControlError("unsupported_architecture", "此厂商安装包仅适用于 amd64 系统。", 9)
+            if request.app_id in self.core.PUBLISHER_DEB_PINS:
+                pin = self.core.PUBLISHER_DEB_PINS[request.app_id]
+                if (not self.core.matches_publisher_deb(request.app_id, item)
+                        or not self.core.matches_publisher_deb(request.app_id, resolved)
+                        or (package_name, version, digest, url) != (pin[0], pin[1], pin[4], pin[5])
+                        or filename != url.rsplit("/",1)[-1]):
+                    raise StoreControlError("identity_mismatch", "官方发行包与核验记录不一致。", 9)
+                # Limit this download to the one reviewed artifact, not any
+                # other project in the same hosting service.
+                downloader = self.core.SecureDownloader(
+                    max_bytes=pin[3], allowed_hosts={"github.com"},
+                    redirect_hosts={"release-assets.githubusercontent.com"})
+            elif request.app_id in self.core.VENDOR_AMD64_DEBS:
+                release = self.core.VENDOR_AMD64_DEBS[request.app_id]
+                if request.app_id in self.core.BRAND_DEB_PINS:
+                    if (not self.core.matches_brand_deb(request.app_id, item)
+                            or not self.core.matches_brand_deb(request.app_id, resolved)):
+                        raise StoreControlError("identity_mismatch", "厂商文件、版本或发行路径已改变。", 9)
+                    if request.app_id == "uuyc":
+                        raise StoreControlError("provider_unavailable", "远控后台服务和卸载数据保护尚未完成核验。", 9)
+                if (package_name, version, url) != release:
+                    raise StoreControlError("identity_mismatch", "厂商发布地址与软件不匹配。", 9)
+                # Do not extend the GitHub or Spark downloader's redirect allowlist.
+                redirect = self.core.VENDOR_EXACT_REDIRECTS.get(request.app_id)
+                downloader = self.core.SecureDownloader(
+                    opener=self.core.vendor_opener(request.app_id), max_bytes=resolved["download_size"],
+                    allowed_hosts={urllib.parse.urlsplit(url).hostname},
+                    redirect_hosts=(self.core.FEISHU_HOSTS if request.app_id == "feishu" else
+                                    {urllib.parse.urlsplit(redirect).hostname} if redirect else ()))
         artifact_dir = self._secure_artifact_dir(request.request_id)
         destination = artifact_dir / filename
-        self._journal(request, "downloading")
         try:
-            self.official_downloader.download(url, destination, digest)
-        except Exception as exc:
-            raise StoreControlError("network_failed", "Ming 官方软件包下载或校验失败。", 9) from exc
+            self._journal(request, "downloading")
+            self._artifact(request, downloader, url, destination, digest)
+            return self._install_checked_deb(request, destination, digest, package_name, version, architecture)
+        finally:
+            # A failed dependency check or version readback must not strand
+            # hundreds of MiB. _artifact already handles resumable partials.
+            try:
+                _unlink_if_exists(destination)
+                artifact_dir.rmdir()
+            except OSError:
+                pass
+
+    def _install_checked_deb(self, request, destination, digest, package_name, version, architecture):
+        self._journal(request, "verifying")
+        with destination.open("rb") as artifact:
+            actual = hashlib.sha256()
+            for chunk in iter(lambda: artifact.read(1024 * 1024), b""):
+                actual.update(chunk)
+        if actual.hexdigest() != digest:
+            raise StoreControlError("integrity_failed", "目录软件包 SHA256 校验失败。", 9)
         rc, metadata_output, _error = self._call((
             "dpkg-deb", "--field", str(destination), "Package", "Version", "Architecture",
             "Depends", "Pre-Depends",
         ), timeout=30)
         if rc != 0:
-            raise StoreControlError("invalid_package", "Ming 官方软件包元数据无法读取。", 9)
+            raise StoreControlError("invalid_package", "目录软件包元数据无法读取。", 9)
         metadata = self._deb_metadata(metadata_output)
         if (metadata.get("package") != package_name or metadata.get("version") != version
                 or metadata.get("architecture") != architecture):
-            raise StoreControlError("identity_mismatch", "Ming 官方软件包身份与签名目录不一致。", 9)
+            raise StoreControlError("identity_mismatch", "目录软件包身份与受信目录不一致。", 9)
         if self._has_legacy_spark_dependency("\n".join(metadata.get("dependencies") or [])):
             raise StoreControlError("legacy_dependency", "软件包依赖已退役运行时，已拒绝安装。", 9)
         self._journal(request, "awaiting_authorization")
-        self._journal(request, "installing")
-        rc, _output, error = self._call((
-            "apt-get", "-y", "-o", "Dpkg::Use-Pty=0", "-o", "Acquire::Retries=3",
-            "--no-install-recommends", "install", str(destination),
-        ), timeout=900)
-        if rc != 0:
-            state, message = self._apt_error(error)
-            raise StoreControlError(state, message)
+        self._apt_install(request, str(destination), package=package_name, version=version)
         self._journal(request, "readback")
         state = self._installed(package_name)
         if (not state["installed"] or state["version"] != version
                 or str(state.get("architecture") or "").strip().casefold() != architecture):
             raise StoreControlError("readback_failed", "软件操作结束，但版本或架构读回不一致。")
-        _unlink_if_exists(destination)
-        try:
-            artifact_dir.rmdir()
-        except OSError:
-            pass
         return state
 
     def _is_protected(self, package):
@@ -595,11 +779,85 @@ class StoreControl:
             package,
         ), timeout=15)
         fields = (output or "").strip().split("\t")
-        return {
-            "installed": rc == 0 and len(fields) == 3 and fields[0].strip().startswith("ii"),
+        status = fields[0].strip() if rc == 0 and len(fields) == 3 else ""
+        result = {
+            "installed": status in ("ii", "hi"),
             "version": fields[1].strip() if len(fields) == 3 else None,
             "architecture": fields[2].strip() if len(fields) == 3 else None,
         }
+        # Existing success and absence receipts have exactly three fields.
+        if re.fullmatch(r"[uihrp]([HUFtW]|[ncHUFtWi]R)", status):
+            result["pending"] = True
+        return result
+
+    def _removal_target(self, request, item):
+        package = item["package_name"]
+        local = item.get("installation_mode") == "user-provided" and request.provider == "vendor-official"
+        if package == "wps-office" and (request.app_id != "wps" or not local):
+            raise StoreControlError("protected_package", "请从“已安装”的 WPS 条目检查卸载。")
+        if not local:
+            return
+        version = request.expected_version
+        current = self._installed(package)
+        if (not isinstance(version, str) or not version or not current["installed"]
+                or current["version"] != version or current["architecture"] not in ("amd64", "all")
+                or (package == "wps-office" and
+                    (version != "12.1.2.30327.AK.preread.sw" or current["architecture"] != "amd64"))):
+            raise StoreControlError("candidate_changed", "应用版本已变化或未完成卸载检查。请刷新“已安装”后重试。")
+
+    @staticmethod
+    def _office_helper():
+        base = pathlib.Path(__file__).resolve().parent
+        path = (base if base.name == "assets" else pathlib.Path("/usr/local/lib/ming-os")) / "ming_wps_maintenance.py"
+        if not path.is_file() or path.resolve() != path:
+            raise StoreControlError("runtime_missing", "缺少 WPS 卸载保护组件，未提交卸载。")
+        spec = importlib.util.spec_from_file_location("ming_wps_maintenance", path)
+        helper = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(helper)
+        return helper
+
+    def _remove_with_home_protection(self):
+        helper = self._office_helper()
+        try:
+            boundary = helper.host_boundary()
+        except (OSError, ValueError, helper.Refused):
+            raise StoreControlError("protected_package", "WPS 资料目录无法安全隔离，未提交卸载。") from None
+        rc, output, _ = self._call(helper.service_command(check_only=False), timeout=None)
+        try:
+            unchanged = helper.host_boundary() == boundary
+        except (OSError, ValueError, helper.Refused):
+            unchanged = False
+        if not unchanged:
+            raise StoreControlError("readback_failed", "WPS 资料目录在操作期间发生变化。请先检查应用和软件包状态。")
+        if rc or output.strip() != "wps-removal-verified":
+            reason = {
+                "wps-removal-unverified-namespace": "个人目录或进程隔离不可用，未卸载 WPS。",
+                "wps-removal-unverified-database": "无法锁定软件包数据库，请等待其他安装完成。",
+                "wps-removal-unverified-identity": "版本、卸载脚本或本机授权资料未通过保护检查，未卸载 WPS。",
+                "wps-removal-unverified-simulation": "卸载计划未通过单包检查，请先在铭卫中检查软件包。",
+                "wps-removal-unverified-removal-readonly": "WPS 卸载时遇到只读目录。请先用铭卫检查软件包，不要重复卸载。",
+                "wps-removal-unverified-removal-busy": "WPS 卸载时资源正被占用。请先用铭卫检查软件包。",
+                "wps-removal-unverified-removal-denied": "WPS 卸载时权限受限。请先用铭卫检查软件包。",
+                "wps-removal-unverified-removal-space": "WPS 卸载时磁盘空间不足。请先用铭卫检查软件包。",
+                "wps-removal-unverified-removal-missing": "WPS 卸载时缺少文件或组件。请先用铭卫检查软件包。",
+                "wps-removal-unverified-removal-prerm": "WPS 卸载准备脚本未完成。请先用铭卫检查软件包。",
+                "wps-removal-unverified-removal-postrm": "WPS 卸载收尾脚本未完成。请先用铭卫检查软件包。",
+                "wps-removal-unverified-removal-dependencies": "WPS 卸载时存在依赖冲突。请先用铭卫检查软件包。",
+            }.get(output.strip(), "无法确认 WPS 的保护性卸载结果。请先用铭卫检查软件包。")
+            raise StoreControlError("readback_failed", reason)
+
+    def _verify_removed(self, package):
+        # A failed query for a single name cannot distinguish absence from a
+        # database error. Require a complete readback. Keep residual configs.
+        rc, raw, _ = self._call(("dpkg-query", "-W", "-f=${Package}\t${db:Status-Abbrev}\n"), timeout=20)
+        rows = [line.split("\t") for line in (raw or "").splitlines()]
+        if (rc or not rows or any(len(row) != 2 for row in rows)
+                or not any(name == "dpkg" and state.strip() in ("ii", "hi") for name, state in rows)):
+            raise StoreControlError("readback_failed", "无法读回软件包清单，请检查软件包状态。")
+        for name, status in rows:
+            if name == package and status.strip() not in ("rc", "pc", "un", "pn", "rn"):
+                raise StoreControlError("readback_failed", "卸载尚未完成，请在铭卫中检查软件包状态。")
+        return {"installed": False, "version": None, "architecture": None}
 
     def _refresh_desktop(self, uid, user_name):
         checks = {}
@@ -607,8 +865,14 @@ class StoreControl:
             ("desktop_database", ("update-desktop-database", "/usr/share/applications")),
             ("icon_cache", ("gtk-update-icon-cache", "-f", "-t", "/usr/share/icons/hicolor")),
         ):
-            rc, _output, _error = self._call(command, timeout=60)
-            checks[name] = rc == 0
+            try:
+                rc, _output, _error = self._call(command, timeout=60)
+                checks[name] = rc == 0
+            except StoreControlError:
+                checks[name] = False
+        # Ming Shell rescans .desktop entries each time the launcher opens.
+        if pathlib.Path("/usr/bin/ming-shell").is_file():
+            return checks
         runtime = pathlib.Path("/run/user") / str(uid)
         checks["desktop_shell"] = False
         if runtime.is_dir():
@@ -631,6 +895,10 @@ class StoreControl:
     @staticmethod
     def _apt_error(stderr):
         detail = (stderr or "").casefold()
+        if any(part in detail for part in ("no space left", "not enough free space", "insufficient space")):
+            return "insufficient_space", "磁盘空间不足，请清理空间后重试。"
+        if "packages need to be removed" in detail or "removals" in detail:
+            return "dependency_failed", "安装会移除其他软件，已停止。请检查软件源和依赖。"
         if "could not get lock" in detail or "unable to acquire" in detail:
             return "dpkg_lock", "软件管理器正忙，请稍后重试。"
         if "temporary failure resolving" in detail or "failed to fetch" in detail:
@@ -699,6 +967,8 @@ class StoreControl:
                     "provider_unavailable",
                     "星火安装必须在本轮联网刷新并完成签名校验后进行。", 9)
         item = provider.get(request.app_id)
+        if item.get("installation_mode")=="website":
+            raise StoreControlError("provider_unavailable", "官方网页不支持软件包操作。", 9)
         if request.provider == "wine-official":
             raise StoreControlError(
                 "toolbox_required",
@@ -706,11 +976,17 @@ class StoreControl:
                 9,
             )
         package = item["package_name"]
+        if not self.core.SAFE_PACKAGE.fullmatch(str(package)):
+            raise StoreControlError("provider_unavailable", "软件包名称无效。", 9)
         if action == "remove" and (
                 bool(item.get("protected")) or self._is_protected(package)):
             raise StoreControlError("protected_package", "该软件是系统核心组件，不能卸载。", 8)
 
         if action in ("install", "update"):
+            if package == "wps-office":
+                raise StoreControlError("maintenance_hold", "请从 WPS 官方条目核对文件并确认本地安装。", 9)
+            if min(shutil.disk_usage("/").free, shutil.disk_usage("/var").free) < 64 * 1024**2:
+                raise StoreControlError("insufficient_space", "可用空间不足 64 MiB，请清理后重试。")
             if self._legacy_package_name(package):
                 raise StoreControlError(
                     "legacy_dependency",
@@ -723,9 +999,33 @@ class StoreControl:
             version = resolved.get("resolved_version") or resolved.get("version")
             if request.expected_version and request.expected_version != version:
                 raise StoreControlError("candidate_changed", "软件版本已变化，请刷新页面后重试。", 9)
+            if (request.provider == "vendor-official" and
+                    request.app_id in set(self.core.PUBLISHER_DEB_PINS) | set(self.core.BRAND_DEB_PINS)):
+                installed = self._installed(package)
+                if installed.get("installed"):
+                    if (installed.get("architecture") != "amd64" or action != "update"
+                            or self._call(("dpkg", "--compare-versions", str(version), "gt",
+                                           str(installed["version"])), timeout=10)[0]):
+                        raise StoreControlError("candidate_not_newer", "未找到可安全升级的同架构发行包。请刷新软件状态。", 9)
+                elif action == "update":
+                    raise StoreControlError("candidate_changed", "应用已卸载，请刷新软件状态。", 9)
+            if (action == "update" and request.provider == "debian-apt"
+                    and item.get("origin") in ("debian-main", "debian-contrib")):
+                previous = self._installed(package)
+                newer = previous["installed"] and self._call((
+                    "dpkg", "--compare-versions", str(version), "gt", str(previous["version"]),
+                ), timeout=10)[0] == 0
+                if not newer:
+                    raise StoreControlError("candidate_not_newer", "当前已没有更高版本，请刷新软件状态。", 9)
+            archive_size = resolved.get("download_size")
+            installed_size = resolved.get("installed_size")
+            needed = sum(size for size in (archive_size, installed_size)
+                         if type(size) is int and size > 0)
+            if needed and min(shutil.disk_usage("/").free, shutil.disk_usage("/var").free) < needed + 64 * 1024**2:
+                raise StoreControlError("insufficient_space", "安装所需空间不足，请释放磁盘空间后重试。")
             if request.provider == "spark-public":
                 state = self._spark_install(request, item, resolved, action)
-            elif request.provider == "ming-official":
+            elif request.provider in ("ming-official", "vendor-official") and not resolved.get("requires_user_artifact"):
                 state = self._official_install(request, item, resolved, action)
             else:
                 target = resolved.get("apt_target")
@@ -738,16 +1038,7 @@ class StoreControl:
                         "legacy_dependency",
                         "该软件包依赖已退役的 Spark/APM/ACE 运行时，已拒绝安装。", 9)
                 self._journal(request, "awaiting_authorization")
-                command = (
-                    "apt-get", "-y", "-o", "Dpkg::Use-Pty=0",
-                    "-o", "Acquire::Retries=3", "--no-install-recommends",
-                    "install", target,
-                )
-                self._journal(request, "installing")
-                rc, _output, error = self._call(command, timeout=900)
-                if rc != 0:
-                    state, message = self._apt_error(error)
-                    raise StoreControlError(state, message)
+                self._apt_install(request, target)
                 self._journal(request, "readback")
                 state = self._installed(package)
                 expected_architecture = str(
@@ -757,33 +1048,50 @@ class StoreControl:
                 ).strip().casefold()
                 actual_architecture = str(state.get("architecture") or "").strip().casefold()
                 if (not state["installed"] or state["version"] != version
-                        or (expected_architecture and actual_architecture != expected_architecture)):
+                        or (expected_architecture and actual_architecture != expected_architecture
+                            and actual_architecture != "all")):
                     raise StoreControlError("readback_failed", "软件操作结束，但版本读回不一致。")
         elif action == "remove":
+            self._removal_target(request, item)
             self._journal(request, "awaiting_authorization")
+            rc, plan, error = self._call((
+                "apt-get", "-s", "--no-auto-remove", "remove", package), timeout=45)
+            if rc:
+                raise StoreControlError(*self._apt_error(error))
+            removals = {entry.split(":")[0] for entry in re.findall(r"^Remv\s+(\S+)", plan, re.M)}
+            if (removals != {package} or len(re.findall(r"^Remv\s", plan, re.M)) != 1
+                    or re.search(r"^(?:Inst|Conf|Purg)\s", plan, re.M)):
+                raise StoreControlError("protected_package", "卸载会影响其他软件或目标已改变，已停止。")
+            if self.runner is default_runner:
+                policy = self.core.install_review()
+                try:
+                    policy.ensure_client_closed(package)
+                except policy.Refused as error:
+                    raise StoreControlError(error.code, str(error)) from error
+            self._removal_target(request, item)
             self._journal(request, "installing")
-            rc, _output, error = self._call((
-                "apt-get", "-y", "-o", "Dpkg::Use-Pty=0",
-                "remove", "--no-auto-remove", package,
-            ), timeout=900)
-            if rc != 0:
-                state, message = self._apt_error(error)
-                raise StoreControlError(state, message)
+            if package == "wps-office":
+                self._remove_with_home_protection()
+            else:
+                rc, _output, error = self._call((
+                    "apt-get", "-y", "-o", "Dpkg::Use-Pty=0",
+                    "remove", "--no-auto-remove", package,
+                ), timeout=None)
+                if rc != 0:
+                    state, message = self._apt_error(error)
+                    raise StoreControlError(state, message)
+            self._journal(request, "readback")
+            state = self._verify_removed(package)
+        elif action == "refresh":
+            # This is the Store's retry for a failed desktop refresh. Never
+            # refetch system-wide indexes or schedule a package transaction.
+            self._journal(request, "awaiting_authorization")
             self._journal(request, "readback")
             state = self._installed(package)
-            if state["installed"]:
-                raise StoreControlError("readback_failed", "卸载结束，但软件仍处于已安装状态。")
+            if state.get("pending"):
+                raise StoreControlError("configuration_pending", "请先在铭卫检查未完成的软件包。")
         else:
-            self._journal(request, "awaiting_authorization")
-            self._journal(request, "installing")
-            rc, _output, error = self._call((
-                "apt-get", "update", "-o", "Acquire::Retries=3",
-            ), timeout=300)
-            if rc != 0:
-                state, message = self._apt_error(error)
-                raise StoreControlError(state, message)
-            self._journal(request, "readback")
-            state = self._installed(package)
+            raise StoreControlError("invalid_request", "不支持此操作。", 9)
 
         self._journal(request, "refreshing")
         refresh = self._refresh_desktop(uid, account.pw_name)
@@ -822,6 +1130,10 @@ def main(argv=None):
     parser.add_argument("request_id")
     args = parser.parse_args(argv)
     control = StoreControl()
+    if stat.S_ISFIFO(os.fstat(0).st_mode) and select.select([0], [], [], 0)[0]:
+        mode = os.read(0, 1)
+        control.supports_review = mode == b"2"
+        control.streaming = mode in (b"1", b"2")
     try:
         result = control.execute(args.action, args.request_id)
     except StoreControlError as exc:

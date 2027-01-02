@@ -1,0 +1,5 @@
+GRUB_DEFAULT=saved
+GRUB_TIMEOUT=3
+GRUB_DISTRIBUTOR="Ming OS"
+GRUB_CMDLINE_LINUX_DEFAULT="quiet splash systemd.show_status=auto"
+GRUB_CMDLINE_LINUX_RECOVERY="single nosplash systemd.show_status=true"

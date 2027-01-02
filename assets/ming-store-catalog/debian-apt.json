@@ -8,6 +8,104 @@
   },
   "applications": [
     {
+      "app_id": "ming-music", "name": "听岚音乐", "package_name": "ming-music",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": ["ming-tea"], "license": "GPL-3.0-only", "categories": ["影音"], "desktop_ids": ["ming-music.desktop"],
+      "summary": "播放本地音频，搜索曲库，整理歌单。基于 CoCo Music 独立开发。", "origin": "ming-local", "protected": false,
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true
+    },
+    {
+      "app_id": "ming-checksum", "name": "文件校验", "package_name": "ming-checksum",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "请查看软件包许可说明", "categories": ["工具"], "desktop_ids": ["ming-checksum.desktop"],
+      "summary": "校验文件摘要，确认下载是否完整。", "origin": "ming-local", "protected": false,
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true
+    },
+    {
+      "app_id": "ming-recorder", "name": "铭录", "package_name": "ming-recorder",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "请查看软件包许可说明", "categories": ["影音"], "desktop_ids": ["ming-recorder.desktop"],
+      "summary": "截图、录屏与轻剪辑。", "origin": "ming-local", "protected": false,
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true
+    },
+    {
+      "app_id": "ming-calculator", "name": "铭算", "package_name": "ming-calculator",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "请查看软件包许可说明", "categories": ["工具"], "desktop_ids": ["ming-calculator.desktop"],
+      "summary": "日常计算与百分比换算。", "origin": "ming-local", "protected": false,
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true
+    },
+    {
+      "app_id": "ming-papyrus-workbench", "name": "Papyrus 文档工作台", "package_name": "ming-papyrus-workbench",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "请查看软件包许可说明", "categories": ["办公"], "desktop_ids": ["papyrus-workbench.desktop", "papyrus.desktop"],
+      "summary": "文档、表格与 PDF 工作台。", "origin": "ming-local", "protected": false,
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true
+    },
+    {
+      "app_id": "ming-search", "name": "Ming 智能搜索", "package_name": "ming-search",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "请查看软件包许可说明", "categories": ["工具"], "desktop_ids": ["ming-search.desktop"],
+      "summary": "搜索应用、文件和设置。", "origin": "ming-local", "protected": false,
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true
+    },
+    {
+      "app_id": "ming-care", "name": "铭卫", "package_name": "ming-care",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "请查看软件包许可说明", "categories": ["工具"], "desktop_ids": ["ming-care.desktop"],
+      "summary": "检查电脑状态和修复常见问题。", "origin": "ming-local", "protected": false,
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true
+    },
+    {
+      "app_id": "ming-backup", "name": "铭备 · 备份与恢复", "package_name": "ming-backup",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "请查看软件包许可说明", "categories": ["工具"], "desktop_ids": ["ming-backup.desktop", "ming-migrate.desktop"],
+      "summary": "预览、核验并恢复副本，含 Windows 文件迁移。", "origin": "ming-local", "protected": false,
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true
+    },
+    {
+      "app_id": "ming-reader", "name": "铭阅 · PDF 阅读器", "package_name": "ming-reader",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "请查看软件包许可说明", "categories": ["办公"], "desktop_ids": ["ming-reader.desktop"],
+      "summary": "阅读、批注、打印 PDF，也可选择文字提问。", "origin": "ming-local", "protected": false,
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true
+    },
+    {
+      "app_id": "ming-media-assist", "name": "字幕与摘要", "package_name": "ming-media-assist",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "请查看软件包许可说明", "categories": ["影音"], "desktop_ids": ["ming-media-assist.desktop"],
+      "summary": "选择片段后制作字幕、章节和摘要，保留原文件。", "origin": "ming-local", "protected": false,
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true
+    },
+    {
+      "app_id": "ming-share", "name": "铭传 · 手机互传", "package_name": "ming-share",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "请查看软件包许可说明", "categories": ["网络"], "desktop_ids": ["ming-share.desktop"],
+      "summary": "扫码配对，在局域网内确认收发文件。", "origin": "ming-local", "protected": false,
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true
+    },
+    {
+      "app_id": "ming-tools", "name": "Ming 常用工具", "package_name": "ming-tools",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "请查看软件包许可说明", "categories": ["工具"], "desktop_ids": ["ming-notes.desktop", "ming-calendar.desktop", "ming-photos.desktop", "ming-video.desktop", "ming-archive.desktop", "ming-print.desktop"],
+      "summary": "便签、日历、照片、视频、压缩、打印扫描六个入口随同一个包安装或卸载。", "origin": "ming-local", "protected": false,
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true
+    },
+    {
+      "app_id": "ming-updates", "name": "更新中心", "package_name": "ming-updates",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "请查看软件包许可说明", "categories": ["工具"], "desktop_ids": ["ming-updates.desktop"],
+      "summary": "查看系统和应用更新、稍后提醒及恢复方式。随系统组件维护。", "origin": "ming-local", "protected": true,
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true
+    },
+    {
+      "app_id": "python3", "name": "Python 3", "package_name": "python3",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "PSF-2.0", "categories": ["开发"], "desktop_ids": [],
+      "summary": "Python 解释器及标准库，系统组件。", "protected": true,
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true
+    },
+    {
       "app_id": "firefox-esr",
       "name": "Firefox ESR",
       "package_name": "firefox-esr",
@@ -30,6 +128,16 @@
       "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
     },
     {
+      "app_id": "thonny", "name": "Thonny", "package_name": "thonny",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "MIT；随附组件以 Debian 版权清单为准", "categories": ["开发"],
+      "desktop_ids": ["org.thonny.Thonny.desktop"], "origin": "debian-main", "source_package": "thonny", "catalog_round": "27-release",
+      "summary": "适合 Python 编程入门的编辑、运行和逐步调试环境。",
+      "installation_note": "隔离 Debian 13 环境已验证安装、普通用户启动和卸载；尚未完成目标 Ming OS 镜像生命周期验收，暂不开放安装。",
+      "disabled_reason": "尚未完成目标 Ming OS 镜像生命周期验收，暂不开放安装。",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": false, "protected": false
+    },
+    {
       "app_id": "mpv", "name": "MPV", "package_name": "mpv",
       "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
       "dependencies": [], "license": "GPL-2.0-or-later", "categories": ["影音"], "desktop_ids": ["mpv.desktop"],
@@ -48,6 +156,37 @@
       "dependencies": [], "license": "Steam 客户端适用 Valve 许可协议", "categories": ["游戏"], "desktop_ids": ["steam.desktop"],
       "installation_note": "取决于系统 APT 源及依赖；首次启动还需联网下载 Steam 客户端。",
       "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "firmware-b43-installer", "name": "Broadcom b43 无线固件安装器", "package_name": "firmware-b43-installer",
+      "version": "1:019-14", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": ["b43-fwcutter", "bzip2", "ca-certificates", "pciutils", "wget"],
+      "license": "安装器依 Debian 许可；提取的 Broadcom 固件适用其原许可，不随 Ming OS 再分发。",
+      "categories": ["工具"], "desktop_ids": [], "origin": "debian-contrib", "source_package": "b43-fwcutter",
+      "catalog_round": "27-hardware-support",
+      "summary": "为兼容的 Broadcom b43 无线网卡（含 BCM43228）在本机获取固件。",
+      "installation_note": "Debian contrib 1:019-14。安装器在安装时另行联网下载并核对固定 SHA512 后提取 Broadcom 固件；需要有线连接或 USB 网络共享。软件包安装完成后需重启并在网络设置重新检测，实际无线可用性仍待确认。",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "kdenlive", "name": "Kdenlive", "package_name": "kdenlive",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "GNU GPL；各组件以 Debian 版权清单为准", "categories": ["设计"],
+      "desktop_ids": ["org.kde.kdenlive.desktop"], "origin": "debian-main", "source_package": "kdenlive", "catalog_round": "27-release",
+      "summary": "多轨非线性剪辑，编辑本地视频、字幕和时间线项目。",
+      "installation_note": "Debian 提供签名软件包。实测依赖计划涉及受保护系统组件 libsystemd-shared，即使软件源通过校验也暂不提供安装；硬件编码和复杂项目的性能需另测。",
+      "disabled_reason": "当前验证环境的依赖计划涉及受保护的系统组件，本来源暂不提供安装。",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": false, "protected": false
+    },
+    {
+      "app_id": "librecad", "name": "LibreCAD", "package_name": "librecad",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "GNU GPL；各组件以 Debian 版权清单为准", "categories": ["设计"],
+      "desktop_ids": ["librecad.desktop"], "origin": "debian-main", "source_package": "librecad", "catalog_round": "27-release",
+      "summary": "编辑二维工程图和 DXF 文件。不是中望 CAD，也不保证完整 DWG 兼容。",
+      "installation_note": "隔离 Debian 13 环境已验证安装、普通用户启动和卸载；尚未完成目标 Ming OS 镜像生命周期验收，暂不开放安装。",
+      "disabled_reason": "尚未完成目标 Ming OS 镜像生命周期验收，暂不开放安装。",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": false, "protected": false
     },
     {
       "app_id": "vlc",
@@ -243,6 +382,1358 @@
       "identity": {"type": "apt-repository-signature", "required": true},
       "enabled": true,
       "protected": false
+    },
+    {
+      "app_id": "deepin-movie", "name": "深度影院", "package_name": "deepin-movie",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "请查看软件包许可说明", "categories": ["影音"], "desktop_ids": ["deepin-movie.desktop"],
+      "summary": "本地视频播放与字幕。由 Debian 仓库提供，可能需要额外桌面组件。",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "deepin-screen-recorder", "name": "深度录屏", "package_name": "deepin-screen-recorder",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "请查看软件包许可说明", "categories": ["影音"], "desktop_ids": ["deepin-screen-recorder.desktop"],
+      "summary": "截图和屏幕录制。由 Debian 仓库提供，可能需要额外桌面组件。",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "deepin-album", "name": "深度相册", "package_name": "deepin-album",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "请查看软件包许可说明", "categories": ["影音"], "desktop_ids": ["deepin-album.desktop"],
+      "summary": "浏览和整理本地图片。由 Debian 仓库提供，可能需要额外桌面组件。",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "deepin-calculator", "name": "深度计算器", "package_name": "deepin-calculator",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "请查看软件包许可说明", "categories": ["办公"], "desktop_ids": ["deepin-calculator.desktop"],
+      "summary": "日常与科学计算。由 Debian 仓库提供，可能需要额外桌面组件。",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "cherrytree", "name": "CherryTree 树状笔记", "package_name": "cherrytree",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["办公"], "desktop_ids": ["cherrytree.desktop"],
+      "summary": "树状分类笔记和富文本编辑", "origin": "debian-main", "catalog_round": "27-release", "source_package": "cherrytree",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "ukui-notebook", "name": "麒麟便签", "package_name": "ukui-notebook",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["办公"], "desktop_ids": ["ukui-notebook.desktop"],
+      "summary": "记录临时便签和日常事项", "origin": "debian-main", "catalog_round": "27-release", "source_package": "ukui-notebook",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "noblenote", "name": "nobleNote", "package_name": "noblenote",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["办公"], "desktop_ids": ["noblenote.desktop"],
+      "summary": "轻量笔记与分类管理", "origin": "debian-main", "catalog_round": "27-release", "source_package": "noblenote",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "tomboy-ng", "name": "Tomboy-ng", "package_name": "tomboy-ng",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["办公"], "desktop_ids": ["tomboy-ng.desktop"],
+      "summary": "建立有内部链接的便签", "origin": "debian-main", "catalog_round": "27-release", "source_package": "tomboy-ng",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "treesheets", "name": "TreeSheets", "package_name": "treesheets",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["办公"], "desktop_ids": ["treesheets.desktop"],
+      "summary": "用树形表格管理资料和想法", "origin": "debian-main", "catalog_round": "27-release", "source_package": "treesheets",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "zanshin", "name": "Zanshin", "package_name": "zanshin",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["办公"], "desktop_ids": ["org.kde.zanshin.desktop"],
+      "summary": "任务和待办清单管理", "origin": "debian-main", "catalog_round": "27-release", "source_package": "zanshin",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "dde-calendar", "name": "深度日历", "package_name": "dde-calendar",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["办公"], "desktop_ids": ["dde-calendar.desktop"],
+      "summary": "日历和日期查看", "origin": "debian-main", "catalog_round": "27-release", "source_package": "dde-calendar",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "gworldclock", "name": "GWorldClock 世界时钟", "package_name": "gworldclock",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["办公"], "desktop_ids": ["gworldclock.desktop"],
+      "summary": "查看不同时区的时间", "origin": "debian-main", "catalog_round": "27-release", "source_package": "gworldclock",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "pdf-presenter-console", "name": "PDF Presenter Console", "package_name": "pdf-presenter-console",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["办公"], "desktop_ids": ["pdf-presenter-console.desktop"],
+      "summary": "PDF 演示的双屏讲者视图", "origin": "debian-main", "catalog_round": "27-release", "source_package": "pdf-presenter-console",
+      "launch_mode": "open-file", "file_mime_types": ["application/pdf"], "installation_note": "选择本地 PDF 文件进入演示阅读器，双屏演示须另有显示设备。",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "dspdfviewer", "name": "DSPDFViewer", "package_name": "dspdfviewer",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["办公"], "desktop_ids": ["dspdfviewer.desktop"],
+      "summary": "Beamer PDF 演示的讲者视图", "origin": "debian-main", "catalog_round": "27-release", "source_package": "dspdfviewer",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "mupdf", "name": "MuPDF", "package_name": "mupdf",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["办公"], "desktop_ids": ["mupdf.desktop"],
+      "summary": "轻量 PDF 和文档阅读器", "origin": "debian-main", "catalog_round": "27-release", "source_package": "mupdf",
+      "launch_mode": "open-file", "file_mime_types": ["application/pdf"], "installation_note": "从商店选择本地 PDF 后打开；也可在文件管理器中选择 MuPDF 阅读。",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "viewpdf.app", "name": "ViewPDF", "package_name": "viewpdf.app",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["办公"], "desktop_ids": ["ViewPDF.desktop"],
+      "summary": "轻量 PDF 文件查看器", "origin": "debian-main", "catalog_round": "27-release", "source_package": "viewpdf.app",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "equalx", "name": "EqualX", "package_name": "equalx",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["办公"], "desktop_ids": ["equalx.desktop"],
+      "summary": "编辑 LaTeX 数学公式", "origin": "debian-main", "catalog_round": "27-release", "source_package": "equalx",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "itinerary", "name": "KDE Itinerary", "package_name": "itinerary",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["办公"], "desktop_ids": ["org.kde.itinerary.desktop"],
+      "summary": "行程、票据和旅行计划管理", "origin": "debian-main", "catalog_round": "27-release", "source_package": "itinerary",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "claws-mail", "name": "Claws Mail", "package_name": "claws-mail",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["社交"], "desktop_ids": ["claws-mail.desktop"],
+      "summary": "轻量桌面电子邮件客户端", "origin": "debian-main", "catalog_round": "27-release", "source_package": "claws-mail",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "astroid", "name": "Astroid 邮件", "package_name": "astroid",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["社交"], "desktop_ids": ["astroid.desktop"],
+      "summary": "通过 notmuch 管理本地邮件", "origin": "debian-main", "catalog_round": "27-release", "source_package": "astroidmail",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "gnumail.app", "name": "GNUMail", "package_name": "gnumail.app",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["社交"], "desktop_ids": ["GNUMail.desktop"],
+      "summary": "桌面电子邮件客户端", "origin": "debian-main", "catalog_round": "27-release", "source_package": "gnumail",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "dekko", "name": "Dekko 邮件", "package_name": "dekko",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["社交"], "desktop_ids": ["dekko2.desktop"],
+      "summary": "用于 IMAP 账户的邮件客户端", "origin": "debian-main", "catalog_round": "27-release", "source_package": "lomiri-dekko-app",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "neochat", "name": "NeoChat", "package_name": "neochat",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["社交"], "desktop_ids": ["org.kde.neochat.desktop"],
+      "summary": "Matrix 即时通信客户端", "origin": "debian-main", "catalog_round": "27-release", "source_package": "neochat",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "x2goclient", "name": "X2Go Client", "package_name": "x2goclient",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["工具"], "desktop_ids": ["x2goclient.desktop"],
+      "summary": "远程 Linux 桌面客户端", "origin": "debian-main", "catalog_round": "27-release", "source_package": "x2goclient",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "links2", "name": "Links2 浏览器", "package_name": "links2",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["浏览器"], "desktop_ids": ["links2.desktop"],
+      "summary": "图形和文本模式轻量网页浏览器", "origin": "debian-main", "catalog_round": "27-release", "source_package": "links2",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "vimb", "name": "Vimb 浏览器", "package_name": "vimb",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["浏览器"], "desktop_ids": ["vimb.desktop"],
+      "summary": "支持键盘操作的轻量浏览器", "origin": "debian-main", "catalog_round": "27-release", "source_package": "vimb",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "kylin-video", "name": "麒麟影音", "package_name": "kylin-video",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["影音"], "desktop_ids": ["kylin-video.desktop"],
+      "summary": "使用 MPlayer 或 MPV 播放本地视频", "origin": "debian-main", "catalog_round": "27-release", "source_package": "kylin-video",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "strawberry", "name": "Strawberry Music Player", "package_name": "strawberry",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["影音"], "desktop_ids": ["org.strawberrymusicplayer.strawberry.desktop"],
+      "summary": "管理和播放本地音乐收藏", "origin": "debian-main", "catalog_round": "27-release", "source_package": "strawberry",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "xine-ui", "name": "xine 视频播放器", "package_name": "xine-ui",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["影音"], "desktop_ids": ["xine.desktop"],
+      "summary": "观看本地媒体文件", "origin": "debian-main", "catalog_round": "27-release", "source_package": "xine-ui",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "gmerlin", "name": "Gmerlin", "package_name": "gmerlin",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["影音"], "desktop_ids": ["gmerlin-player.desktop"],
+      "summary": "多格式音视频播放器", "origin": "debian-main", "catalog_round": "27-release", "source_package": "gmerlin",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "mp3diags", "name": "MP3 Diags", "package_name": "mp3diags",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["影音"], "desktop_ids": ["mp3diags.desktop"],
+      "summary": "检查和整理本地 MP3 文件", "origin": "debian-main", "catalog_round": "27-release", "source_package": "mp3diags",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "ripperx", "name": "RipperX", "package_name": "ripperx",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["影音"], "desktop_ids": ["ripperx.desktop"],
+      "summary": "提取自有音频 CD 的轨道", "origin": "debian-main", "catalog_round": "27-release", "source_package": "ripperx",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "xcfa", "name": "XCFA", "package_name": "xcfa",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["影音"], "desktop_ids": ["xcfa.desktop"],
+      "summary": "转换本地音频文件格式", "origin": "debian-main", "catalog_round": "27-release", "source_package": "xcfa",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "transcriber", "name": "Transcriber", "package_name": "transcriber",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["影音"], "desktop_ids": ["transcriber.desktop"],
+      "summary": "转写并标注本地录音", "origin": "debian-main", "catalog_round": "27-release", "source_package": "transcriber",
+      "launch_mode": "open-file", "file_mime_types": ["application/wav"], "file_patterns": ["*.wav"], "installation_note": "打开本地 WAV 音频文件进行转写。",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "kwave", "name": "Kwave", "package_name": "kwave",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["影音"], "desktop_ids": ["org.kde.kwave.desktop"],
+      "summary": "图形音频波形编辑器", "origin": "debian-main", "catalog_round": "27-release", "source_package": "kwave",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "freewheeling", "name": "FreeWheeling", "package_name": "freewheeling",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["影音"], "desktop_ids": ["freewheeling.desktop"],
+      "summary": "录制和循环处理现场声音", "origin": "debian-main", "catalog_round": "27-release", "source_package": "freewheeling",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "ams", "name": "Alsa Modular Synth", "package_name": "ams",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["影音"], "desktop_ids": ["ams.desktop"],
+      "summary": "实时模块化声音合成器", "origin": "debian-main", "catalog_round": "27-release", "source_package": "ams",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "gmidimonitor", "name": "gMIDImonitor", "package_name": "gmidimonitor",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["影音"], "desktop_ids": ["gmidimonitor-alsa.desktop"],
+      "summary": "查看 MIDI 设备的事件", "origin": "debian-main", "catalog_round": "27-release", "source_package": "gmidimonitor",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "stopmotion", "name": "Stopmotion", "package_name": "stopmotion",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["影音"], "desktop_ids": ["stopmotion.desktop"],
+      "summary": "用连续照片制作定格动画", "origin": "debian-main", "catalog_round": "27-release", "source_package": "stopmotion",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "darktable", "name": "darktable", "package_name": "darktable",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["设计"], "desktop_ids": ["org.darktable.darktable.desktop"],
+      "summary": "摄影 RAW 调整和照片暗房", "origin": "debian-main", "catalog_round": "27-release", "source_package": "darktable",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "kphotoalbum", "name": "KPhotoAlbum", "package_name": "kphotoalbum",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["设计"], "desktop_ids": ["org.kde.kphotoalbum.desktop"],
+      "summary": "按分类和关键词整理照片", "origin": "debian-main", "catalog_round": "27-release", "source_package": "kphotoalbum",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "phototonic", "name": "Phototonic", "package_name": "phototonic",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["设计"], "desktop_ids": ["phototonic.desktop"],
+      "summary": "浏览和整理图像", "origin": "debian-main", "catalog_round": "27-release", "source_package": "phototonic",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "lazpaint-qt5", "name": "LazPaint", "package_name": "lazpaint-qt5",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["设计"], "desktop_ids": ["lazpaint.desktop"],
+      "summary": "支持像素和矢量图层的绘画", "origin": "debian-main", "catalog_round": "27-release", "source_package": "lazpaint",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "pikopixel.app", "name": "PikoPixel", "package_name": "pikopixel.app",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["设计"], "desktop_ids": ["PikoPixel.desktop"],
+      "summary": "像素画及图标编辑", "origin": "debian-main", "catalog_round": "27-release", "source_package": "pikopixel.app",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "rgbpaint", "name": "RGBPaint", "package_name": "rgbpaint",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["设计"], "desktop_ids": ["rgbpaint.desktop"],
+      "summary": "轻量位图绘画", "origin": "debian-main", "catalog_round": "27-release", "source_package": "rgbpaint",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "pixelize", "name": "Pixelize", "package_name": "pixelize",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["设计"], "desktop_ids": ["pixelize.desktop"],
+      "summary": "用照片生成拼接马赛克", "origin": "debian-main", "catalog_round": "27-release", "source_package": "pixelize",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "grafx2", "name": "GrafX2", "package_name": "grafx2",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["设计"], "desktop_ids": ["grafx2.desktop"],
+      "summary": "像素画和位图编辑", "origin": "debian-main", "catalog_round": "27-release", "source_package": "grafx2",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "nip2", "name": "nip2", "package_name": "nip2",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["设计"], "desktop_ids": ["nip2.desktop"],
+      "summary": "用表格工作方式处理图像", "origin": "debian-main", "catalog_round": "27-release", "source_package": "nip2",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "simple-image-filter", "name": "Simple Image Filter", "package_name": "simple-image-filter",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["设计"], "desktop_ids": ["simple-image-filter.desktop"],
+      "summary": "图像滤镜和处理", "origin": "debian-main", "catalog_round": "27-release", "source_package": "simple-image-filter",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "feh", "name": "feh", "package_name": "feh",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["设计"], "desktop_ids": ["feh.desktop"],
+      "summary": "轻量本地图片查看器", "origin": "debian-main", "catalog_round": "27-release", "source_package": "feh",
+      "launch_mode": "open-file", "file_mime_types": ["image/png", "image/jpeg", "image/webp"], "installation_note": "使用本地图片文件打开此轻量查看器。",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "nsxiv", "name": "nsxiv", "package_name": "nsxiv",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["设计"], "desktop_ids": ["nsxiv.desktop"],
+      "summary": "键盘控制的轻量图片浏览器", "origin": "debian-main", "catalog_round": "27-release", "source_package": "nsxiv",
+      "launch_mode": "open-file", "file_mime_types": ["image/png", "image/jpeg", "image/webp"],
+      "installation_note": "选取本地 PNG、JPEG 或 WebP 图片后打开。",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "wings3d", "name": "Wings 3D", "package_name": "wings3d",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["设计"], "desktop_ids": ["wings3d.desktop"],
+      "summary": "多边形三维建模", "origin": "debian-main", "catalog_round": "27-release", "source_package": "wings3d",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "colmap", "name": "COLMAP", "package_name": "colmap",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["设计"], "desktop_ids": ["COLMAP.desktop"],
+      "summary": "从照片进行三维重建", "origin": "debian-main", "catalog_round": "27-release", "source_package": "colmap",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "prusa-slicer", "name": "PrusaSlicer", "package_name": "prusa-slicer",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["设计"], "desktop_ids": ["PrusaSlicer.desktop"],
+      "summary": "3D 打印模型切片", "origin": "debian-main", "catalog_round": "27-release", "source_package": "slic3r-prusa",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "qosmic", "name": "Qosmic", "package_name": "qosmic",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["设计"], "desktop_ids": ["qosmic.desktop"],
+      "summary": "生成和渲染分形图像", "origin": "debian-main", "catalog_round": "27-release", "source_package": "qosmic",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "fracplanet", "name": "Fracplanet", "package_name": "fracplanet",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["设计"], "desktop_ids": ["fracplanet.desktop"],
+      "summary": "生成分形地形和纹理", "origin": "debian-main", "catalog_round": "27-release", "source_package": "fracplanet",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "evolvotron", "name": "Evolvotron", "package_name": "evolvotron",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["设计"], "desktop_ids": ["evolvotron.desktop"],
+      "summary": "交互生成纹理和图案", "origin": "debian-main", "catalog_round": "27-release", "source_package": "evolvotron",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "codelite", "name": "CodeLite", "package_name": "codelite",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["开发"], "desktop_ids": ["codelite.desktop"],
+      "summary": "C/C++ 等项目的集成开发环境", "origin": "debian-main", "catalog_round": "27-release", "source_package": "codelite",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "nedit", "name": "NEdit", "package_name": "nedit",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["开发"], "desktop_ids": ["nedit.desktop"],
+      "summary": "适合源码编辑的轻量文本编辑器", "origin": "debian-main", "catalog_round": "27-release", "source_package": "nedit",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "efte", "name": "eFTE", "package_name": "efte",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["开发"], "desktop_ids": ["efte.desktop"],
+      "summary": "可配置的代码文本编辑器", "origin": "debian-main", "catalog_round": "27-release", "source_package": "efte",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "zeal", "name": "Zeal", "package_name": "zeal",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["开发"], "desktop_ids": ["org.zealdocs.zeal.desktop"],
+      "summary": "离线 API 文档浏览器", "origin": "debian-main", "catalog_round": "27-release", "source_package": "zeal",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "hexwalk", "name": "HexWalk", "package_name": "hexwalk",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["开发"], "desktop_ids": ["hexwalk.desktop"],
+      "summary": "查看和分析二进制文件", "origin": "debian-main", "catalog_round": "27-release", "source_package": "hexwalk",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "ansifilter-gui", "name": "ANSI Filter", "package_name": "ansifilter-gui",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["开发"], "desktop_ids": ["ansifilter.desktop"],
+      "summary": "查看及转换终端 ANSI 控制码", "origin": "debian-main", "catalog_round": "27-release", "source_package": "ansifilter",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "fldiff", "name": "FLDiff", "package_name": "fldiff",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["开发"], "desktop_ids": ["fldiff.desktop"],
+      "summary": "图形文件差异比较", "origin": "debian-main", "catalog_round": "27-release", "source_package": "fldiff",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "bdbvu", "name": "BDB Viewer", "package_name": "bdbvu",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["开发"], "desktop_ids": ["bdbvu.desktop"],
+      "summary": "查看 Berkeley DB 文件", "origin": "debian-main", "catalog_round": "27-release", "source_package": "bdbvu",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "umbrello", "name": "Umbrello", "package_name": "umbrello",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["开发"], "desktop_ids": ["org.kde.umbrello.desktop"],
+      "summary": "UML 模型与代码设计", "origin": "debian-main", "catalog_round": "27-release", "source_package": "umbrello",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "seergdb", "name": "Seer GDB", "package_name": "seergdb",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["开发"], "desktop_ids": ["seergdb.desktop"],
+      "summary": "GDB 图形调试器", "origin": "debian-main", "catalog_round": "27-release", "source_package": "seergdb",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "kernelshark", "name": "KernelShark", "package_name": "kernelshark",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["开发"], "desktop_ids": ["kernelshark.desktop"],
+      "summary": "分析系统内核跟踪文件", "origin": "debian-main", "catalog_round": "27-release", "source_package": "kernelshark",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "massif-visualizer", "name": "Massif Visualizer", "package_name": "massif-visualizer",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["开发"], "desktop_ids": ["org.kde.massif-visualizer.desktop"],
+      "summary": "查看内存分析结果", "origin": "debian-main", "catalog_round": "27-release", "source_package": "massif-visualizer",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "apitrace-gui", "name": "ApiTrace", "package_name": "apitrace-gui",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["开发"], "desktop_ids": ["qapitrace.desktop"],
+      "summary": "分析 OpenGL 调用记录", "origin": "debian-main", "catalog_round": "27-release", "source_package": "apitrace",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "vite", "name": "ViTE", "package_name": "vite",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["开发"], "desktop_ids": ["vite.desktop"],
+      "summary": "查看事件跟踪时间线", "origin": "debian-main", "catalog_round": "27-release", "source_package": "vite",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "traceshark", "name": "TraceShark", "package_name": "traceshark",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["开发"], "desktop_ids": ["traceshark.desktop"],
+      "summary": "图形查看 Ftrace/Perf 事件", "origin": "debian-main", "catalog_round": "27-release", "source_package": "traceshark",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "bossa", "name": "BOSSA", "package_name": "bossa",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["开发"], "desktop_ids": ["bossa.desktop"],
+      "summary": "SAM 微控制器的编程工具", "origin": "debian-main", "catalog_round": "27-release", "source_package": "bossa",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "gtkterm", "name": "GTKTerm", "package_name": "gtkterm",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["开发"], "desktop_ids": ["gtkterm.desktop"],
+      "summary": "串行端口通信终端", "origin": "debian-main", "catalog_round": "27-release", "source_package": "gtkterm",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "tkgate", "name": "TkGate", "package_name": "tkgate",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["教育"], "desktop_ids": ["tkgate.desktop"],
+      "summary": "数字电路设计与仿真", "origin": "debian-main", "catalog_round": "27-release", "source_package": "tkgate",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "wiredpanda", "name": "WiredPanda", "package_name": "wiredpanda",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["教育"], "desktop_ids": ["wpanda.desktop"],
+      "summary": "图形逻辑电路模拟器", "origin": "debian-main", "catalog_round": "27-release", "source_package": "wiredpanda",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "qgis", "name": "QGIS", "package_name": "qgis",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["教育"], "desktop_ids": ["org.qgis.qgis.desktop"],
+      "summary": "地理信息系统与地图数据编辑", "origin": "debian-main", "catalog_round": "27-release", "source_package": "qgis",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "qmapshack", "name": "QMapShack", "package_name": "qmapshack",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["教育"], "desktop_ids": ["qmapshack.desktop"],
+      "summary": "规划 GPS 路线和地图", "origin": "debian-main", "catalog_round": "27-release", "source_package": "qmapshack",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "cantor", "name": "Cantor", "package_name": "cantor",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["教育"], "desktop_ids": ["org.kde.cantor.desktop"],
+      "summary": "数学计算环境图形前端", "origin": "debian-main", "catalog_round": "27-release", "source_package": "cantor",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "euler", "name": "Euler", "package_name": "euler",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["教育"], "desktop_ids": ["euler.desktop"],
+      "summary": "数值数学计算环境", "origin": "debian-main", "catalog_round": "27-release", "source_package": "euler",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "xmaxima", "name": "Maxima (X GUI)", "package_name": "xmaxima",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["教育"], "desktop_ids": ["xmaxima.desktop"],
+      "summary": "计算机代数和科学计算", "origin": "debian-main", "catalog_round": "27-release", "source_package": "maxima",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "coqide", "name": "CoqIDE", "package_name": "coqide",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["教育"], "desktop_ids": ["coqide.desktop"],
+      "summary": "交互式数学形式化证明", "origin": "debian-main", "catalog_round": "27-release", "source_package": "coq",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "minizinc-ide", "name": "MiniZinc IDE", "package_name": "minizinc-ide",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["教育"], "desktop_ids": ["minizinc-ide.desktop"],
+      "summary": "约束规划模型开发和运行", "origin": "debian-main", "catalog_round": "27-release", "source_package": "minizinc-ide",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "racket", "name": "DrRacket", "package_name": "racket",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["教育"], "desktop_ids": ["drracket.desktop"],
+      "summary": "Scheme/Racket 教学开发环境", "origin": "debian-main", "catalog_round": "27-release", "source_package": "racket",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "notedeln", "name": "NotedELN", "package_name": "notedeln",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["教育"], "desktop_ids": ["notedeln.desktop"],
+      "summary": "电子实验笔记", "origin": "debian-main", "catalog_round": "27-release", "source_package": "eln",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "easychem", "name": "EasyChem", "package_name": "easychem",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["教育"], "desktop_ids": ["easychem.desktop"],
+      "summary": "绘制化学分子结构", "origin": "debian-main", "catalog_round": "27-release", "source_package": "easychem",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "golly", "name": "Golly", "package_name": "golly",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["教育"], "desktop_ids": ["golly.desktop"],
+      "summary": "生命游戏及细胞自动机模拟", "origin": "debian-main", "catalog_round": "27-release", "source_package": "golly",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "kst", "name": "Kst", "package_name": "kst",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["教育"], "desktop_ids": ["kst2.desktop"],
+      "summary": "科学数据绘图和查看", "origin": "debian-main", "catalog_round": "27-release", "source_package": "kst",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "littlewizard", "name": "Little Wizard", "package_name": "littlewizard",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["教育"], "desktop_ids": ["littlewizard.desktop"],
+      "summary": "儿童图形编程学习", "origin": "debian-main", "catalog_round": "27-release", "source_package": "littlewizard",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "minuet", "name": "Minuet", "package_name": "minuet",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["教育"], "desktop_ids": ["org.kde.minuet.desktop"],
+      "summary": "音乐听力训练", "origin": "debian-main", "catalog_round": "27-release", "source_package": "minuet",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "prerex", "name": "prerex", "package_name": "prerex",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["教育"], "desktop_ids": ["prerex.desktop"],
+      "summary": "绘制先修课程关系图", "origin": "debian-main", "catalog_round": "27-release", "source_package": "prerex",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "gcompris-qt", "name": "GCompris", "package_name": "gcompris-qt",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["教育"], "desktop_ids": ["org.kde.gcompris.desktop"],
+      "summary": "儿童数学、阅读和认知学习", "origin": "debian-main", "catalog_round": "27-release", "source_package": "gcompris-qt",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "tuxmath", "name": "Tux Math", "package_name": "tuxmath",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["教育"], "desktop_ids": ["tuxmath.desktop"],
+      "summary": "通过游戏练习算术", "origin": "debian-main", "catalog_round": "27-release", "source_package": "tuxmath",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "tuxpaint", "name": "Tux Paint", "package_name": "tuxpaint",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["教育"], "desktop_ids": ["tuxpaint.desktop"],
+      "summary": "儿童绘画和创造练习", "origin": "debian-main", "catalog_round": "27-release", "source_package": "tuxpaint",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "ucblogo", "name": "UCBLogo", "package_name": "ucblogo",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["教育"], "desktop_ids": ["ucblogo.desktop"],
+      "summary": "用于学习的 Logo 编程及海龟绘图", "origin": "debian-main", "catalog_round": "27-release", "source_package": "ucblogo",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "xoscope", "name": "xoscope", "package_name": "xoscope",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["教育"], "desktop_ids": ["net.sourceforge.xoscope.desktop"],
+      "summary": "数字示波器图形应用", "origin": "debian-main", "catalog_round": "27-release", "source_package": "xoscope",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "clustalx", "name": "Clustal X", "package_name": "clustalx",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["教育"], "desktop_ids": ["clustalx.desktop"],
+      "summary": "核酸与蛋白质序列比对", "origin": "debian-main", "catalog_round": "27-release", "source_package": "clustalx",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "xcrysden", "name": "XCrySDen", "package_name": "xcrysden",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["教育"], "desktop_ids": ["xcrysden.desktop"],
+      "summary": "查看晶体和分子结构", "origin": "debian-main", "catalog_round": "27-release", "source_package": "xcrysden",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "treeviewx", "name": "TreeView X", "package_name": "treeviewx",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["教育"], "desktop_ids": ["treeviewx.desktop"],
+      "summary": "绘制和查看进化关系树", "origin": "debian-main", "catalog_round": "27-release", "source_package": "treeviewx",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "cgoban", "name": "CGoban 围棋", "package_name": "cgoban",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["游戏"], "desktop_ids": ["cgoban.desktop"],
+      "summary": "围棋棋盘和棋谱工具", "origin": "debian-main", "catalog_round": "27-release", "source_package": "cgoban",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "mah-jong", "name": "Mah Jong", "package_name": "mah-jong",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["游戏"], "desktop_ids": ["mah-jong.desktop"],
+      "summary": "麻将桌面游戏", "origin": "debian-main", "catalog_round": "27-release", "source_package": "mah-jong",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "brutalchess", "name": "Brutal Chess", "package_name": "brutalchess",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["游戏"], "desktop_ids": ["brutalchess.desktop"],
+      "summary": "3D 国际象棋", "origin": "debian-main", "catalog_round": "27-release", "source_package": "brutalchess",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "scid", "name": "Scid", "package_name": "scid",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["游戏"], "desktop_ids": ["scid.desktop"],
+      "summary": "管理棋谱、查看和练习国际象棋", "origin": "debian-main", "catalog_round": "27-release", "source_package": "scid",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "ace-of-penguins", "name": "Ace of Penguins", "package_name": "ace-of-penguins",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["游戏"], "desktop_ids": ["penguin-solitaire.desktop"],
+      "summary": "多款轻量纸牌游戏", "origin": "debian-main", "catalog_round": "27-release", "source_package": "ace-of-penguins",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "kcheckers", "name": "KCheckers", "package_name": "kcheckers",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["游戏"], "desktop_ids": ["kcheckers.desktop"],
+      "summary": "桌面跳棋", "origin": "debian-main", "catalog_round": "27-release", "source_package": "kcheckers",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "2048-qt", "name": "2048", "package_name": "2048-qt",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["游戏"], "desktop_ids": ["2048-qt.desktop"],
+      "summary": "数字拼图游戏", "origin": "debian-main", "catalog_round": "27-release", "source_package": "2048-qt",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "einstein", "name": "Einstein 拼图", "package_name": "einstein",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["游戏"], "desktop_ids": ["einstein.desktop"],
+      "summary": "逻辑推理益智游戏", "origin": "debian-main", "catalog_round": "27-release", "source_package": "einstein",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "glpeces", "name": "GLPeces 七巧板", "package_name": "glpeces",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["游戏"], "desktop_ids": ["glpeces.desktop"],
+      "summary": "七巧板图形拼图", "origin": "debian-main", "catalog_round": "27-release", "source_package": "glpeces",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "warmux", "name": "Warmux", "package_name": "warmux",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["游戏"], "desktop_ids": ["warmux.desktop"],
+      "summary": "回合制投射游戏", "origin": "debian-main", "catalog_round": "27-release", "source_package": "warmux",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "boswars", "name": "Bos Wars", "package_name": "boswars",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["游戏"], "desktop_ids": ["boswars.desktop"],
+      "summary": "单机即时战略游戏", "origin": "debian-main", "catalog_round": "27-release", "source_package": "boswars",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "torcs", "name": "TORCS", "package_name": "torcs",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["游戏"], "desktop_ids": ["torcs.desktop"],
+      "summary": "赛车模拟游戏", "origin": "debian-main", "catalog_round": "27-release", "source_package": "torcs",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "trigger-rally", "name": "Trigger Rally", "package_name": "trigger-rally",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["游戏"], "desktop_ids": ["trigger-rally.desktop"],
+      "summary": "单机拉力赛车模拟", "origin": "debian-main", "catalog_round": "27-release", "source_package": "trigger-rally",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "xmoto", "name": "X-Moto", "package_name": "xmoto",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["游戏"], "desktop_ids": ["xmoto.desktop"],
+      "summary": "摩托车平衡闯关游戏", "origin": "debian-main", "catalog_round": "27-release", "source_package": "xmoto",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "xshisen", "name": "XShisen", "package_name": "xshisen",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["游戏"], "desktop_ids": ["xshisen.desktop"],
+      "summary": "麻将牌连连看", "origin": "debian-main", "catalog_round": "27-release", "source_package": "xshisen",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "jigzo", "name": "Jigzo", "package_name": "jigzo",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["游戏"], "desktop_ids": ["jigzo.desktop"],
+      "summary": "儿童照片拼图游戏", "origin": "debian-main", "catalog_round": "27-release", "source_package": "jigzo",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "dupeguru", "name": "dupeGuru", "package_name": "dupeguru",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["工具"], "desktop_ids": ["dupeguru.desktop"],
+      "summary": "查找重复文件，删除前由用户选择", "origin": "debian-main", "catalog_round": "27-release", "source_package": "dupeguru",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "qdirstat", "name": "QDirStat", "package_name": "qdirstat",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["工具"], "desktop_ids": ["qdirstat.desktop"],
+      "summary": "树形查看文件夹实际磁盘占用", "origin": "debian-main", "catalog_round": "27-release", "source_package": "qdirstat",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "searchmonkey", "name": "SearchMonkey", "package_name": "searchmonkey",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["工具"], "desktop_ids": ["searchmonkey.desktop"],
+      "summary": "按文件内容和名称查找本地文件", "origin": "debian-main", "catalog_round": "27-release", "source_package": "searchmonkey",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "spacefm", "name": "SpaceFM", "package_name": "spacefm",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["工具"], "desktop_ids": ["spacefm.desktop"],
+      "summary": "多面板标签式文件管理器", "origin": "debian-main", "catalog_round": "27-release", "source_package": "spacefm",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "krusader", "name": "Krusader", "package_name": "krusader",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["工具"], "desktop_ids": ["org.kde.krusader.desktop"],
+      "summary": "双面板文件管理器", "origin": "debian-main", "catalog_round": "27-release", "source_package": "krusader",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "caja", "name": "Caja", "package_name": "caja",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["工具"], "desktop_ids": ["caja.desktop"],
+      "summary": "MATE 文件管理器", "origin": "debian-main", "catalog_round": "27-release", "source_package": "caja",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "peony", "name": "麒麟文件管理器", "package_name": "peony",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["工具"], "desktop_ids": ["peony.desktop"],
+      "summary": "UKUI 文件管理器", "origin": "debian-main", "catalog_round": "27-release", "source_package": "peony",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "cpu-x", "name": "CPU-X", "package_name": "cpu-x",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["工具"], "desktop_ids": ["io.github.thetumultuousunicornofdarkness.cpu-x.desktop"],
+      "summary": "查看 CPU 与内存等硬件信息", "origin": "debian-main", "catalog_round": "27-release", "source_package": "cpu-x",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "ukui-system-monitor", "name": "麒麟系统监视器", "package_name": "ukui-system-monitor",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["工具"], "desktop_ids": ["ukui-system-monitor.desktop"],
+      "summary": "进程及资源使用情况查看", "origin": "debian-main", "catalog_round": "27-release", "source_package": "ukui-system-monitor",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "mate-system-monitor", "name": "MATE System Monitor", "package_name": "mate-system-monitor",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["工具"], "desktop_ids": ["mate-system-monitor.desktop"],
+      "summary": "进程和内存监视工具", "origin": "debian-main", "catalog_round": "27-release", "source_package": "mate-system-monitor",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "gwaterfall", "name": "GWaterfall", "package_name": "gwaterfall",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["工具"], "desktop_ids": ["gwaterfall.desktop"],
+      "summary": "预览字体在不同字号下的显示", "origin": "debian-main", "catalog_round": "27-release", "source_package": "gwaterfall",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "vmg", "name": "Virtual Magnifying Glass", "package_name": "vmg",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["工具"], "desktop_ids": ["vmg.desktop"],
+      "summary": "放大屏幕选定区域", "origin": "debian-main", "catalog_round": "27-release", "source_package": "vmg",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "gpsbabel-gui", "name": "GPSBabel", "package_name": "gpsbabel-gui",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["工具"], "desktop_ids": ["gpsbabel.desktop"],
+      "summary": "转换 GPS 路线和轨迹文件", "origin": "debian-main", "catalog_round": "27-release", "source_package": "gpsbabel",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "zbarcam-qt", "name": "ZBar Qt", "package_name": "zbarcam-qt",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["工具"], "desktop_ids": ["zbarcam-qt.desktop"],
+      "summary": "使用摄像头读取二维码及条码", "origin": "debian-main", "catalog_round": "27-release", "source_package": "zbar",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "brightnesspicker", "name": "BrightnessPicker", "package_name": "brightnesspicker",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["工具"], "desktop_ids": ["brightnesspicker.desktop"],
+      "summary": "调整 Xorg 显示亮度", "origin": "debian-main", "catalog_round": "27-release", "source_package": "brightnesspicker",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "projecteur", "name": "Projecteur", "package_name": "projecteur",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["工具"], "desktop_ids": ["projecteur.desktop"],
+      "summary": "虚拟演示激光指针", "origin": "debian-main", "catalog_round": "27-release", "source_package": "projecteur",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "qnetstatview", "name": "QNetStatView", "package_name": "qnetstatview",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["工具"], "desktop_ids": ["qnetstatview.desktop"],
+      "summary": "查看本机 TCP 和 UDP 连接状态", "origin": "debian-main", "catalog_round": "27-release", "source_package": "qnetstatview",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "deskflow", "name": "Deskflow", "package_name": "deskflow",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["工具"], "desktop_ids": ["org.deskflow.deskflow.desktop"],
+      "summary": "在明确授权的局域网设备间共享鼠标和键盘", "origin": "debian-main", "catalog_round": "27-release", "source_package": "deskflow",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "espeakedit", "name": "eSpeak Edit", "package_name": "espeakedit",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["教育"], "desktop_ids": ["espeakedit.desktop"],
+      "summary": "查看和编辑语音合成的词语发音", "origin": "debian-main", "catalog_round": "27-release", "source_package": "espeakedit",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "paje.app", "name": "Pajé", "package_name": "paje.app",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["开发"], "desktop_ids": ["paje.desktop"],
+      "summary": "可视化事件轨迹与甘特图", "origin": "debian-main", "catalog_round": "27-release", "source_package": "paje.app",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "gargoyle-free", "name": "Gargoyle", "package_name": "gargoyle-free",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["游戏"], "desktop_ids": ["io.github.garglk.Gargoyle.desktop"],
+      "summary": "阅读本地交互式小说游戏", "origin": "debian-main", "catalog_round": "27-release", "source_package": "gargoyle-free",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "qttools5-dev-tools", "name": "Qt Designer", "package_name": "qttools5-dev-tools",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["开发"], "desktop_ids": ["designer-qt5.desktop"],
+      "summary": "图形界面布局设计工具", "origin": "debian-main", "catalog_round": "27-release", "source_package": "qttools-opensource-src",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "bomberclone", "name": "BomberClone", "package_name": "bomberclone",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["游戏"], "desktop_ids": ["bomberclone.desktop"],
+      "summary": "桌面炸弹迷宫游戏", "origin": "debian-main", "catalog_round": "27-release", "source_package": "bomberclone",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "mancala", "name": "Mancala", "package_name": "mancala",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["游戏"], "desktop_ids": ["mancala.desktop"],
+      "summary": "播棋棋盘游戏", "origin": "debian-main", "catalog_round": "27-release", "source_package": "mancala",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "imview", "name": "ImView", "package_name": "imview",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["设计"], "desktop_ids": ["imview.desktop"],
+      "summary": "查看和分析图像颜色及像素", "origin": "debian-main", "catalog_round": "27-release", "source_package": "imview",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "gkrellm", "name": "GKrellM", "package_name": "gkrellm",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["工具"], "desktop_ids": ["gkrellm.desktop"],
+      "summary": "本地系统资源图形监视器", "origin": "debian-main", "catalog_round": "27-release", "source_package": "gkrellm",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "xtrkcad", "name": "XTrackCAD", "package_name": "xtrkcad",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["设计"], "desktop_ids": ["xtrkcad.desktop"],
+      "summary": "绘制轨道布局设计图", "origin": "debian-main", "catalog_round": "27-release", "source_package": "xtrkcad",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "deepin-log-viewer", "name": "深度日志查看器", "package_name": "deepin-log-viewer",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["工具"], "desktop_ids": ["deepin-log-viewer.desktop"],
+      "summary": "查阅系统和应用诊断日志", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 2, "source_package": "deepin-log-viewer",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "deepin-picker", "name": "深度取色器", "package_name": "deepin-picker",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["设计"], "desktop_ids": ["deepin-picker.desktop"],
+      "summary": "拾取屏幕颜色供图像和界面设计使用", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 2, "source_package": "deepin-picker",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "yasw", "name": "Yet Another Scan Wizard", "package_name": "yasw",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["办公"], "desktop_ids": ["yasw.desktop"],
+      "summary": "批量整理和校正扫描文档图片", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 2, "source_package": "yasw",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "kdrill", "name": "KDrill 日语汉字练习", "package_name": "kdrill",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["教育"], "desktop_ids": ["kdrill.desktop"],
+      "summary": "日语汉字字典和学习练习", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 2, "source_package": "kdrill",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "zutty", "name": "Zutty 终端", "package_name": "zutty",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["开发"], "desktop_ids": ["zutty.desktop"],
+      "summary": "轻量 GPU 加速 X11 终端", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 2, "source_package": "zutty",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "xvkbd", "name": "xvkbd 屏幕键盘", "package_name": "xvkbd",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["工具"], "desktop_ids": ["xvkbd.desktop"],
+      "summary": "使用鼠标输入的 X11 辅助键盘", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 2, "source_package": "xvkbd",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "keditbookmarks", "name": "KDE 书签编辑器", "package_name": "keditbookmarks",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["办公"], "desktop_ids": ["org.kde.keditbookmarks.desktop"],
+      "summary": "查看整理和编辑 XBEL 书签文档", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 2, "source_package": "keditbookmarks",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "dlt-viewer", "name": "DLT Viewer", "package_name": "dlt-viewer",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["开发"], "desktop_ids": ["org.genivi.DLTViewer.desktop"],
+      "summary": "查看分析车载及嵌入式设备日志", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 2, "source_package": "dlt-viewer",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "faustworks", "name": "FaustWorks", "package_name": "faustworks",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["开发"], "desktop_ids": ["faustworks.desktop"],
+      "summary": "Faust 音频信号处理语言集成开发环境", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 2, "source_package": "faustworks",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "iannix", "name": "IanniX", "package_name": "iannix",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["设计"], "desktop_ids": ["iannix.desktop"],
+      "summary": "用于数字艺术的交互图形序列编辑器", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 2, "source_package": "iannix",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "stterm", "name": "st 终端", "package_name": "stterm",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["开发"], "desktop_ids": ["st.desktop"],
+      "summary": "简洁轻量的 X11 终端模拟器", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 2, "source_package": "stterm",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "imv", "name": "imv 图片查看器", "package_name": "imv",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["设计"], "desktop_ids": ["imv.desktop"],
+      "summary": "X11 和 Wayland 下查看本地图片", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 2, "source_package": "imv",
+      "launch_mode": "open-file", "file_mime_types": ["image/png", "image/jpeg", "image/gif"],
+      "installation_note": "通过图片选择器打开本地 PNG、JPEG 或 GIF 文件。",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "autorenamer", "name": "AutoRenamer 批量重命名", "package_name": "autorenamer",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["工具"], "desktop_ids": ["autorenamer.desktop"],
+      "summary": "按指定顺序整理文件名称", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 3, "source_package": "autorenamer",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "darnwdl", "name": "DarnWDl 文档查看器", "package_name": "darnwdl",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["办公"], "desktop_ids": ["darnwdl.desktop"],
+      "summary": "查看已有 WDL 文档文件", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 3, "source_package": "darnwdl",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "loook", "name": "Loook 文档搜索", "package_name": "loook",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["办公"], "desktop_ids": ["loook.desktop"],
+      "summary": "搜索 ODF 和 OOXML 文档的内容", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 3, "source_package": "loook",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "nvpy", "name": "nvPY 笔记", "package_name": "nvpy",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["办公"], "desktop_ids": ["nvpy.desktop"],
+      "summary": "本地笔记整理与可选 Simplenote 同步", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 3, "source_package": "nvpy",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "puddletag", "name": "Puddletag 标签编辑器", "package_name": "puddletag",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["影音"], "desktop_ids": ["puddletag.desktop"],
+      "summary": "编辑本地音频标签和文件信息", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 3, "source_package": "puddletag",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "qreator", "name": "Qreator 二维码工具", "package_name": "qreator",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["工具"], "desktop_ids": ["qreator.desktop"],
+      "summary": "生成本地二维码", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 3, "source_package": "qreator",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "pyzo", "name": "Pyzo", "package_name": "pyzo",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["开发"], "desktop_ids": ["pyzo.desktop"],
+      "summary": "科学 Python 的交互式编辑和计算工具", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 3, "source_package": "pyzo",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "idle-python3.13", "name": "Python IDLE", "package_name": "idle-python3.13",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["开发"], "desktop_ids": ["idle-python3.13.desktop"],
+      "summary": "Python 图形编程和交互学习环境", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 3, "source_package": "python3.13",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "jedit", "name": "jEdit", "package_name": "jedit",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["开发"], "desktop_ids": ["jedit.desktop"],
+      "summary": "支持插件的代码编辑器", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 3, "source_package": "jedit",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "guake", "name": "Guake 终端", "package_name": "guake",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["开发"], "desktop_ids": ["guake.desktop"],
+      "summary": "使用快捷键展开的图形终端", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 3, "source_package": "guake",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "jaxe", "name": "Jaxe", "package_name": "jaxe",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["开发"], "desktop_ids": ["jaxe.desktop"],
+      "summary": "图形 XML 文档编辑器", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 3, "source_package": "jaxe",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "jxplorer", "name": "JXplorer", "package_name": "jxplorer",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["开发"], "desktop_ids": ["jxplorer.desktop"],
+      "summary": "LDAP 目录的图形浏览与管理", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 3, "source_package": "jxplorer",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "secpanel", "name": "SecPanel", "package_name": "secpanel",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["开发"], "desktop_ids": ["secpanel.desktop"],
+      "summary": "SSH 和 SCP 的图形连接管理", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 3, "source_package": "secpanel",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "seascope", "name": "SeaScope", "package_name": "seascope",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["开发"], "desktop_ids": ["seascope.desktop"],
+      "summary": "查看和搜索源代码的符号关系", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 3, "source_package": "seascope",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "wxglade", "name": "wxGlade", "package_name": "wxglade",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["开发"], "desktop_ids": ["wxGlade.desktop"],
+      "summary": "图形绘制 wxPython 用户界面", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 3, "source_package": "wxglade",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "xdot", "name": "xdot", "package_name": "xdot",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["开发"], "desktop_ids": ["xdot.desktop"],
+      "summary": "交互查看 Graphviz 关系图", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 3, "source_package": "xdot",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "openmcdf", "name": "Structured Storage Explorer", "package_name": "openmcdf",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["工具"], "desktop_ids": ["structuredstorageexplorer.desktop"],
+      "summary": "查看复合文档的结构和数据", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 3, "source_package": "openmcdf",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "bkchem", "name": "BKChem", "package_name": "bkchem",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["教育"], "desktop_ids": ["bkchem.desktop"],
+      "summary": "绘制化学分子结构图", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 3, "source_package": "bkchem",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "plm", "name": "PLM 编程练习", "package_name": "plm",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["教育"], "desktop_ids": ["plm.desktop"],
+      "summary": "通过交互练习学习多种编程语言", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 3, "source_package": "plm",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "weka", "name": "Weka", "package_name": "weka",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["教育"], "desktop_ids": ["weka.desktop"],
+      "summary": "数据挖掘与机器学习实验工具", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 3, "source_package": "weka",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "fastqc", "name": "FastQC", "package_name": "fastqc",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["教育"], "desktop_ids": ["fastqc.desktop"],
+      "summary": "高通量测序数据的质量检查", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 3, "source_package": "fastqc",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "pymol", "name": "PyMOL", "package_name": "pymol",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["教育"], "desktop_ids": ["pymol.desktop"],
+      "summary": "分子结构建模与可视化", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 3, "source_package": "pymol",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "vitables", "name": "ViTables", "package_name": "vitables",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["教育"], "desktop_ids": ["vitables.desktop"],
+      "summary": "查看 HDF5 科学数据表", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 3, "source_package": "vitables",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "apt-offline-gui", "name": "APT Offline 桌面工具", "package_name": "apt-offline-gui",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["工具"], "desktop_ids": ["apt-offline-gui.desktop"],
+      "summary": "为离线电脑准备 Debian 软件包和索引更新", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 3, "source_package": "apt-offline",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "arandr", "name": "ARandR", "package_name": "arandr",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["工具"], "desktop_ids": ["arandr.desktop"],
+      "summary": "图形调整 X11 显示器布局", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 3, "source_package": "arandr",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "magnus", "name": "Magnus 屏幕放大器", "package_name": "magnus",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["工具"], "desktop_ids": ["magnus.desktop"],
+      "summary": "放大屏幕选定区域以辅助阅读", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 3, "source_package": "magnus",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "hplip-gui", "name": "HP Linux 打印管理工具", "package_name": "hplip-gui",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["工具"], "desktop_ids": ["hplip.desktop"],
+      "summary": "管理 HP 打印机和扫描仪；设备功能需实际硬件", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 3, "source_package": "hplip",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "biglybt", "name": "BiglyBT", "package_name": "biglybt",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["工具"], "desktop_ids": ["biglybt.desktop"],
+      "summary": "图形管理合法的 BitTorrent 下载任务", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 3, "source_package": "biglybt",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "linux-show-player", "name": "Linux Show Player", "package_name": "linux-show-player",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["影音"], "desktop_ids": ["linux-show-player.desktop"],
+      "summary": "为演出管理本地音频播放提示", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 3, "source_package": "linux-show-player",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "wavesurfer", "name": "WaveSurfer", "package_name": "wavesurfer",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["影音"], "desktop_ids": ["net.sourceforge.wavesurfer.desktop"],
+      "summary": "查看分析本地音频波形", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 3, "source_package": "wavesurfer",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "songwrite", "name": "Songwrite", "package_name": "songwrite",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["设计"], "desktop_ids": ["songwrite3.desktop"],
+      "summary": "编辑和学习用户自有的吉他谱和乐谱", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 3, "source_package": "songwrite",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "mapivi", "name": "Mapivi", "package_name": "mapivi",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["设计"], "desktop_ids": ["mapivi.desktop"],
+      "summary": "浏览照片和整理 IPTC 元数据", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 3, "source_package": "mapivi",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "javamorph", "name": "JavaMorph", "package_name": "javamorph",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["设计"], "desktop_ids": ["javamorph.desktop"],
+      "summary": "创建图像变形序列", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 3, "source_package": "javamorph",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "pysatellites", "name": "PySatellites", "package_name": "pysatellites",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["教育"], "desktop_ids": ["pysatellites.desktop"],
+      "summary": "卫星发射与轨道模拟学习", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 3, "source_package": "pysatellites",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "pycode-browser", "name": "PyCode Browser", "package_name": "pycode-browser",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["教育"], "desktop_ids": ["pycode-browser.desktop"],
+      "summary": "浏览交互 Python 示例进行学习", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 3, "source_package": "pycode-browser",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "tryton-client", "name": "Tryton 客户端", "package_name": "tryton-client",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["办公"], "desktop_ids": ["tryton-client.desktop"],
+      "summary": "企业业务管理平台桌面客户端", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 3, "source_package": "tryton-client",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "tkabber", "name": "Tkabber", "package_name": "tkabber",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["社交"], "desktop_ids": ["tkabber.desktop"],
+      "summary": "XMPP 即时通讯桌面客户端", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 3, "source_package": "tkabber",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "etm", "name": "ETM 日程工具", "package_name": "etm",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["办公"], "desktop_ids": ["etm.desktop"],
+      "summary": "用结构化文本管理日程和待办事项", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 3, "source_package": "etm",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
     }
   ]
 }

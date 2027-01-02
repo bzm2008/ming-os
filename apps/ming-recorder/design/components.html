@@ -1,0 +1,20 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>铭录工作台设计组件</title>
+<link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="preview.css">
+</head><body><main>
+<header><p class="brand">MING OS / 本地工作台</p><h1>铭录工作台</h1><p>截图、录屏和轻量剪辑都在这里。</p></header>
+<p class="design-only">设计组件示意：控件不连接截取设备。</p>
+<nav aria-label="工作区"><span class="selected">截取屏幕</span><span>时间线剪辑</span></nav>
+<section aria-labelledby="mode"><h2 id="mode">01　选择截取方式</h2>
+<div class="seg"><span class="selected">录屏</span><span>截图</span></div>
+<p class="input"><strong>画质</strong>　标准（最高 1080p / 30 帧）<br>可选：省资源（最高 720p / 15 帧）</p>
+<p class="input"><strong>声音</strong>　不录声音（默认）</p>
+<p>可在系统窗口选择显示器或窗口。声音仅在你选择后录制；文件只保存到本机。</p>
+<p class="input">X11 备用截取（录屏为整个桌面）：本次未允许</p></section>
+<section aria-labelledby="result"><h2 id="result">02　取景与结果 <span>就绪</span> <time>00:00</time></h2>
+<ul aria-label="控制外观"><li class="primary">开始录屏</li><li>暂停</li><li>停止并保存</li><li>打开已保存文件</li></ul>
+<p class="viewfinder">这里会显示截图或录屏预览</p>
+</section><footer>等待操作。应用启动时不会捕获屏幕或声音。</footer>
+</main></body></html>

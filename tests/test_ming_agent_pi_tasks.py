@@ -1,3 +1,4 @@
+import json
 import sqlite3
 
 from test_ming_agent_pi_config import node
@@ -58,6 +59,43 @@ def test_task_store_and_extension_lifecycle(tmp_path):
         assert tool == "read"
         assert "hide-me" not in args
         assert "done" in result
+
+
+def test_search_retry_preserves_failed_attempt_without_failing_recovered_turn(tmp_path):
+    node("""
+        import assert from 'node:assert/strict';
+        import tasks from './.pi/extensions/ming-tasks.ts';
+        process.env.MING_AGENT_STATE_DIR = process.argv[1];
+        process.env.MING_AGENT_DESKTOP_SESSION = 'search-test';
+        const handlers = new Map(), failures = [];
+        tasks({on: (name, callback) => handlers.set(name, callback), registerTool() {},
+          events: {emit: name => failures.push(name)}});
+        const call = (name, event = {}) => handlers.get(name)(event, {});
+        function begin(id, topic = 'news', toolName = 'search_web') {
+          const event = {toolName, toolCallId: id, input: {topic, query: id}};
+          call('tool_call', event);
+          return (isError, results = []) => call('tool_result', {...event, isError, content: [], details: {results}});
+        }
+        for (const scenario of ['retry', 'parallel', 'empty', 'other-topic', 'other-tool', 'model-error']) {
+          failures.length = 0;
+          call('agent_start');
+          const first = begin('first');
+          const parallel = scenario === 'parallel' && begin('parallel');
+          first(true);
+          if (scenario === 'other-tool') begin('write', 'news', 'create_pdf')(true);
+          const finish = parallel || begin('new query', scenario === 'other-topic' ? 'finance' : 'news');
+          finish(false, scenario === 'empty' ? [] : [{title: 'Found'}]);
+          const stopReason = scenario === 'model-error' ? 'error' : 'stop';
+          call('agent_end', {messages: [{role: 'assistant', stopReason}]});
+          call('agent_settled');
+          assert.deepEqual(failures, scenario === 'retry' ? [] : ['ming:run-failed'], scenario);
+        }
+        call('session_shutdown');
+    """, tmp_path)
+    with sqlite3.connect(tmp_path / 'tasks.sqlite3') as connection:
+        assert connection.execute('SELECT status FROM runs ORDER BY rowid LIMIT 1').fetchone() == ('completed',)
+        attempts = connection.execute('SELECT result FROM activities ORDER BY activity_id LIMIT 2').fetchall()
+        assert [json.loads(row[0])['isError'] for row in attempts] == [True, False]
 
 
 def test_activity_trigger_migration_is_idempotent(tmp_path):

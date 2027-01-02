@@ -1,0 +1,112 @@
+{
+  "note-gen": {
+    "run": 52564755568,
+    "report_sha256": "3a24c2380a04be71ffead7d16fc1eacced81a90fe2ef4663a0e6b7174f08c648",
+    "desktop": "NoteGen.desktop",
+    "desktop_sha256": "c43da95f5f7df09ceee43af005ea26f2cfeae0e01adda5f87ff99fff7ab2fb9f",
+    "command_sha256": "babb159dfb6f3f36e5b9a3fc3861ece65ef9236e882fa0efe5a3619636bbb0ee",
+    "program": "/usr/bin/note-gen",
+    "package": "note-gen",
+    "version": "0.43.0",
+    "declared_bytes": 53654528,
+    "dependencies": "libappindicator3-1, libwebkit2gtk-4.1-0, libgtk-3-0",
+    "control_sha256": "2db64dbd74adb47c3f9107a1dfd3f908b7627d7341c322daa257f92c218b56fc",
+    "program_sha256": "9d000213d7767121bc29a9c9e81326ca04954a3a9fc8dfa735a882a4420269bb",
+    "staging_scope": "isolated-candidate",
+    "manual_checks": [
+      "ancestor ownership after installation",
+      "dependencies",
+      "window",
+      "update",
+      "remove"
+    ]
+  },
+  "inknote": {
+    "run": 52564755568,
+    "report_sha256": "687120253619be43263dd3f974ddeaf6ca9b5fc7c069f037fcb3ea51a738f915",
+    "desktop": "InkNote.desktop",
+    "desktop_sha256": "4c62df991cc2856cc0b86f8f8f3806a81ef1d9bf2854d49b03403c5e8dc9289f",
+    "command_sha256": "5cdb9a339192d57f97f9f66d9fddbc9064d28e80f1d53815dbd0e0ef0cb6f21b",
+    "program": "/usr/bin/inknote",
+    "package": "ink-note",
+    "version": "0.2.23",
+    "declared_bytes": 30012416,
+    "dependencies": "libwebkit2gtk-4.1-0, libgtk-3-0",
+    "control_sha256": "1391631c1da1bf01a481d899bcd6cf71ebb0c68d6466e45cf60549ac87aeaf50",
+    "program_sha256": "4f5a10f52fc346deef680e5a0df53bfe0600eb0d08f08e8ae94cdb27296ea11e",
+    "staging_scope": "isolated-candidate",
+    "manual_checks": [
+      "ancestor ownership after installation",
+      "dependencies",
+      "window",
+      "update",
+      "remove"
+    ]
+  },
+  "noteboard": {
+    "run": 52565113117,
+    "report_sha256": "8f234242ee6f60648e7c1e9bf67aa6515f0135d294627f4748c5ac4a9baad887",
+    "desktop": "NoteBoard.desktop",
+    "desktop_sha256": "fc3e760aa0344e80ccca08d9c00b593cc233ad7400800fcad4d37f8d35080d7e",
+    "command_sha256": "4599d4b9331c2ecae6156280c93cb17c693d8063a756164b33aaf6f3e25d75a8",
+    "program": "/usr/bin/noteboard",
+    "package": "note-board",
+    "version": "0.9.19",
+    "declared_bytes": 41377792,
+    "dependencies": "libayatana-appindicator3-1, libwebkit2gtk-4.1-0, libgtk-3-0",
+    "control_sha256": "cd7489c6e52bc37faae268d4e7c6cc3560fee7f28332df71e37ade88b78afd8a",
+    "program_sha256": "b17fc2c39a0a18fe65eab294a7cd74a080a15899baace1e919f2ee364ea64bae",
+    "staging_scope": "isolated-candidate",
+    "manual_checks": [
+      "ancestor ownership after installation",
+      "dependencies",
+      "window",
+      "update",
+      "remove"
+    ]
+  },
+  "handy": {
+    "run": 52565618790,
+    "report_sha256": "47455039ffed32f847cd34468fd3de3cc026c3a36c9183008abde8c938881dbc",
+    "desktop": "Handy.desktop",
+    "desktop_sha256": "d4fbb8d980259ba4c793d45bed568343b411efedbe34708ff4e9741e52c5b73d",
+    "command_sha256": "97858c3f5e63db2c1eef3daa2c7c4f0aaaf2e51f61e0a08d8f312dc037649434",
+    "program": "/usr/bin/handy",
+    "package": "handy",
+    "version": "0.10.3",
+    "declared_bytes": 92101632,
+    "dependencies": "libgtk-layer-shell0, libssl3t64 | libssl3, libappindicator3-1, libwebkit2gtk-4.1-0, libgtk-3-0",
+    "control_sha256": "1fbdc40c3aabd11cb0286f251f87899d95f107046e9c043aaebb0a06103f1699",
+    "program_sha256": "5366557b1029bf5ddb4ba635f0b1678f7b6341bcfc9a5774d958533574390a06",
+    "staging_scope": "isolated-candidate",
+    "manual_checks": [
+      "ancestor ownership after installation",
+      "dependencies",
+      "window",
+      "update",
+      "remove"
+    ]
+  },
+  "vibe": {
+    "run": 52565618790,
+    "report_sha256": "bba58a8707e2d710267223e81f832e980b2e3206b386b71395a982970cfc338b",
+    "desktop": "vibe.desktop",
+    "desktop_sha256": "00adc48d10e6d3b28a5ecac0b47ad96a18b7761fcdd90d21427e0354be15b39c",
+    "command_sha256": "8368ec5f1a153787469953cac4a39bce1c1e9273175a0a39db0810d0c7d0273d",
+    "program": "/usr/bin/vibe",
+    "package": "vibe",
+    "version": "3.4.0",
+    "declared_bytes": 105029632,
+    "dependencies": "ffmpeg, libxdo-dev, libayatana-appindicator3-1, libwebkit2gtk-4.1-0, libgtk-3-0",
+    "control_sha256": "471e5c3dbdb7233b5297f595bfd49a760774fe0db4e2b05325cd247418fafe08",
+    "program_sha256": "3793f4379697acdf86e8c9413d07f65bac2dc600561f23fdec13b86b3074ea35",
+    "staging_scope": "isolated-candidate",
+    "manual_checks": [
+      "ancestor ownership after installation",
+      "dependencies",
+      "window",
+      "update",
+      "remove"
+    ]
+  }
+}

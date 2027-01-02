@@ -1,0 +1,47 @@
+/* Ming Mint tokens shared with the OpenDesign utilities review prototype. */
+@define-color calc_ink #18382f;
+@define-color calc_accent #17664f;
+@define-color calc_sage #e8f2ec;
+@define-color calc_muted #4b6259;
+@define-color calc_line #b9cabf;
+
+.calc-shell {
+  padding: 16px;
+  color: @calc_ink;
+  background: @calc_sage;
+}
+.calc-overline { color: @calc_accent; font-size: 11px; font-weight: 800; letter-spacing: 1px; }
+.calc-title { font-size: 26px; font-weight: 800; }
+.calc-display {
+  background: white;
+  border: 1px solid @calc_line;
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+.calc-secondary, .calc-feedback { color: @calc_muted; }
+.calc-error { color: #891e38; font-weight: 700; }
+.calc-expression {
+  font-size: 26px;
+  font-family: monospace;
+  font-weight: 700;
+  background: #f4f8f5;
+  border-radius: 8px;
+  color: @calc_ink;
+  box-shadow: none;
+}
+.calc-key, .calc-primary {
+  min-height: 28px;
+  border-radius: 8px;
+  font-size: 16px;
+  font-weight: 700;
+  color: @calc_ink;
+  background: #ffffff;
+  border-color: @calc_line;
+}
+.calc-key:hover { background: #f4f8f5; }
+.calc-key.calc-op { color: @calc_accent; background: #d8e9df; }
+.calc-primary { color: white; background: @calc_accent; border-color: @calc_accent; }
+.calc-primary:hover { background: #124e3d; }
+.calc-shell button:focus-visible, .calc-expression:focus-visible {
+  outline: 2px solid @calc_accent;
+}

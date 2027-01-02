@@ -1,0 +1,34 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+if [[ $# == 1 && $1 == guest ]]; then
+    [[ -f /.dockerenv && $EUID != 0 && $(id -un) == mingflow && $(ls /sys/class/net) == lo && -O /proof ]]
+    [[ -z ${DISPLAY:-}${DBUS_SESSION_BUS_ADDRESS:-}${WAYLAND_DISPLAY:-} ]]
+    root=$(mktemp -d /tmp/ming-workflow.XXXXXXXX)
+    trap 'rm -rf -- "$root"' EXIT
+    export HOME="$root" XDG_RUNTIME_DIR="$root/run" TMPDIR="$root/tmp"
+    mkdir -m700 "$TMPDIR" "$XDG_RUNTIME_DIR"
+    export LANG=C.UTF-8 PATH=/usr/bin:/bin PYTHONDONTWRITEBYTECODE=1
+    node --test tools/qa/workflow27/flow.test.mjs | tee /proof/node.log
+    python3 -B -m pytest -p no:cacheprovider -q tools/qa/workflow27/test_workflow.py | tee /proof/pytest.log
+    timeout -k 8s 140s dbus-run-session -- python3 -IB tools/qa/workflow27/probe.py | tee /proof/probe.log
+    exit
+fi
+[[ $# == 0 && ${GITHUB_ACTIONS:-} == true && -d ${RUNNER_TEMP:?} && $EUID -ne 0 && -f tools/qa/workflow27/Dockerfile ]]
+out="$RUNNER_TEMP/workflow27"
+install -d -m700 "$out"
+name="ming-flow-${GITHUB_RUN_ID:?}-${GITHUB_RUN_ATTEMPT:?}"
+cleanup() {
+    docker rm -f "$name" >/dev/null 2>&1 || true
+    docker image rm "$name" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+timeout -k 15s 420s docker build -t "$name" --build-arg QA_UID="$(id -u)" - < tools/qa/workflow27/Dockerfile
+mounts=()
+for part in tools/qa/workflow27 apps/ming-browser apps/ming-agent/lib apps/ming-agent/app-editor/launch.mjs \
+    apps/ming-agent/app-editor/preview-protocol.mjs apps/papyrus/workbench system/ming-sentinel/ming-sentinel; do
+    mounts+=(-v "$PWD/$part:/repo/$part:ro")
+done
+timeout -k 10s 240s docker run --init --rm --name "$name" --network=none --cap-drop=ALL \
+    --security-opt=no-new-privileges --pids-limit=384 --cpus=2 --memory=2048m --memory-swap=2048m \
+    "${mounts[@]}" -v "$out:/proof:rw" "$name" 2>&1 | tee "$out/container.log"

@@ -1,0 +1,119 @@
+#!/usr/bin/python3 -IB
+"""Install and re-audit the optional local fingerprint path on disposable ISO roots only."""
+from pathlib import Path
+import argparse
+import re
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[2]
+SELECTOR = "/usr/lib/ming-os/pam_ming_fingerprint.so"
+WORKER = "/usr/libexec/ming-fingerprint-auth"
+UI = "/usr/local/bin/ming_fingerprint27.py"
+SERVICE = "auth requisite pam_fprintd.so max-tries=1 timeout=10\naccount include common-account\n"
+# Each LightDM auth line before and after this block keeps its original
+# position. "sufficient" exits only the enclosed substack. Do not skip a
+# numeric number of rules inside common-auth or bypass subsequent policy.
+# Missing/unknown modules and failed scans must take the password path.
+BLOCK = "auth substack ming-lightdm-method\n"
+METHOD = "auth sufficient " + SELECTOR + "\nauth include common-auth\n"
+RULES = """// Enroll/delete only with fresh local authentication. No cached grants.
+polkit.addRule(function(action, subject) {
+    if (action.id !== "net.reactivated.fprint.device.enroll" &&
+        action.id !== "net.reactivated.fprint.device.setusername")
+        return;
+    if (subject.user === "root")
+        return;
+    if (action.id === "net.reactivated.fprint.device.setusername" ||
+        !subject.local || !subject.active || subject.seat !== "seat0")
+        return polkit.Result.NO;
+    return polkit.Result.AUTH_SELF;
+});
+"""
+RULEFILE = "/etc/polkit-1/rules.d/00-ming-fingerprint.rules"
+CONF = "/etc/pam.d/ming-fingerprint"
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def patch_lightdm(text):
+    if BLOCK in text:
+        require(text.count(BLOCK) == 1, "duplicate fingerprint routing")
+        original = text.replace(BLOCK, "@include common-auth\n")
+        require(patch_lightdm(original) == text, "unexpected LightDM configuration")
+        return text
+    require(SELECTOR not in text and "pam_fprintd" not in text and "ming-lightdm-method" not in text,
+            "unexpected existing fingerprint stack")
+    regex = r"(?m)^[ \t]*@include[ \t]+common-auth[ \t]*\n"
+    require(len(re.findall(regex, text)) == 1 and len(re.findall(
+        r"(?m)^\s*@include[ \t]+common-account\s*$", text)) == 1,
+        "unexpected LightDM PAM includes")
+    # Reject a nonstandard stack with jumps into the common-auth include.
+    before = re.split(regex, text)[0]
+    require(not re.search(r"(?m)^\s*auth\s+\[.*?=\d+", before),
+            "unsupported LightDM PAM jumps")
+    return re.sub(regex, BLOCK, text)
+
+
+def check_global(pam):
+    common = list(pam.glob("common-*"))
+    require((pam/"common-auth").is_file() and (pam/"common-account").is_file(),
+            "missing system PAM configuration")
+    for p in [*common, pam/"ming-lock", pam/"lightdm-autologin", pam/"sudo", pam/"polkit-1"]:
+        if p.is_file():
+            text = p.read_text()
+            require(not any(s in text for s in ("pam_fprintd", SELECTOR, "ming-fingerprint", "ming-lightdm-method")),
+                    "fingerprint outside private authentication scope: " + p.name)
+
+
+def install(root, apply):
+    pam = root/"etc/pam.d"
+    check_global(pam)
+    require(list(root.glob("usr/lib/*/security/pam_fprintd.so")), "missing Debian pam_fprintd")
+    require((root/"usr/bin/fprintd-enroll").is_file(), "missing fprintd")
+    config = pam/"lightdm"
+    updated = patch_lightdm(config.read_text())
+    data = {"/etc/pam.d/ming-lightdm-method": METHOD, CONF: SERVICE, RULEFILE: RULES, UI: (ROOT/"assets/ming_fingerprint27.py").read_text()}
+    if apply:
+        for name, text in data.items():
+            path = root/name[1:]
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+            path.chmod(0o644)
+        for name in (WORKER, SELECTOR):
+            path = root/name[1:]
+            path.parent.mkdir(parents=True, exist_ok=True)
+            build = ["cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-O2", "-fstack-protector-strong",
+                     "-D_FORTIFY_SOURCE=2", "-Wl,-z,now,-z,relro"]
+            build += (["-fPIC", "-shared", "-DMING_GREETER_MODULE"] if name == SELECTOR
+                      else ["-fPIE", "-pie"])
+            subprocess.run([*build, str(ROOT/"desktop/lock/src/fingerprint.c"), "-o", str(path),
+                            "-lpam", "-lsystemd"], check=True)
+            path.chmod(0o755)
+        config.write_text(updated)
+    require(config.read_text() == updated, "LightDM selector absent")
+    for name in (WORKER, SELECTOR, *data):
+        path = root/name[1:]
+        st = path.lstat()
+        require(path.is_file() and not path.is_symlink() and st.st_uid == 0
+                and not st.st_mode & 0o6022, "unsafe fingerprint component " + name)
+        if name in data:
+            require(path.read_text() == data[name], "unexpected fingerprint component " + name)
+        else:
+            require(path.read_bytes().startswith(b"\x7fELF") and st.st_mode & 0o100,
+                    "missing fingerprint executable " + name)
+    check_global(pam)
+    print("Fingerprint PAM routing verified. Sensor and authentication not tested.")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("action", choices=("apply", "check"))
+    parser.add_argument("root", type=Path)
+    args = parser.parse_args()
+    require(args.root == Path("/target" if args.action == "apply" else "/package-check")
+            and args.root.resolve(strict=True) == args.root and Path("/.dockerenv").is_file(),
+            "image root only")
+    install(args.root, args.action == "apply")

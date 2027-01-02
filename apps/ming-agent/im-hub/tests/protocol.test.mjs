@@ -46,3 +46,10 @@ test('conversation namespaces are stable per user and isolated across users', ()
   assert.notEqual(conversationName('user_1', 'main'), conversationName('user_2', 'main'));
   assert.notEqual(conversationName('user_1', 'main'), conversationName('user_1', 'other'));
 });
+
+test('reject inconsistent model settings and invalid delegation budgets', () => {
+  const message = {type: 'msg', kind: 'text', client_msg_id: 'model', body: 'test', model_id: 'auto'};
+  for (const model_policy of [{main: {model: 'paid'}}, {child: {effort: 'max'}}, {grandchild: null}, {unknown: {}}]) {
+    assert.throws(() => validateMessage({...message, model_policy}), /invalid_message/);
+  }
+});

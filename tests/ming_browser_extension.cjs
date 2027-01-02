@@ -12,6 +12,8 @@ const screenshotWindows = [];
 let tabId = 17;
 let authorized = true;
 let replaceDuringCapture = false;
+let hangPageScripts = false;
+let finishPageScript;
 let nativeAnswer = {ok: true, answer: "总结"};
 let onNativeRequest;
 let page;
@@ -107,6 +109,7 @@ async function setupBackground(timers = {setTimeout, clearTimeout}) {
       executeScript: async (id, {code, file, frameId}) => {
         assert.equal(id, tabId);
         assert.equal(frameId, 0);
+        if (hangPageScripts) return new Promise(resolve => { finishPageScript = resolve; });
         if (!authorized) throw Error("activeTab required");
         return [vm.runInContext(file ? readFileSync(join(extension, file), "utf8") : code, page)];
       },
@@ -144,7 +147,45 @@ async function setupBackground(timers = {setTimeout, clearTimeout}) {
   return {ask, askPort, send, navigator, canvas};
 }
 
+async function testPageScriptTimeout() {
+  let timeout;
+  let deadlines = 0;
+  const timers = {
+    setTimeout(callback, delay) {
+      assert.equal(delay, 12000);
+      deadlines++;
+      timeout = callback;
+      return 1;
+    },
+    clearTimeout(id) {
+      if (id === 1) timeout = undefined;
+    }
+  };
+  const {ask, askPort} = await setupBackground(timers);
+  hangPageScripts = true;
+  const {port, posted} = askPort();
+  const processing = port.onMessage.emit(ask);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(typeof timeout, "function");
+  timeout();
+  await processing;
+  hangPageScripts = false;
+  assert.equal(posted.at(-1).result.error, "timeout");
+  assert.equal(requests.length, 0, "a timed-out page read must not reach the model");
+  assert.equal(timeout, undefined, "the page deadline must be cleared");
+  finishPageScript([{}]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(requests.length, 0, "a late page reply must not restart the timed-out request");
+
+  // Page edits must wait for executeScript to settle, since it cannot be cancelled.
+  const beforeEdit = deadlines;
+  const editing = listener({type: "fill", windowId: 2, tabId, id: "test", index: 0, value: "text"}, {url: sidebar});
+  await editing;
+  assert.equal(deadlines, beforeEdit, "writes must not acquire a read deadline");
+}
+
 async function run() {
+  await testPageScriptTimeout();
   const {ask, askPort, send, navigator, canvas} = await setupBackground();
   const foreignPort = {name: "ming-ai-chat", sender: {url: "https://example.com/"}, onMessage: eventSlot()};
   connect(foreignPort);
@@ -418,7 +459,12 @@ async function testStagesAndCancel() {
 async function testErrorCopy() {
   const {elements, sidebarRequests, errors, submit} = await setupSidebar();
   const copy = {offline: "网络好像断了，检查一下再试", timeout: "等太久了，重试一下",
-    auth: "AI 服务没登录或密钥失效，需要重新配置", quota: "这个月的额度用完了",
+    auth: "请先在设置中登录 Ming 账户。", quota: "当前额度或请求频率已达到上限。",
+    chat_unavailable: "站点暂未提供桌面聊天。没有切换至其他收费接口。",
+    billing_blocked: "当前没有可用套餐或免费资格。未使用按量余额。",
+    denied: "请在 Ming 账户检查若蘅的云服务权限。",
+    conflict: "资格已变化或此请求已处理。请核对用量，系统没有重发。",
+    text_only: "桌面聊天仅支持纯文字，请取消附加截图。",
     server: "AI 服务暂时出问题，稍后再试", bad_request: "这次请求发错了，换个说法试试"};
   const cases = ["service_unavailable", "page_unreadable", ...Object.keys(copy), "raw-traceback"];
   for (const [index, code] of cases.entries()) {
@@ -437,6 +483,7 @@ async function testErrorCopy() {
 async function testSequence(scenario) {
   let scheduled;
   const {ask, askPort} = await setupBackground({setTimeout(callback, delay) {
+    if (delay === 12000) return callback;
     assert.equal(delay, 5000);
     scheduled = callback;
     return callback;

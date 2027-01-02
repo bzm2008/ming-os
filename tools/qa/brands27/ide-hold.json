@@ -1,0 +1,45 @@
+{
+  "inspection_run": 52536611558,
+  "package": "codebuddy-cn",
+  "architecture": "amd64",
+  "publisher_host": "download.codebuddy.cn",
+  "releases": [
+    {
+      "selector": "codebuddy-previous",
+      "name": "CodeBuddy CN",
+      "version": "5.0.1",
+      "bytes": 253797052,
+      "project_sha256": "a8397adec7cad5cae9462029f8790671551b1e1a0f558d4c4da4caa251263968",
+      "original_report_sha256": "c9d8a70e02eba4899554907df831335fe42cb93e2c6e6d78d3ae78ba79831e3d",
+      "desktop_sha256": "27133e99fd3a2fdf2031eb5018bd240d142df47d3634a0bc23bfdbdbcc28fcde",
+      "wrapper_sha256": "ade79816705cc7d60addd4840fd0db5f85ae43a2d47d57eb034ffb7155e6cedf"
+    },
+    {
+      "selector": "codebuddy",
+      "name": "WorkBuddy Code CN",
+      "version": "5.1.0",
+      "bytes": 253906952,
+      "project_sha256": "3db9eff0ae2a4beef8575844072e428acba7fadcba6faf71111677b01afd7bfb",
+      "original_report_sha256": "40bdb8c75e2c24b13465416ec65ffc98a98bc870748fa33d4da371da6c7d285d",
+      "desktop_sha256": "2a26a1ad9a925ae92533208251a4b49ef835d33360c16fd18fdfcd4510b0c499",
+      "wrapper_sha256": "518949bf21cf4aa5c393b7d16e8305339aa0add0455e13dac9400ef3d80f1933"
+    }
+  ],
+  "maintainer_sha256": {
+    "postinst": "59967330957edd432c9e3aa0aff0c2b3abeffec83fa4bd368d9fe1bf5e168a74",
+    "postrm": "b5a56994095474c521686c26d2f08ac226d649ebacfc344e3591020593c4db2b",
+    "prerm": "48557e21649c9f24fe09a6a31139abc490045a1ec369620ffde397ba9fe34fb6"
+  },
+  "common_sha256": {
+    "usr/share/buddycn/buddycn": "2a331028d06f7a1db2db9e6dfffdf816af0bb3bb998223aa51365847b7ad8d77",
+    "usr/share/buddycn/chrome-sandbox": "b80ae15c6479c7feaba09d0be5baa7dc5e9f6c4a8318ad810ab2403bd19c1556"
+  },
+  "static_only": true,
+  "publisher_sha256": null,
+  "publisher_signature_verified": false,
+  "installed": false,
+  "upgraded": false,
+  "launched": false,
+  "uninstalled": false,
+  "admission": "deny-apt-trust-mutation"
+}

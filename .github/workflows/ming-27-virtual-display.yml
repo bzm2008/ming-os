@@ -1,0 +1,62 @@
+name: Ming 27 isolated virtual display preflight
+on:
+  push:
+    branches: [codex/ming-os-27-rc2]
+    paths: ['tools/qa/amd27/display-request']
+permissions:
+  contents: read
+jobs:
+  display:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-rc2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare the same Debian software GL utilities, without guest media
+        run: |
+          set -euo pipefail
+          test "$(cat tools/qa/amd27/display-request)" = 'RC2 virtual VGA readiness 01'
+          docker build -t ming27-live-gl-probe - <<'DOCKER'
+          FROM debian:13
+          RUN apt-get -o Acquire::Retries=3 update -qq && DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -yqq --no-install-recommends \
+              qemu-system-x86 qemu-system-gui seabios libvirglrenderer1 xvfb xauth mesa-utils \
+              libgl1-mesa-dri libglx-mesa0 libegl-mesa0 python3-pil
+          DOCKER
+      - name: Limit display bootstrap to 20s and check a diskless firmware frame under a supervisor
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/graphics-probe"
+          mkdir -m700 "$root"
+          base=(--rm --network=none --cap-drop=ALL --user "$(id -u):$(id -g)" -e HOME=/tmp)
+          xv=(xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp +extension GLX")
+          first=0
+          docker run "${base[@]}" --name ming27-display-ready ming27-live-gl-probe "${xv[@]}" /usr/bin/true &
+          pid=$!
+          for i in {1..20}; do
+            if ! kill -0 "$pid" 2>/dev/null; then break; fi
+            sleep 1
+          done
+          if kill -0 "$pid" 2>/dev/null; then
+            docker stop -t 3 ming27-display-ready >/dev/null || :
+            first=124
+          fi
+          if wait "$pid"; then
+            :
+          else
+            code=$?
+            if [[ $first == 0 ]]; then first=$code; fi
+          fi
+          echo "unsupervised launcher return $first"
+          printf '{"unsupervised_exit":%d,"guest_installed":false}\n' "$first" > "$root/control.json"
+          timeout -k 15s 80s docker run "${base[@]}" --init \
+            -v "$PWD/tools/qa/amd27:/qa:ro" -v "$root:/report" ming27-live-gl-probe \
+            timeout -k 5s 65s "${xv[@]}" env LIBGL_ALWAYS_SOFTWARE=1 GDK_BACKEND=x11 \
+            python3 -IBu /qa/display.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ming27-display-readiness
+          path: ${{ runner.temp }}/graphics-probe/*.json
+          retention-days: 7

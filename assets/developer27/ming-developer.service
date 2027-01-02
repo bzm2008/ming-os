@@ -1,0 +1,21 @@
+[Unit]
+Description=Ming session-bound maintenance
+After=dbus.service systemd-logind.service
+[Service]
+Type=dbus
+BusName=org.mingos.Developer1
+ExecStart=/usr/libexec/ming-developer-broker
+User=root
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+RestrictRealtime=yes
+LockPersonality=yes
+TimeoutStopSec=5s

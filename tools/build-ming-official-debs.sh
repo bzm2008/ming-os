@@ -3,7 +3,7 @@ set -euo pipefail
 
 version="${1:-}"
 output_dir="${2:-}"
-[[ "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+~rc[0-9]+$ ]] || {
+[[ "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+~(rc|preview)[0-9]+$ ]] || {
     echo "用法：build-ming-official-debs.sh VERSION OUTPUT_DIR package|description|source ..." >&2
     exit 2
 }

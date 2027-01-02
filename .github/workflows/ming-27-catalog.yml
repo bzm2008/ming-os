@@ -1,0 +1,27 @@
+name: Ming 27 Debian catalog application checks
+on:
+  push:
+    branches: [codex/ming-os-27-rc2]
+    paths: ['tools/qa/catalog27/request']
+permissions:
+  contents: read
+jobs:
+  catalog:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-rc2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify four signed Debian packages in isolated disposable X11 sessions
+        run: bash tools/qa/catalog27/run
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ming27-debian-catalog
+          path: |
+            ${{ runner.temp }}/catalog27/**/*.json
+            ${{ runner.temp }}/catalog27/**/review.png
+          if-no-files-found: error
+          retention-days: 7

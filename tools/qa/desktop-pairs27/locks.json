@@ -1,0 +1,854 @@
+{
+  "note-gen": {
+    "repository": "codexu/note-gen",
+    "aliases": [
+      "note-gen",
+      "notegen"
+    ],
+    "releases": [
+      {
+        "release_id": 499631802,
+        "asset_id": 952651888,
+        "tag": "note-gen-v0.43.0",
+        "published_at": "2026-12-27T14:20:16Z",
+        "name": "NoteGen_0.43.0_amd64.deb",
+        "bytes": 28637314,
+        "sha256": "8f4b46676d0e0b06794a49e6f26364fddbc0e4cf280e9696ca5f9ec535158231",
+        "url": "https://github.com/codexu/note-gen/releases/download/note-gen-v0.43.0/NoteGen_0.43.0_amd64.deb",
+        "license_name": "LICENSE",
+        "license_spdx": "GPL-3.0",
+        "license_bytes": 35129,
+        "license_sha256": "b55c98ae197475e699fccf634d9fff328b4552cc7143f9e7055f5bc71e55a949"
+      },
+      {
+        "release_id": 494474837,
+        "asset_id": 927624506,
+        "tag": "note-gen-v0.42.0",
+        "published_at": "2026-12-23T11:28:39Z",
+        "name": "NoteGen_0.42.0_amd64.deb",
+        "bytes": 28104824,
+        "sha256": "15734117b884093ce0eaf4b04de26dd99577883c7318287f84785cc3361da856",
+        "url": "https://github.com/codexu/note-gen/releases/download/note-gen-v0.42.0/NoteGen_0.42.0_amd64.deb",
+        "license_name": "LICENSE",
+        "license_spdx": "GPL-3.0",
+        "license_bytes": 35129,
+        "license_sha256": "b55c98ae197475e699fccf634d9fff328b4552cc7143f9e7055f5bc71e55a949"
+      }
+    ]
+  },
+  "inknote": {
+    "repository": "likehao19/InkNote",
+    "aliases": [
+      "inknote"
+    ],
+    "releases": [
+      {
+        "release_id": 467179407,
+        "asset_id": 825174708,
+        "tag": "v0.2.23",
+        "published_at": "2026-12-03T02:40:04Z",
+        "name": "InkNote-Linux-x86_64.deb",
+        "bytes": 10648222,
+        "sha256": "565d0ed3d25535ad3e2b0cae27f560c7ff357674a68089eb2e210361a51e5a8d",
+        "url": "https://github.com/likehao19/InkNote/releases/download/v0.2.23/InkNote-Linux-x86_64.deb",
+        "license_name": "LICENSE",
+        "license_spdx": "MIT",
+        "license_bytes": 1066,
+        "license_sha256": "7a5966bd32e039e9b6bd71cb5b10dfe6e2c4624363cf214f8aeffff8dabfc97c"
+      },
+      {
+        "release_id": 460203087,
+        "asset_id": 799126504,
+        "tag": "v0.2.22",
+        "published_at": "2026-11-27T05:30:24Z",
+        "name": "InkNote-Linux-x86_64.deb",
+        "bytes": 10653032,
+        "sha256": "e37ce44aa0a7aa589cfeb3dbe5c90d8327482ab2c8223e34e0facec60265b560",
+        "url": "https://github.com/likehao19/InkNote/releases/download/v0.2.22/InkNote-Linux-x86_64.deb",
+        "license_name": "LICENSE",
+        "license_spdx": "MIT",
+        "license_bytes": 1066,
+        "license_sha256": "7a5966bd32e039e9b6bd71cb5b10dfe6e2c4624363cf214f8aeffff8dabfc97c"
+      }
+    ]
+  },
+  "super-productivity": {
+    "repository": "super-productivity/super-productivity",
+    "aliases": [
+      "superproductivity",
+      "super-productivity",
+      "super productivity"
+    ],
+    "releases": [
+      {
+        "release_id": 488188548,
+        "asset_id": 902194817,
+        "tag": "v20.4.0",
+        "published_at": "2026-12-18T18:39:45Z",
+        "name": "superProductivity-amd64.deb",
+        "bytes": 114672868,
+        "sha256": "9c61c6eae916fcfd23cd1247d0f7a0a4a660ebd5b8ab9bf1e3712a41dd8a34c3",
+        "url": "https://github.com/super-productivity/super-productivity/releases/download/v20.4.0/superProductivity-amd64.deb",
+        "license_name": "LICENSE",
+        "license_spdx": "MIT",
+        "license_bytes": 1072,
+        "license_sha256": "2e279de19632b5694d24b0ac06fd5b837ec487bf821302d9ce195379850a5fcb"
+      },
+      {
+        "release_id": 471155595,
+        "asset_id": 840905292,
+        "tag": "v20.3.2",
+        "published_at": "2026-12-06T13:04:37Z",
+        "name": "superProductivity-amd64.deb",
+        "bytes": 114965024,
+        "sha256": "f01cac8cca0a8bd4159bb1ed70c4df49a1c8c40de52c1afaf4f268e4fb9fdada",
+        "url": "https://github.com/super-productivity/super-productivity/releases/download/v20.3.2/superProductivity-amd64.deb",
+        "license_name": "LICENSE",
+        "license_spdx": "MIT",
+        "license_bytes": 1072,
+        "license_sha256": "2e279de19632b5694d24b0ac06fd5b837ec487bf821302d9ce195379850a5fcb"
+      }
+    ]
+  },
+  "bruno": {
+    "repository": "usebruno/bruno",
+    "aliases": [
+      "bruno",
+      "bruno-api"
+    ],
+    "releases": [
+      {
+        "release_id": 457100132,
+        "asset_id": 788180449,
+        "tag": "v4.4.0",
+        "published_at": "2026-11-24T17:37:49Z",
+        "name": "bruno_4.4.0_amd64_linux.deb",
+        "bytes": 140592708,
+        "sha256": "5d9e05b4fd2c4ecfbf24fc4280622d4c3a17db22c5ab709eea8ab13db46cf2a0",
+        "url": "https://github.com/usebruno/bruno/releases/download/v4.4.0/bruno_4.4.0_amd64_linux.deb",
+        "license_name": "license.md",
+        "license_spdx": "MIT",
+        "license_bytes": 1096,
+        "license_sha256": "8891070a847e5047bf77d38d88d7dfbab1beab41e37c802b9f5b23f2bbb9c7be"
+      },
+      {
+        "release_id": 420672797,
+        "asset_id": 665760608,
+        "tag": "v4.3.0",
+        "published_at": "2026-10-22T12:11:41Z",
+        "name": "bruno_4.3.0_amd64_linux.deb",
+        "bytes": 105317598,
+        "sha256": "45117e3cc3c221801d10c8984c8e796f11bdf16d28e3a51b35e976603d3c3a02",
+        "url": "https://github.com/usebruno/bruno/releases/download/v4.3.0/bruno_4.3.0_amd64_linux.deb",
+        "license_name": "license.md",
+        "license_spdx": "MIT",
+        "license_bytes": 1096,
+        "license_sha256": "8891070a847e5047bf77d38d88d7dfbab1beab41e37c802b9f5b23f2bbb9c7be"
+      }
+    ]
+  },
+  "jitsi-meet": {
+    "repository": "jitsi/jitsi-meet-electron",
+    "aliases": [
+      "jitsi-meet",
+      "jitsi"
+    ],
+    "releases": [
+      {
+        "release_id": 480651257,
+        "asset_id": 875756418,
+        "tag": "v2026.12.1",
+        "published_at": "2026-12-13T18:26:53Z",
+        "name": "jitsi-meet-amd64.deb",
+        "bytes": 102749968,
+        "sha256": "693b446050394859fa2adb74e9bcbd5a69b603415332db0fe58bfea3821dc077",
+        "url": "https://github.com/jitsi/jitsi-meet-electron/releases/download/v2026.12.1/jitsi-meet-amd64.deb",
+        "license_name": "LICENSE",
+        "license_spdx": "Apache-2.0",
+        "license_bytes": 11358,
+        "license_sha256": "bfe1e9b746a3bbf96986b8fde493dab0a95e2295fd8504cf0fbf506b517b2eba"
+      },
+      {
+        "release_id": 462288285,
+        "asset_id": 871284575,
+        "tag": "v2026.12.0",
+        "published_at": "2026-12-12T20:10:41Z",
+        "name": "jitsi-meet-amd64.deb",
+        "bytes": 102777700,
+        "sha256": "ac0b9323735c3463495852a28b67281cd5122203a5f10dd8e437eb8a2d606cfc",
+        "url": "https://github.com/jitsi/jitsi-meet-electron/releases/download/v2026.12.0/jitsi-meet-amd64.deb",
+        "license_name": "LICENSE",
+        "license_spdx": "Apache-2.0",
+        "license_bytes": 11358,
+        "license_sha256": "bfe1e9b746a3bbf96986b8fde493dab0a95e2295fd8504cf0fbf506b517b2eba"
+      }
+    ]
+  },
+  "noteboard": {
+    "repository": "CrazyFigure/NoteBoard",
+    "aliases": [
+      "noteboard"
+    ],
+    "releases": [
+      {
+        "release_id": 502112519,
+        "asset_id": 964024143,
+        "tag": "v0.9.19",
+        "published_at": "2026-12-29T08:57:17Z",
+        "name": "NoteBoard_0.9.19_amd64.deb",
+        "bytes": 16752106,
+        "sha256": "78f2968354b1e64b37c47e3f139b3dde137ed00f044c27b459e62a5db67719e3",
+        "url": "https://github.com/CrazyFigure/NoteBoard/releases/download/v0.9.19/NoteBoard_0.9.19_amd64.deb",
+        "license_name": "LICENSE",
+        "license_spdx": "AGPL-3.0",
+        "license_bytes": 34523,
+        "license_sha256": "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0"
+      },
+      {
+        "release_id": 502036674,
+        "asset_id": 963676778,
+        "tag": "v0.9.18",
+        "published_at": "2026-12-29T07:47:51Z",
+        "name": "NoteBoard_0.9.18_amd64.deb",
+        "bytes": 16744616,
+        "sha256": "45014db3e0d95003d3122dabf1598eb839cb75da63a7284164268f7a7e2e95f6",
+        "url": "https://github.com/CrazyFigure/NoteBoard/releases/download/v0.9.18/NoteBoard_0.9.18_amd64.deb",
+        "license_name": "LICENSE",
+        "license_spdx": "AGPL-3.0",
+        "license_bytes": 34523,
+        "license_sha256": "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0"
+      }
+    ]
+  },
+  "wj-markdown": {
+    "repository": "nlbwqmz/wj-markdown-editor",
+    "aliases": [
+      "wj-markdown-editor",
+      "wjmarkdown"
+    ],
+    "releases": [
+      {
+        "release_id": 463326436,
+        "asset_id": 812564035,
+        "tag": "3.1.2",
+        "published_at": "2026-11-30T12:14:20Z",
+        "name": "wj-markdown-editor-linux-amd64-3.1.2.deb",
+        "bytes": 96555100,
+        "sha256": "b56df5cda715fc37cbd874621e54d3d4460f6b275d91c9987e777f6ce13eabcd",
+        "url": "https://github.com/nlbwqmz/wj-markdown-editor/releases/download/3.1.2/wj-markdown-editor-linux-amd64-3.1.2.deb",
+        "license_name": "LICENSE",
+        "license_spdx": "MIT",
+        "license_bytes": 1064,
+        "license_sha256": "4db85f2bcfa2b60623a893393a61158a562fd907cf1244a06f41fd11eb6f8605"
+      },
+      {
+        "release_id": 436299560,
+        "asset_id": 716588883,
+        "tag": "3.1.1",
+        "published_at": "2026-11-06T09:14:32Z",
+        "name": "wj-markdown-editor-linux-amd64-3.1.1.deb",
+        "bytes": 96652108,
+        "sha256": "dea32a823c53fec3ff2454db851859acf2be817a1a337345d3bddd0f330413a0",
+        "url": "https://github.com/nlbwqmz/wj-markdown-editor/releases/download/3.1.1/wj-markdown-editor-linux-amd64-3.1.1.deb",
+        "license_name": "LICENSE",
+        "license_spdx": "MIT",
+        "license_bytes": 1064,
+        "license_sha256": "4db85f2bcfa2b60623a893393a61158a562fd907cf1244a06f41fd11eb6f8605"
+      }
+    ]
+  },
+  "esearch": {
+    "repository": "xushengfeng/eSearch",
+    "aliases": [
+      "esearch",
+      "eSearch"
+    ],
+    "releases": [
+      {
+        "release_id": 441884243,
+        "asset_id": 737936816,
+        "tag": "15.8.0",
+        "published_at": "2026-11-11T15:39:10Z",
+        "name": "eSearch-15.8.0-linux-x64.deb",
+        "bytes": 336803284,
+        "sha256": "d5319a3b8460d6465e075c42695678f44f22dba205265fa6af705af98caed0dc",
+        "url": "https://github.com/xushengfeng/eSearch/releases/download/15.8.0/eSearch-15.8.0-linux-x64.deb",
+        "license_name": "LICENSE",
+        "license_spdx": "GPL-3.0",
+        "license_bytes": 35149,
+        "license_sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+      },
+      {
+        "release_id": 433674274,
+        "asset_id": 708825898,
+        "tag": "15.7.1",
+        "published_at": "2026-11-04T08:30:55Z",
+        "name": "eSearch-15.7.1-linux-x64.deb",
+        "bytes": 333895536,
+        "sha256": "8b9279795d50066a0955085aaff956ae3363c0a7abee81e1d522303076665537",
+        "url": "https://github.com/xushengfeng/eSearch/releases/download/15.7.1/eSearch-15.7.1-linux-x64.deb",
+        "license_name": "LICENSE",
+        "license_spdx": "GPL-3.0",
+        "license_bytes": 35149,
+        "license_sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+      }
+    ]
+  },
+  "deepchat": {
+    "repository": "ThinkInAIXYZ/deepchat",
+    "aliases": [
+      "deepchat"
+    ],
+    "releases": [
+      {
+        "release_id": 483233582,
+        "asset_id": 885143306,
+        "tag": "v1.2.0",
+        "published_at": "2026-12-18T10:48:17Z",
+        "name": "DeepChat-1.2.0-linux-amd64.deb",
+        "bytes": 387420732,
+        "sha256": "6cf042f70e41ff575d9744de45463873f7b1e637dcfe1726f0bbdd6b9d55eb0d",
+        "url": "https://github.com/ThinkInAIXYZ/deepchat/releases/download/v1.2.0/DeepChat-1.2.0-linux-amd64.deb",
+        "license_name": "LICENSE",
+        "license_spdx": "Apache-2.0",
+        "license_bytes": 11347,
+        "license_sha256": "41a834a2284d75aac7cbc210961c2d74f939957508f6b2dc259378a1ba03d5bb"
+      },
+      {
+        "release_id": 468978552,
+        "asset_id": 831564990,
+        "tag": "v1.1.5",
+        "published_at": "2026-12-04T11:28:59Z",
+        "name": "DeepChat-1.1.5-linux-amd64.deb",
+        "bytes": 387238364,
+        "sha256": "b070257a511912fd41c6be0b89b2218de49acb4adbe3de5fd965972b4d57e1ae",
+        "url": "https://github.com/ThinkInAIXYZ/deepchat/releases/download/v1.1.5/DeepChat-1.1.5-linux-amd64.deb",
+        "license_name": "LICENSE",
+        "license_spdx": "Apache-2.0",
+        "license_bytes": 11347,
+        "license_sha256": "41a834a2284d75aac7cbc210961c2d74f939957508f6b2dc259378a1ba03d5bb"
+      }
+    ]
+  },
+  "appflowy": {
+    "repository": "AppFlowy-IO/AppFlowy",
+    "aliases": [
+      "appflowy"
+    ],
+    "releases": [
+      {
+        "release_id": 482575173,
+        "asset_id": 921433782,
+        "tag": "0.16.0",
+        "published_at": "2026-12-23T00:41:54Z",
+        "name": "AppFlowy-0.16.0-linux-x86_64.deb",
+        "bytes": 150426220,
+        "sha256": "763caf557d417de57e4bae73dc85b074affc2ee87ae91dac06042ecc26307fc2",
+        "url": "https://github.com/AppFlowy-IO/AppFlowy/releases/download/0.16.0/AppFlowy-0.16.0-linux-x86_64.deb",
+        "license_name": "LICENSE",
+        "license_spdx": "AGPL-3.0",
+        "license_bytes": 34523,
+        "license_sha256": "8486a10c4393cee1c25392769ddd3b2d6c242d6ec7928e1414efff7dfb2f07ef"
+      },
+      {
+        "release_id": 476037740,
+        "asset_id": 863719445,
+        "tag": "0.15.3",
+        "published_at": "2026-12-11T08:25:23Z",
+        "name": "AppFlowy-0.15.3-linux-x86_64.deb",
+        "bytes": 152047476,
+        "sha256": "c0507d8d5d9c3000a2095fc5118a836959fba8fb67ae7c108c1afb685a5c864e",
+        "url": "https://github.com/AppFlowy-IO/AppFlowy/releases/download/0.15.3/AppFlowy-0.15.3-linux-x86_64.deb",
+        "license_name": "LICENSE",
+        "license_spdx": "AGPL-3.0",
+        "license_bytes": 34523,
+        "license_sha256": "8486a10c4393cee1c25392769ddd3b2d6c242d6ec7928e1414efff7dfb2f07ef"
+      }
+    ]
+  },
+  "nextai-translator": {
+    "repository": "nextai-translator/nextai-translator",
+    "aliases": [
+      "nextai-translator",
+      "openai-translator",
+      "nextai.translator"
+    ],
+    "releases": [
+      {
+        "release_id": 499992904,
+        "asset_id": 954436304,
+        "tag": "v0.6.87",
+        "published_at": "2026-12-27T21:12:47Z",
+        "name": "NextAI.Translator_0.6.87_amd64.deb",
+        "bytes": 28611402,
+        "sha256": "fe8f07818334583e6cc7f4ac4985628178534cf89d667b9403a7acbb4eb4a651",
+        "url": "https://github.com/nextai-translator/nextai-translator/releases/download/v0.6.87/NextAI.Translator_0.6.87_amd64.deb",
+        "license_name": "LICENSE",
+        "license_spdx": "AGPL-3.0",
+        "license_bytes": 34523,
+        "license_sha256": "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0"
+      },
+      {
+        "release_id": 494092938,
+        "asset_id": 926223845,
+        "tag": "v0.6.86",
+        "published_at": "2026-12-23T06:28:35Z",
+        "name": "NextAI.Translator_0.6.86_amd64.deb",
+        "bytes": 28607694,
+        "sha256": "271ee246144a16e87a1c9981ad71cf913c24034e87c437babdae03005e17d0ce",
+        "url": "https://github.com/nextai-translator/nextai-translator/releases/download/v0.6.86/NextAI.Translator_0.6.86_amd64.deb",
+        "license_name": "LICENSE",
+        "license_spdx": "AGPL-3.0",
+        "license_bytes": 34523,
+        "license_sha256": "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0"
+      }
+    ]
+  },
+  "folo": {
+    "repository": "RSSNext/Folo",
+    "aliases": [
+      "folo",
+      "rssnext",
+      "isfollow",
+      "follow-desktop",
+      "com.rssnext.follow"
+    ],
+    "releases": [
+      {
+        "release_id": 499706550,
+        "asset_id": 952991936,
+        "tag": "desktop/v1.20.0",
+        "published_at": "2026-12-27T15:37:16Z",
+        "name": "Folo-1.20.0-linux-x64.deb",
+        "bytes": 106745620,
+        "sha256": "33fbd742281c644c60bcc378eb1b417b9fcd11dd5c1ad04636686f9f59b089cb",
+        "url": "https://github.com/RSSNext/Folo/releases/download/desktop/v1.20.0/Folo-1.20.0-linux-x64.deb",
+        "license_name": "LICENSE",
+        "license_spdx": "AGPL-3.0",
+        "license_bytes": 34769,
+        "license_sha256": "d4d9a9105552e3db12fa1ac3c9304757da4e7da48277a8eab7d226601a685886"
+      },
+      {
+        "release_id": 477725195,
+        "asset_id": 863910858,
+        "tag": "desktop/v1.19.0",
+        "published_at": "2026-12-11T05:40:57Z",
+        "name": "Folo-1.19.0-linux-x64.deb",
+        "bytes": 106743078,
+        "sha256": "ea1f1ec58f25b97148638ee7af7c9b16ff85fab005da04be50cd08a2cad0ce34",
+        "url": "https://github.com/RSSNext/Folo/releases/download/desktop/v1.19.0/Folo-1.19.0-linux-x64.deb",
+        "license_name": "LICENSE",
+        "license_spdx": "AGPL-3.0",
+        "license_bytes": 34769,
+        "license_sha256": "d4d9a9105552e3db12fa1ac3c9304757da4e7da48277a8eab7d226601a685886"
+      }
+    ]
+  },
+  "handy": {
+    "repository": "cjpais/Handy",
+    "aliases": [
+      "handy",
+      "cjpais handy"
+    ],
+    "releases": [
+      {
+        "release_id": 472494532,
+        "asset_id": 846223140,
+        "tag": "v0.10.3",
+        "published_at": "2026-12-07T15:52:37Z",
+        "name": "Handy_0.10.3_amd64.deb",
+        "bytes": 34923886,
+        "sha256": "13e50de3a4dd43b91742659d332f3797bf365169444826bc7c0e7fc192c3550e",
+        "url": "https://github.com/cjpais/Handy/releases/download/v0.10.3/Handy_0.10.3_amd64.deb",
+        "license_name": "LICENSE",
+        "license_spdx": "MIT",
+        "license_bytes": 1064,
+        "license_sha256": "3564e8ec14055ed54f896e8660a62627ea4fc3a1b64f72b798593df00e1f4edc"
+      },
+      {
+        "release_id": 456252251,
+        "asset_id": 785510060,
+        "tag": "v0.10.2",
+        "published_at": "2026-11-24T06:28:41Z",
+        "name": "Handy_0.10.2_amd64.deb",
+        "bytes": 34360904,
+        "sha256": "b0068b6b8971a7842a0362d7adefda7a491a208605067ee3bf1711758200a5b4",
+        "url": "https://github.com/cjpais/Handy/releases/download/v0.10.2/Handy_0.10.2_amd64.deb",
+        "license_name": "LICENSE",
+        "license_spdx": "MIT",
+        "license_bytes": 1064,
+        "license_sha256": "3564e8ec14055ed54f896e8660a62627ea4fc3a1b64f72b798593df00e1f4edc"
+      }
+    ]
+  },
+  "vibe": {
+    "repository": "thewh1teagle/vibe",
+    "aliases": [
+      "thewh1teagle vibe",
+      "vibe"
+    ],
+    "releases": [
+      {
+        "release_id": 465543385,
+        "asset_id": 819530658,
+        "tag": "v3.4.0",
+        "published_at": "2026-12-01T22:31:06Z",
+        "name": "vibe_3.4.0_amd64.deb",
+        "bytes": 36107084,
+        "sha256": "b70dd5037b50dd3cd067427805df61512d6fc350510e0d84f9a28bca7cfe4142",
+        "url": "https://github.com/thewh1teagle/vibe/releases/download/v3.4.0/vibe_3.4.0_amd64.deb",
+        "license_name": "LICENSE",
+        "license_spdx": "MIT",
+        "license_bytes": 1069,
+        "license_sha256": "30d26b5b70187611accccc4afddb8eb13ee32d85cdc85b4f77103b86a2dfc056"
+      },
+      {
+        "release_id": 453386646,
+        "asset_id": 774160390,
+        "tag": "v3.3.8",
+        "published_at": "2026-11-21T02:32:48Z",
+        "name": "vibe_3.3.8_amd64.deb",
+        "bytes": 35774670,
+        "sha256": "1c0b4042874241cf98de2918d3e131d4df7ea44e4619ef6a7945a2a7a9dea0be",
+        "url": "https://github.com/thewh1teagle/vibe/releases/download/v3.3.8/vibe_3.3.8_amd64.deb",
+        "license_name": "LICENSE",
+        "license_spdx": "MIT",
+        "license_bytes": 1069,
+        "license_sha256": "30d26b5b70187611accccc4afddb8eb13ee32d85cdc85b4f77103b86a2dfc056"
+      }
+    ]
+  },
+  "readmd": {
+    "repository": "Natsummerance/readMD",
+    "aliases": [
+      "readmd"
+    ],
+    "releases": [
+      {
+        "release_id": 387906102,
+        "asset_id": 563391840,
+        "tag": "v2.3.9",
+        "published_at": "2026-09-13T13:18:02Z",
+        "name": "readmd_2.3.9_amd64.deb",
+        "bytes": 148712052,
+        "sha256": "8dd08dfab89a0dbf2ebb8ae0bdcc350cafa457713b6a8d539e8c93fe3862b80c",
+        "url": "https://github.com/Natsummerance/readMD/releases/download/v2.3.9/readmd_2.3.9_amd64.deb",
+        "license_name": "LICENSE",
+        "license_spdx": "MIT",
+        "license_bytes": 1070,
+        "license_sha256": "5d6eeecfc10830dad0c2986b6582b065dbb839f684c9b2df0d5fb099351b162c"
+      },
+      {
+        "release_id": 382113329,
+        "asset_id": 543474533,
+        "tag": "v2.3.8",
+        "published_at": "2026-09-03T15:00:23Z",
+        "name": "readmd_2.3.8_amd64.deb",
+        "bytes": 138042550,
+        "sha256": "65999868336a584e9e61231ca7ec43b722b13e3f3479884d9ad06152e8912fb1",
+        "url": "https://github.com/Natsummerance/readMD/releases/download/v2.3.8/readmd_2.3.8_amd64.deb",
+        "license_name": "LICENSE",
+        "license_spdx": "MIT",
+        "license_bytes": 1070,
+        "license_sha256": "5d6eeecfc10830dad0c2986b6582b065dbb839f684c9b2df0d5fb099351b162c"
+      }
+    ]
+  },
+  "xournalpp": {
+    "repository": "xournalpp/xournalpp",
+    "aliases": [
+      "xournalpp",
+      "xournal++"
+    ],
+    "releases": [
+      {
+        "release_id": 396422527,
+        "asset_id": 589916258,
+        "tag": "v1.3.8",
+        "published_at": "2026-09-26T06:23:53Z",
+        "name": "xournalpp-1.3.8-Debian-trixie-x86_64.deb",
+        "bytes": 3197382,
+        "sha256": "76e51d68d56618f11662cdb4921be32d5d89c41da4341db1c7250d70567782b3",
+        "url": "https://github.com/xournalpp/xournalpp/releases/download/v1.3.8/xournalpp-1.3.8-Debian-trixie-x86_64.deb",
+        "license_name": "LICENSE",
+        "license_spdx": "NOASSERTION",
+        "license_bytes": 18091,
+        "license_sha256": "f9c375a1be4a41f7b70301dd83c91cb89e41567478859b77eef375a52d782505"
+      },
+      {
+        "release_id": 367463214,
+        "asset_id": 507458286,
+        "tag": "v1.3.7",
+        "published_at": "2026-08-09T14:13:33Z",
+        "name": "xournalpp-1.3.7-Debian-trixie-x86_64.deb",
+        "bytes": 3169144,
+        "sha256": "63a61c99219e1202d79811980da35f2fd4d2ee3675016ad02dd89e9c891a25a0",
+        "url": "https://github.com/xournalpp/xournalpp/releases/download/v1.3.7/xournalpp-1.3.7-Debian-trixie-x86_64.deb",
+        "license_name": "LICENSE",
+        "license_spdx": "NOASSERTION",
+        "license_bytes": 18091,
+        "license_sha256": "f9c375a1be4a41f7b70301dd83c91cb89e41567478859b77eef375a52d782505"
+      }
+    ]
+  },
+  "ente-photos": {
+    "repository": "ente/photos-desktop",
+    "aliases": [
+      "ente photos",
+      "ente-photos",
+      "ente"
+    ],
+    "releases": [
+      {
+        "release_id": 492387886,
+        "asset_id": 957726499,
+        "tag": "v2.0.1",
+        "published_at": "2026-12-28T10:50:31Z",
+        "name": "ente-2.0.1-amd64.deb",
+        "bytes": 147110368,
+        "sha256": "2d61d78a1b11a36bf10721ca817d0aeeea5ca263cded705b155fa03188d1fd94",
+        "url": "https://github.com/ente/photos-desktop/releases/download/v2.0.1/ente-2.0.1-amd64.deb",
+        "license_name": "LICENSE",
+        "license_spdx": "AGPL-3.0",
+        "license_bytes": 34523,
+        "license_sha256": "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0"
+      },
+      {
+        "release_id": 456879018,
+        "asset_id": 811689452,
+        "tag": "v2.0.0",
+        "published_at": "2026-11-30T11:51:09Z",
+        "name": "ente-2.0.0-amd64.deb",
+        "bytes": 145994544,
+        "sha256": "0c25b54eb668aea5b52cdaf81b88ff32df9568156a62c3c00c109e30645e9ba1",
+        "url": "https://github.com/ente/photos-desktop/releases/download/v2.0.0/ente-2.0.0-amd64.deb",
+        "license_name": "LICENSE",
+        "license_spdx": "AGPL-3.0",
+        "license_bytes": 34523,
+        "license_sha256": "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0"
+      }
+    ]
+  },
+  "mattermost": {
+    "repository": "mattermost/desktop",
+    "aliases": [
+      "mattermost",
+      "mattermost-desktop"
+    ],
+    "releases": [
+      {
+        "release_id": 484509977,
+        "asset_id": 889584133,
+        "tag": "v6.4.3",
+        "published_at": "2026-12-16T10:25:49Z",
+        "name": "mattermost-desktop_6.4.3-1_amd64.deb",
+        "bytes": 107154392,
+        "sha256": "99d29665837a879df8de26017dabf5e0c35e9087bf559fb6a234272945614bc5",
+        "url": "https://github.com/mattermost/desktop/releases/download/v6.4.3/mattermost-desktop_6.4.3-1_amd64.deb",
+        "license_name": "LICENSE.txt",
+        "license_spdx": "Apache-2.0",
+        "license_bytes": 11459,
+        "license_sha256": "4d93ac3d52a176c37a82bd8366410c42e4af3e8ebd3f7386fb08c1cfbd926cb1"
+      },
+      {
+        "release_id": 481224375,
+        "asset_id": 878313152,
+        "tag": "v6.4.2",
+        "published_at": "2026-12-14T07:43:18Z",
+        "name": "mattermost-desktop_6.4.2-1_amd64.deb",
+        "bytes": 107154452,
+        "sha256": "a151ad4a6f12b519077190023de5573b22ff51079e5f93a225cdb91242a7e47b",
+        "url": "https://github.com/mattermost/desktop/releases/download/v6.4.2/mattermost-desktop_6.4.2-1_amd64.deb",
+        "license_name": "LICENSE.txt",
+        "license_spdx": "Apache-2.0",
+        "license_bytes": 11459,
+        "license_sha256": "4d93ac3d52a176c37a82bd8366410c42e4af3e8ebd3f7386fb08c1cfbd926cb1"
+      }
+    ]
+  },
+  "rocketchat": {
+    "repository": "RocketChat/Rocket.Chat.Electron",
+    "aliases": [
+      "rocketchat",
+      "rocketchat-desktop",
+      "rocket.chat"
+    ],
+    "releases": [
+      {
+        "release_id": 480836450,
+        "asset_id": 876566212,
+        "tag": "4.20.0",
+        "published_at": "2026-12-14T02:02:38Z",
+        "name": "rocketchat-4.20.0-linux-amd64.deb",
+        "bytes": 98079098,
+        "sha256": "05c0b0a77a33efe7f43bf8cd7616a78eaaa80e1af2ca92043e05dd16b471b5e4",
+        "url": "https://github.com/RocketChat/Rocket.Chat.Electron/releases/download/4.20.0/rocketchat-4.20.0-linux-amd64.deb",
+        "license_name": "LICENSE",
+        "license_spdx": "MIT",
+        "license_bytes": 1102,
+        "license_sha256": "820e6543a7ce02fc4d05aa1f2744e1210312e7c5dca5875ee65efdcad6948ce6"
+      },
+      {
+        "release_id": 468331625,
+        "asset_id": 829038883,
+        "tag": "4.19.5",
+        "published_at": "2026-12-03T21:41:45Z",
+        "name": "rocketchat-4.19.5-linux-amd64.deb",
+        "bytes": 97911686,
+        "sha256": "0ea31001c87051d3404be61b37657fb2b2aa2fa74e4a78c0cbb8eb7dabd1518e",
+        "url": "https://github.com/RocketChat/Rocket.Chat.Electron/releases/download/4.19.5/rocketchat-4.19.5-linux-amd64.deb",
+        "license_name": "LICENSE",
+        "license_spdx": "MIT",
+        "license_bytes": 1102,
+        "license_sha256": "820e6543a7ce02fc4d05aa1f2744e1210312e7c5dca5875ee65efdcad6948ce6"
+      }
+    ]
+  },
+  "zulip": {
+    "repository": "zulip/zulip-desktop",
+    "aliases": [
+      "zulip",
+      "zulip-desktop"
+    ],
+    "releases": [
+      {
+        "release_id": 458360087,
+        "asset_id": 792299679,
+        "tag": "v5.14.3",
+        "published_at": "2026-11-25T16:50:02Z",
+        "name": "Zulip-5.14.3-amd64.deb",
+        "bytes": 103263264,
+        "sha256": "dd479af721ee38936695a7b09c19d9a37612ce97bf644df05d383b029d9d5a98",
+        "url": "https://github.com/zulip/zulip-desktop/releases/download/v5.14.3/Zulip-5.14.3-amd64.deb",
+        "license_name": "LICENSE",
+        "license_spdx": "Apache-2.0",
+        "license_bytes": 11357,
+        "license_sha256": "b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1"
+      },
+      {
+        "release_id": 429676610,
+        "asset_id": 694163711,
+        "tag": "v5.14.2",
+        "published_at": "2026-10-31T02:54:17Z",
+        "name": "Zulip-5.14.2-amd64.deb",
+        "bytes": 102844780,
+        "sha256": "d33d43e8208bf69c718c425ab9d18e4d49db749a5e4c13245caa00bbe8fc6052",
+        "url": "https://github.com/zulip/zulip-desktop/releases/download/v5.14.2/Zulip-5.14.2-amd64.deb",
+        "license_name": "LICENSE",
+        "license_spdx": "Apache-2.0",
+        "license_bytes": 11357,
+        "license_sha256": "b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1"
+      }
+    ]
+  },
+  "deltachat": {
+    "repository": "deltachat/deltachat-desktop",
+    "aliases": [
+      "deltachat",
+      "delta-chat",
+      "delta chat"
+    ],
+    "releases": [
+      {
+        "release_id": 494527138,
+        "asset_id": 927895643,
+        "tag": "v2.73.1",
+        "published_at": "2026-12-23T13:21:59Z",
+        "name": "deltachat-desktop_2.73.1_amd64.deb",
+        "bytes": 126079940,
+        "sha256": "c703234059b343483ea12eda277cedea6e663edd97e9c85a12b61a74d90b96df",
+        "url": "https://github.com/deltachat/deltachat-desktop/releases/download/v2.73.1/deltachat-desktop_2.73.1_amd64.deb",
+        "license_name": "LICENSE",
+        "license_spdx": "GPL-3.0",
+        "license_bytes": 35147,
+        "license_sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"
+      },
+      {
+        "release_id": 493297831,
+        "asset_id": 923206593,
+        "tag": "v2.73.0",
+        "published_at": "2026-12-23T13:21:39Z",
+        "name": "deltachat-desktop_2.73.0_amd64.deb",
+        "bytes": 126079228,
+        "sha256": "aad1e330dd31cfcacd3fb4cf4bc99dbb8942321e3e60c485b0485b0e51a262ff",
+        "url": "https://github.com/deltachat/deltachat-desktop/releases/download/v2.73.0/deltachat-desktop_2.73.0_amd64.deb",
+        "license_name": "LICENSE",
+        "license_spdx": "GPL-3.0",
+        "license_bytes": 35147,
+        "license_sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"
+      }
+    ]
+  },
+  "piclist": {
+    "repository": "Kuingsmile/PicList",
+    "aliases": [
+      "piclist"
+    ],
+    "releases": [
+      {
+        "release_id": 481356262,
+        "asset_id": 878798067,
+        "tag": "v3.7.1",
+        "published_at": "2026-12-14T09:14:34Z",
+        "name": "PicList-3.7.1-amd64.deb",
+        "sha256": "1c47f0b2ad946a0704a1db69efcf670549c69618e442291f99ed68be0cd60b12",
+        "url": "https://github.com/Kuingsmile/PicList/releases/download/v3.7.1/PicList-3.7.1-amd64.deb",
+        "bytes": 138997724,
+        "license_name": "LICENSE",
+        "license_spdx": "MIT",
+        "license_bytes": 1161,
+        "license_sha256": "e0fd688f9f2597479e9c9e7c052886f0018c37460b8e21d706f3fd375d3cbed3"
+      },
+      {
+        "release_id": 475224594,
+        "asset_id": 855493985,
+        "tag": "v3.7.0",
+        "published_at": "2026-12-09T13:22:36Z",
+        "name": "PicList-3.7.0-amd64.deb",
+        "sha256": "1874c2e08269d112ec287e67d17354a8c39eb9b4f5bd9632332acef40592f80e",
+        "url": "https://github.com/Kuingsmile/PicList/releases/download/v3.7.0/PicList-3.7.0-amd64.deb",
+        "bytes": 138998080,
+        "license_name": "LICENSE",
+        "license_spdx": "MIT",
+        "license_bytes": 1161,
+        "license_sha256": "e0fd688f9f2597479e9c9e7c052886f0018c37460b8e21d706f3fd375d3cbed3"
+      }
+    ]
+  },
+  "ecopaste": {
+    "repository": "ayangweb/EcoPaste",
+    "aliases": [
+      "ecopaste"
+    ],
+    "releases": [
+      {
+        "release_id": 500262821,
+        "asset_id": 955752222,
+        "tag": "v2.4.1",
+        "published_at": "2026-12-28T02:35:11Z",
+        "name": "ecopaste-2.4.1-linux-x64.deb",
+        "sha256": "1be46d12a0d64d419d1253ab8dfa3b66e6bbe0d0534096a94b9bda390f0f8602",
+        "url": "https://github.com/ayangweb/EcoPaste/releases/download/v2.4.1/ecopaste-2.4.1-linux-x64.deb",
+        "bytes": 9808766,
+        "license_name": "LICENSE",
+        "license_spdx": "Apache-2.0",
+        "license_bytes": 11338,
+        "license_sha256": "7ed4da0b4bce325887dabd997fc5b58cd4080ce8cd83f7adc3140fe694a9ba8a"
+      },
+      {
+        "release_id": 498559921,
+        "asset_id": 947159355,
+        "tag": "v2.4.0",
+        "published_at": "2026-12-26T15:29:05Z",
+        "name": "ecopaste-2.4.0-linux-x64.deb",
+        "sha256": "06fafdfe1703e99328460d1460b00de59a5ea1b35cb875b64349fb4ab7845960",
+        "url": "https://github.com/ayangweb/EcoPaste/releases/download/v2.4.0/ecopaste-2.4.0-linux-x64.deb",
+        "bytes": 9805150,
+        "license_name": "LICENSE",
+        "license_spdx": "Apache-2.0",
+        "license_bytes": 11338,
+        "license_sha256": "7ed4da0b4bce325887dabd997fc5b58cd4080ce8cd83f7adc3140fe694a9ba8a"
+      }
+    ]
+  }
+}

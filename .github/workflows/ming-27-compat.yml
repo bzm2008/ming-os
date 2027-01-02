@@ -1,0 +1,166 @@
+name: Ming 27 instruction set compatibility
+on:
+  push:
+    branches: [codex/ming-os-27-release]
+    paths: ['tools/vm27/compat-release-candidate', 'tools/vm27/compat-release-recheck']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  plan:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - id: plan
+        run: |
+          set -euo pipefail
+          read -r run sha digest bytes mode extra < tools/vm27/compat-release-candidate
+          [[ -z "$extra" && $(wc -l < tools/vm27/compat-release-candidate) == 1 ]]
+          [[ "$run" =~ ^[0-9]+$ && "$sha" =~ ^[a-f0-9]{40}$ && "$digest" =~ ^[a-f0-9]{64}$ && "$bytes" =~ ^[1-9][0-9]{8,9}$ ]]
+          matrix=$(python3 -B tools/qa/amd27/matrix.py "$mode")
+          printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
+  compat:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
+    needs: plan
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ matrix.accelerator == 'tcg' && 85 || 25 }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Fetch and authenticate the exact release candidate ISO
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          read -r run sha digest bytes mode extra < tools/vm27/compat-release-candidate
+          [[ -z "$extra" && $(wc -l < tools/vm27/compat-release-candidate) == 1 ]]
+          [[ "$run" =~ ^[0-9]+$ && "$sha" =~ ^[a-f0-9]{40}$ && "$digest" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$bytes" =~ ^[1-9][0-9]{8,9}$ ]]
+          [[ "$GITHUB_REPOSITORY" == bzm2008/ming-os && "$GITHUB_REF" == refs/heads/codex/ming-os-27-release ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" '
+            select(.head_repository.full_name=="bzm2008/ming-os" and .head_sha==$sha and
+              .head_branch=="codex/ming-os-27-release" and .path==".github/workflows/ming-27-iso.yml")
+              | {id, head_sha, head_branch, path, repository: .head_repository.full_name}' \
+            > "$RUNNER_TEMP/compat-media-proof.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e \
+            'any(.jobs[]; .name=="image" and .conclusion=="success")'
+          gh run download "$run" -n "ming27-release-$sha" --dir "$RUNNER_TEMP/media"
+          for name in build.json audit.json ming-os-27.0.0-amd64.iso; do
+            test -f "$RUNNER_TEMP/media/$name" && test ! -L "$RUNNER_TEMP/media/$name"
+          done
+          jq -e --arg sha "$sha" --arg hash "$digest" --argjson size "$bytes" '
+            .source_commit==$sha and .iso_sha256==$hash and .iso_size==$size and
+            .version=="27.0.0" and .architecture=="amd64" and .profile=="release-candidate" and
+            .release_eligible==true and .xiahai_included==false and
+            (.build_id|test("^2700-release-"+($sha|.[0:12])+"-[0-9]{8}T[0-9]{6}Z$"))' \
+            "$RUNNER_TEMP/media/build.json"
+          jq -e '.ok==true and .rootfs.errors==[]' "$RUNNER_TEMP/media/audit.json"
+          iso="$RUNNER_TEMP/media/ming-os-27.0.0-amd64.iso"
+          test "$(stat -c %s "$iso")" = "$bytes"
+          # run.py independently checks the complete SHA-256 against build.json.
+          printf 'CANDIDATE_SHA=%s\nCANDIDATE_DIGEST=%s\nCANDIDATE_BYTES=%s\n' "$sha" "$digest" "$bytes" >> "$GITHUB_ENV"
+      - name: Native QEMU, private disks and default boot on conventional VGA
+        if: matrix.display != 'virgl'
+        run: |
+          set -euo pipefail
+          if [[ '${{ matrix.accelerator }}' == kvm ]]; then test -c /dev/kvm; fi
+          video=normal
+          capture=0
+          limit=50m
+          if [[ '${{ matrix.profile }}' =~ ^amd-(fx|piledriver)$ ]]; then
+            video=reference
+            capture=1
+            limit=70m
+          fi
+          sudo apt-get -qq update
+          sudo apt-get -o Acquire::Retries=3 -yqq install --no-install-recommends qemu-system-x86 qemu-system-modules-spice qemu-utils ovmf fdisk e2fsprogs \
+            python3-pil tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng python3-guestfs ffmpeg
+          sudo timeout --signal=INT --kill-after=40s "$limit" env MING_CPU_BOOT=normal MING_CPU_SCHEDULER=default \
+            MING_CPU_LIVE_DISPLAY=std MING_CPU_GUEST_DISPLAY='${{ matrix.display }}' MING_CPU_VIDEO="$video" MING_CPU_CAPTURE="$capture" \
+            CI=true GITHUB_ACTIONS=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" \
+            CANDIDATE_SHA="$CANDIDATE_SHA" CANDIDATE_DIGEST="$CANDIDATE_DIGEST" CANDIDATE_BYTES="$CANDIDATE_BYTES" \
+            LIBGUESTFS_BACKEND=direct /usr/bin/python3 -B tools/vm27/run.py "$RUNNER_TEMP/media" \
+            "$RUNNER_TEMP/frames" '${{ matrix.firmware }}' --memory '${{ matrix.memory }}' --compat-check '${{ matrix.profile }}'
+      - name: Stock Debian QEMU with VirtIO GL scanout on all three default boots
+        if: matrix.display == 'virgl'
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          frontend=(xvfb-run -a -s "-screen 0 1280x800x24 -nolisten tcp +extension GLX" env LIBGL_ALWAYS_SOFTWARE=1 GDK_BACKEND=x11 SDL_VIDEODRIVER=x11 SDL_AUDIODRIVER=dummy)
+          docker build -t ming-release-compat-debian - <<'DOCKER'
+          FROM debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f
+          RUN apt-get -o Acquire::Retries=3 update -qq && DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -yqq --no-install-recommends \
+              qemu-system-x86 qemu-system-modules-spice qemu-utils seabios ovmf fdisk e2fsprogs \
+              python3-guestfs linux-image-amd64 python3-pil tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng \
+              qemu-system-gui python3-xlib ffmpeg libvirglrenderer1 xvfb xauth mesa-utils libegl1 libgl1 libglx0 libsdl2-2.0-0 libgles2 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 systemd
+          DOCKER
+          docker run --rm --network=none --cap-drop=ALL ming-release-compat-debian qemu-system-x86_64 --version
+          mkdir -m700 "$RUNNER_TEMP/emulator"
+          trap 'if test -d "$RUNNER_TEMP/emulator/frames"; then mv "$RUNNER_TEMP/emulator/frames" "$RUNNER_TEMP/frames"; fi' EXIT
+          # Confirm the actual scanout launcher and guestfs before any ISO or installed disk is attached.
+          timeout -k 10s 80s docker run --init --rm --network=none --cap-drop=ALL \
+            --user "$(id -u):$(id -g)" -e HOME=/tmp \
+            -e MING_GL_ISOLATED=1 -v "$PWD/tools/vm27:/console:ro" -v "$PWD/tools/qa/amd27:/qa:ro" -v "$RUNNER_TEMP/emulator:/report" ming-release-compat-debian \
+            timeout -k 5s 65s "${frontend[@]}" python3 -IBu /qa/display.py
+          jq -e '.guest_installed==false and .iso==false and .disks==0 and .steps[-1]=="preflight-complete"' \
+            "$RUNNER_TEMP/emulator/display.json"
+          cp "$RUNNER_TEMP/emulator/display.json" "$RUNNER_TEMP/live-emulator.json"
+          timeout -k 10s 130s docker run --init --rm --network=none --device=/dev/kvm --cap-drop=ALL \
+            --user "$(id -u):$(id -g)" --group-add "$(stat --format=%g /dev/kvm)" \
+            -e HOME=/tmp -e LIBGUESTFS_BACKEND=direct ming-release-compat-debian python3 -IBu -c \
+            'import guestfs; g=guestfs.GuestFS(python_return_dict=True); g.set_network(False); g.add_drive_scratch(67108864); g.launch(); device,=g.list_devices(); assert g.blockdev_getsize64(device)==67108864; g.shutdown(); g.close(); print("Guestfs isolated scratch ready")'
+          timeout --signal=INT --kill-after=35s 70m docker run --init --rm --network=none --device=/dev/kvm --cap-drop=ALL \
+            --user "$(id -u):$(id -g)" --group-add "$(stat --format=%g /dev/kvm)" \
+            -e MING_GL_ISOLATED=1 -e MING_CPU_BOOT=normal -e MING_CPU_SCHEDULER=default -e MING_CPU_CAPTURE=1 \
+            -e MING_CPU_VIDEO=reference -e MING_CPU_GUEST_DISPLAY=virgl -e MING_CPU_LIVE_DISPLAY=virtio-vga-gl \
+            -e HOME=/tmp -e CI=true -e GITHUB_ACTIONS=true -e CANDIDATE_SHA -e CANDIDATE_DIGEST -e CANDIDATE_BYTES \
+            -e GITHUB_REPOSITORY -e GITHUB_REF -e LIBGUESTFS_BACKEND=direct \
+            -v "$PWD/tools/vm27:/src/tools/vm27:ro" -v "$PWD/desktop/shell:/src/desktop/shell:ro" \
+            -v "$PWD/assets:/src/assets:ro" -v "$RUNNER_TEMP/media:/media:ro" -v "$RUNNER_TEMP/emulator:/reports" \
+            -w /src ming-release-compat-debian "${frontend[@]}" python3 -Bu tools/vm27/run.py /media /reports/frames '${{ matrix.firmware }}' \
+            --memory '${{ matrix.memory }}' --compat-check '${{ matrix.profile }}'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming27-compat-${{ matrix.id }}
+          path: |
+            ${{ runner.temp }}/compat-media-proof.json
+            ${{ runner.temp }}/live-emulator.json
+            ${{ runner.temp }}/frames/*.json
+            ${{ runner.temp }}/frames/*.serial
+            ${{ runner.temp }}/frames/passed.txt
+            ${{ runner.temp }}/frames/compat*.png
+            ${{ runner.temp }}/frames/shutdown-start.png
+            ${{ runner.temp }}/frames/shutdown-panel.png
+            ${{ runner.temp }}/frames/shutdown-confirmation.png
+            ${{ runner.temp }}/frames/input*.png
+            ${{ runner.temp }}/frames/desktop*.png
+            ${{ runner.temp }}/frames/live.png
+            ${{ runner.temp }}/frames/boot-*.png
+            ${{ runner.temp }}/emulator/frames/compat-*-machine.json
+            ${{ runner.temp }}/emulator/frames/compat-live*.json
+            ${{ runner.temp }}/frames/graphics-selected.png
+            ${{ runner.temp }}/frames/mode-*.png
+            ${{ runner.temp }}/frames/after-mode.png
+            ${{ runner.temp }}/frames/partition.png
+            ${{ runner.temp }}/frames/account.png
+            ${{ runner.temp }}/frames/finished.png
+            ${{ runner.temp }}/frames/summary.png
+            ${{ runner.temp }}/frames/install-start.png
+            ${{ runner.temp }}/frames/progress.png
+            ${{ runner.temp }}/frames/installed.png
+            ${{ runner.temp }}/frames/greeter.png
+            ${{ runner.temp }}/frames/greeter-again.png
+            ${{ runner.temp }}/frames/compat-hardware*.png
+          retention-days: 7

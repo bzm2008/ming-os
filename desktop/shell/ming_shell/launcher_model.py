@@ -50,7 +50,10 @@
 #    方向键有明确的边界，误按不会从列表头跳到列表尾）。
 # ④ 去抖：§1.3 第 150 行"500 ms 内的重复调用只生效一次"。本文件把窗口做成
 #    常量，时间由调用方注入（纯函数不能读时钟，否则测不了）。
+import hashlib
 import os
+import shutil
+import stat
 
 from . import dock_model as dock_model
 
@@ -90,19 +93,31 @@ def applications_dirs(environ=None, home=None):
 
     data_home = environ.get("XDG_DATA_HOME") or os.path.join(
         home, ".local", "share")
+    if not os.path.isabs(data_home):
+        data_home = os.path.join(home, ".local", "share")
     dirs = [os.path.join(data_home, "applications")]
 
     data_dirs = environ.get("XDG_DATA_DIRS")
-    if data_dirs is None:
+    if not data_dirs:
         data_dirs = "/usr/local/share:/usr/share"
     for entry in str(data_dirs).split(":"):
         entry = entry.strip()
-        if not entry:
+        if not os.path.isabs(entry):
             continue
-        candidate = os.path.join(entry, "applications")
+        candidate = os.path.join(os.path.normpath(entry), "applications")
         if candidate not in dirs:
             dirs.append(candidate)
     return dirs
+
+
+def catalog_dirs(environ=None, home=None):
+    """Honor explicit XDG order, then look for Flatpak exports on a first login."""
+    paths = applications_dirs(environ, home)
+    for root in (os.path.join(os.path.dirname(paths[0]), "flatpak"), "/var/lib/flatpak"):
+        directory = os.path.join(root, "exports", "share", "applications")
+        if directory not in paths:
+            paths.append(directory)
+    return paths
 
 
 def scan_entries(dirs=None, reader=None):
@@ -117,7 +132,7 @@ def scan_entries(dirs=None, reader=None):
     但那条规则在 dock.py 里（有 gi 依赖）。这里按同一规则实现一份纯逻辑版本，
     并有测试钉住两者一致（test_launcher_model 的 app_id 一节）。
     """
-    dirs = applications_dirs() if dirs is None else dirs
+    dirs = catalog_dirs() if dirs is None else dirs
     read = reader if reader is not None else _read_text
     seen = set()
     entries = []
@@ -127,27 +142,87 @@ def scan_entries(dirs=None, reader=None):
         except OSError:
             continue
         for name in names:
-            if not name.endswith(DESKTOP_SUFFIX) or name in seen:
+            if (not name.endswith(DESKTOP_SUFFIX) or name in seen or name.startswith(".")
+                    or any(ord(char) < 32 or 0xD800 <= ord(char) <= 0xDFFF for char in name)):
+                continue
+            if not valid_id(name[:-len(DESKTOP_SUFFIX)]):
                 continue
             path = os.path.join(directory, name)
-            text = read(path)
-            if text is None:
-                continue
-            # 先占坑再解析：同一个文件名在后面的目录里**不再覆盖**前面那个。
+            # Also mask lower-priority copies while an override is being replaced.
             seen.add(name)
-            entries.append(dock_model.parse_desktop(
-                text,
-                app_id=derive_app_id(dock_model.desktop_stem(name)),
-                desktop_file=path))
+            entry = read_entry(path, read)
+            if entry is not None:
+                entries.append(entry)
     return entries
+
+
+def valid_id(stem):
+    return bool(stem) and len(derive_app_id(stem)) <= 255 and ":" not in stem and stem == stem.strip()
+
+
+def read_entry(path, read=None):
+    value = (read or _read_text)(path)
+    if not value or "\x00" in value:
+        return None
+    entry = dock_model.parse_desktop(
+        value, app_id=derive_app_id(dock_model.desktop_stem(path)), desktop_file=path)
+    # Path, DBusActivatable and substitutions such as %k affect activation
+    # without necessarily changing the simplified argv used by the dock.
+    entry.source_digest = hashlib.sha256(value.encode("utf-8")).digest()
+    localized = _chinese_name(value)
+    if localized and localized != entry.name:
+        if entry.name:
+            entry.keywords.append(entry.name)
+        entry.name = localized
+        entry.missing_name = False
+    return entry
+
+
+def _chinese_name(text):
+    """中文启动器优先使用主条目的简体名称，不把桌面动作的名称当成应用名。"""
+    if "Name[zh" not in text:
+        return ""
+    in_main = False
+    fallback = ""
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line.startswith("[") and line.endswith("]"):
+            in_main = line == "[Desktop Entry]"
+        elif in_main and line.startswith("Name[zh"):
+            key, _, value = line.partition("=")
+            if key.strip() == "Name[zh_CN]" and value.strip():
+                return value.strip()
+            if key.strip() == "Name[zh]" and not fallback:
+                fallback = value.strip()
+    return fallback
+
+
+# Dock 传入的旧条目可能只有默认 Name。仅替换已知的出厂名称，保留用户改名。
+_DEFAULT_NAMES = {
+    ("os.ming.app.browser", "Ruoheng Browser"): "若蘅浏览器",
+    ("os.ming.app.recorder", "Ming Recorder"): "铭录工作台",
+    ("nm-connection-editor", "Advanced Network Configuration"): "高级网络配置",
+}
+
+
+def display_name(entry):
+    return _DEFAULT_NAMES.get((entry.app_id, entry.display_name), entry.display_name)
 
 
 def _read_text(path):
     """读一个 .desktop 文件；失败返回 None（不抛 —— 一个坏文件不能拖垮整个菜单）。"""
     try:
-        with open(path, "r", encoding="utf-8", errors="replace") as handle:
-            return handle.read()
-    except OSError:
+        # Flatpak legitimately exports symlinks. Reject devices, pipes and oversized files.
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOCTTY", 0))
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_size > 256 * 1024:
+                return None
+            data = os.read(fd, info.st_size + 1)
+            return data.decode("utf-8") if len(data) == info.st_size else None
+        finally:
+            os.close(fd)
+    except (OSError, UnicodeError):
         return None
 
 
@@ -225,6 +300,78 @@ DEFAULT_DESKTOPS = ("Ming",)
 # ---------------------------------------------------------------------------
 # 应用列表（过滤 + 去重 + 排序）
 # ---------------------------------------------------------------------------
+# Expose real applications only. System handlers and private settings tools
+# are never launchable from user pins, even if an old package omitted NoDisplay.
+PRIVATE_ENTRIES = frozenset(("papyrus-sca-account", "os.ming.app.local-deb",
+                             "org.fcitx.Fcitx5", "fcitx5", "im-config"))
+GROUPS = (
+    ("办公学习", ("Office", "Education", "Science")),
+    ("影音图像", ("AudioVideo", "Audio", "Video", "Graphics", "Photography")),
+    ("网络通讯", ("Network", "Chat", "WebBrowser", "Email")),
+    ("开发", ("Development", "IDE", "TerminalEmulator")),
+    ("游戏", ("Game",)),
+    ("系统设置", ("System", "Settings")),
+    ("实用工具", ("Utility", "Accessories")),
+)
+CATEGORY_NAMES = ("全部应用",) + tuple(name for name, _ in GROUPS) + ("其他",)
+
+
+def category(entry):
+    for label, tags in GROUPS:
+        if any(tag in entry.categories for tag in tags):
+            return label
+    return "其他"
+
+
+def available(entry, which=None):
+    """Runtime validation only; raw metadata inspection must work on a build host."""
+    if (not entry or entry.declared_type != "Application" or entry.missing_name
+            or entry.app_id in PRIVATE_ENTRIES
+            or not is_launcher_visible(entry)[0]):
+        return False
+    resolve = which or shutil.which
+    for cmd in (entry.exec_argv[0], entry.try_exec):
+        if cmd and (("/" in cmd and not os.path.isabs(cmd)) or not resolve(cmd)):
+            return False
+    if not entry.exec_argv[0] or entry.app_id in ("", "os.ming.app."):
+        return False
+    if entry.exec_argv[0] == "/usr/bin/python3" and len(entry.exec_argv) > 1:
+        script = entry.exec_argv[1]
+        if script.startswith("/usr/local/lib/ming-os/") and not os.path.isfile(script):
+            return False
+    return True
+
+
+def installed_entries(dirs=None, which=None):
+    """One filtered registry for the taskbar, desktop, launcher and search."""
+    seen, entries = set(), []
+    for entry in scan_entries(dirs):
+        if entry.app_id not in seen and available(entry, which):
+            seen.add(entry.app_id)
+            entries.append(entry)
+    return entries
+
+
+def current_entry(app, dirs=None):
+    """Revalidate this one desktop ID before dispatch, including new masks and edits."""
+    name = os.path.basename(app.desktop_file)
+    if not name.endswith(DESKTOP_SUFFIX):
+        return None
+    for directory in catalog_dirs() if dirs is None else dirs:
+        path = os.path.join(directory, name)
+        if not os.path.lexists(path):
+            continue
+        if path != app.desktop_file:
+            return None
+        entry = read_entry(path)
+        if (available(entry) and app.source_digest == entry.source_digest
+                and app.app_id == entry.app_id and app.exec_argv == entry.exec_argv
+                and app.name == display_name(entry) and app.icon == entry.icon):
+            return entry
+        break
+    return None
+
+
 class LauncherApp:
     """启动器里的一个应用项。**只装呈现需要的东西**，不含 GTK 对象。
 
@@ -235,11 +382,11 @@ class LauncherApp:
     """
 
     __slots__ = ("app_id", "name", "generic_name", "icon", "exec_argv",
-                 "desktop_file", "keywords", "match_rank", "match_field")
+                 "desktop_file", "keywords", "match_rank", "match_field", "category", "source_digest")
 
     def __init__(self, app_id="", name="", generic_name="", icon="",
                  exec_argv=None, desktop_file="", keywords=None,
-                 match_rank=MATCH_NONE, match_field=""):
+                 match_rank=MATCH_NONE, match_field="", category="其他", source_digest=None):
         self.app_id = app_id
         self.name = name
         self.generic_name = generic_name
@@ -249,6 +396,8 @@ class LauncherApp:
         self.keywords = list(keywords or [])
         self.match_rank = match_rank
         self.match_field = match_field
+        self.category = category
+        self.source_digest = source_digest
 
     @property
     def can_launch(self):
@@ -269,16 +418,32 @@ class LauncherApp:
         return hash((self.app_id, self.name))
 
 
+SEARCH_ALIASES = {
+    "os.ming.app.files": ("文件管理器", "我的存储", "磁盘"),
+    "os.ming.app.browser": ("浏览器", "网页", "Firefox"),
+    "os.ming.app.recorder": ("录屏", "截图", "屏幕录制", "剪辑"),
+    "os.ming.app.store": ("软件商店", "应用市场", "Ming Store"),
+    "os.ming.app.music": ("听岚", "音乐播放器", "歌单", "曲库", "音乐"),
+    "os.ming.app.tea": ("铭荼", "Ming Tea", "AI", "助手"),
+    "os.ming.app.settings": ("系统设置", "控制面板"),
+    "papyrus-workbench": ("办公", "表格", "演示", "幻灯片", "文档", "Office", "PDF"),
+}
+
+
 def app_from_entry(entry):
     """DesktopEntry → LauncherApp（display_name 的三级回退已在 dock_model 里）。"""
+    name = display_name(entry)
+    aliases = [entry.display_name] if name != entry.display_name else []
     return LauncherApp(
         app_id=entry.app_id,
-        name=entry.display_name,
+        name=name,
         generic_name=entry.generic_name,
         icon=entry.icon,
         exec_argv=entry.exec_argv,
         desktop_file=entry.desktop_file,
-        keywords=entry.keywords,
+        keywords=entry.keywords + aliases + list(SEARCH_ALIASES.get(entry.app_id, ())),
+        category=category(entry),
+        source_digest=entry.source_digest,
     )
 
 
@@ -560,3 +725,29 @@ def should_close_after_launch(app):
     · 没有可启动的 argv → **不关**（关掉会留下"点了没反应"的观感）
     """
     return bool(app is not None and getattr(app, "can_launch", False))
+
+
+def frequent_caption(app):
+    """Short factory captions only. Custom titles and full search names stay intact."""
+    return {
+        ("papyrus-workbench", "Papyrus 文档工作台"): "Papyrus",
+        ("os.ming.app.recorder", "铭录工作台"): "铭录",
+        ("os.ming.app.photos", "照片 · 铭览"): "照片",
+    }.get((app.app_id, app.name), app.name)
+
+
+def frequent_apps(catalog, pinned):
+    """Preserve the user's order, then fill spare cells with everyday tools."""
+    defaults = ("calculator", "notes", "calendar", "reader", "music", "ime",
+                "open-package", "updates", "care", "backup", "monitor","checksum")
+    priority = dict(pinned)
+    for suffix in defaults:
+        app_id = "os.ming.app." + suffix
+        if app_id not in priority:
+            priority[app_id] = len(priority)
+    def rank(app):
+        if app.app_id in priority:
+            return priority[app.app_id]
+        helper = app.app_id.casefold().startswith(("org.fcitx.", "fcitx5", "display-im", "im-config"))
+        return len(priority)+int(helper)
+    return sorted(catalog, key=rank)

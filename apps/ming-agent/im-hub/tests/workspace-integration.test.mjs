@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmod, mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { join } from 'node:path';
@@ -19,7 +19,7 @@ function receiver(socket) {
       if (at >= 0) return queue.splice(at, 1)[0];
       await new Promise(resolve => { const timer = setTimeout(resolve, 20); notify = () => { clearTimeout(timer); resolve(); }; });
     }
-    throw new Error(`Timed out waiting for ${type}`);
+    throw new Error(`Timed out waiting for ${type}: ${JSON.stringify(queue)}`);
   };
 }
 
@@ -78,6 +78,11 @@ test('SCA workspace queues once, relays runtime to the right session, persists F
   socket.send(JSON.stringify({type: 'hello', token: user, since_seq: 0}));
   await next('welcome');
   const request = {type: 'msg', kind: 'text', client_msg_id: 'message1', body: '做记账本', model_id: 'qa/ledger-model'};
+  request.model_policy = {
+    main: {model: request.model_id, effort: 'auto'},
+    child: {model: 'auto', effort: 'medium'},
+    grandchild: {model: 'auto', effort: 'high'},
+  };
   socket.send(JSON.stringify(request));
   const message = await next('msg');
   assert.equal(message.session_id, created.id);
@@ -91,6 +96,7 @@ test('SCA workspace queues once, relays runtime to the right session, persists F
   assert.equal(queued.commands.length, 1);
   assert.equal(queued.commands[0].id, 'message1');
   assert.equal(queued.commands[0].modelId, 'qa/ledger-model');
+  assert.deepEqual(queued.commands[0].policy, request.model_policy);
   const runId = crypto.randomUUID();
   const event = {sessionId: created.id, runId, seq: 1, kind: 'text', text: '已完成记账本'};
   const workspace = {feed: {preferences: {prompt: '科技'}, editions: [{id: 'ed1', title: '今日阅读', status: 'completed', units: [{id: 'unit1', title: '知识', summary: '摘要', content: '正文'}]}]}, ideas: [], resources: []};
@@ -197,7 +203,8 @@ test('offline host history remains paginated and a replacement host cannot recei
   const api = (path, token, body) => mf.dispatchFetch(`https://im.test${path}`, {method: body ? 'POST' : 'GET',
     headers: {Authorization: `Bearer ${token}`, 'content-type': 'application/json'},
     ...(body ? {body: JSON.stringify(body)} : {})});
-  const sync = (hostId, sessions = [], events = []) => api('/api/relay/sync', relay, {hostId, sessions, events, acks: []});
+  const hostKey = 'c'.repeat(64);
+  const sync = (hostId, sessions = [], events = []) => api('/api/relay/sync', relay, {hostId, hostKey, sessions, events, acks: []});
   const events = Array.from({length: 4}, (_, i) => ({sessionId: session, runId, seq: i + 1, kind: 'text', text: '账'.repeat(120_000)}));
   assert.equal((await sync('old-host', [{id: session, title: '原主机对话'}], events)).status, 200);
   const first = await (await api(`/api/history?session=${session}`, user)).json();
@@ -211,6 +218,13 @@ test('offline host history remains paginated and a replacement host cannot recei
   assert.equal((await sync('new-host')).status, 200);
   const available = (await (await api('/api/sessions', user)).json()).sessions.find(item => item.id === session);
   assert.equal(available.hostAvailable, false);
+  const file = crypto.randomUUID();
+  const fileUrl = `https://im.test/api/files/${file}?session_id=${session}`;
+  const contents = '离线时上传';
+  const upload = await mf.dispatchFetch(fileUrl, {method: 'POST', body: contents,
+    headers: {Authorization: `Bearer ${user}`, 'X-Ming-Filename': 'offline.txt',
+      'X-Ming-File-Size': String(Buffer.byteLength(contents))}});
+  assert.equal(upload.status, 201);
   const response = await mf.dispatchFetch(`https://im.test/ws?session=${session}&token=${user}`, {headers: {Upgrade: 'websocket'}});
   const socket = response.webSocket;
   socket.accept();
@@ -226,6 +240,12 @@ test('offline host history remains paginated and a replacement host cannot recei
   assert.equal((await next('error')).code, 'host_unavailable');
   assert.deepEqual((await (await sync('new-host')).json()).commands, []);
   assert.deepEqual((await (await api(`/api/history?session=${session}&after=${second.next_seq}`, user)).json()).messages, []);
+  socket.send(JSON.stringify({type: 'msg', kind: 'text', client_msg_id: 'queued-file', body: '回来看附件', attachments: [file]}));
+  assert.equal((await next('msg')).body.attachments[0].id, file);
+  assert.equal(await (await mf.dispatchFetch(fileUrl, {headers: {Authorization: `Bearer ${user}`}})).text(), contents);
+  assert.deepEqual((await (await sync('new-host')).json()).commands, []);
+  const commands = (await (await sync('old-host')).json()).commands;
+  assert.deepEqual(commands.map(command => [command.id, command.hostId]), [['queued-file', 'old-host']]);
 });
 
 test('simultaneous relays receive commands and events only for their owned sessions', async t => {
@@ -323,6 +343,15 @@ test('main conversation keeps its history when the selected host changes and pin
   await send('first', '给桌面');
   assert.equal((await api('/api/hosts', user, 'PUT', {hostId: 'official-a'})).status, 200);
   await send('second', '给 VPS');
+  // A phone reconnecting after a host switch must not redirect an old queued prompt.
+  socket.send(JSON.stringify({type: 'msg', kind: 'text', client_msg_id: 'old-destination', body: '仍给桌面', expected_host_id: 'desktop-a'}));
+  const staleHost = await next('error');
+  assert.equal(staleHost.code, 'host_changed');
+  assert.equal(staleHost.client_msg_id, 'old-destination');
+  // Already accepted requests can still be reconciled using their original ID.
+  socket.send(JSON.stringify({type: 'msg', kind: 'text', client_msg_id: 'first', body: '给桌面', expected_host_id: 'desktop-a'}));
+  assert.equal((await next('msg')).client_msg_id, 'first');
+
   assert.deepEqual((await (await sync(desktop, 'desktop-a')).json()).commands.map(({id, hostId}) => [id, hostId]), [['first', 'desktop-a']]);
   assert.deepEqual((await (await sync(official, 'official-a', [], [{id: 'first'}])).json()).commands.map(({id, hostId}) => [id, hostId]),
     [['second', 'official-a']]);
@@ -354,19 +383,32 @@ test('the Hub round-trips remote chat and reading actions through DesktopImRelay
   const sca = join(root, 'ming-ai');
   const chatRequests = [];
   const chatTools = [];
+  const modelFiles = [];
   let discontinued = false;
   let feedRequests = 0;
   const broker = createServer(async (request, response) => {
     const data = [];
     for await (const chunk of request) data.push(chunk);
     const payload = JSON.parse(Buffer.concat(data));
+    if (request.url === '/search') {
+      response.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({topic: 'news', depth: 'advanced',
+        results: [{title: '家庭记账参考', url: 'https://news.example.test/ledger', content: '家庭财务报道。', published: null, score: 0.9}]}));
+      return;
+    }
     if (!payload.stream) {
       feedRequests++;
       const content = JSON.stringify({title: '今日阅读', units: [{title: '开展家庭记账', summary: '先按类别分组', content: '记录固定支出。'}]});
       response.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({choices: [{message: {content}}]}));
       return;
     }
-    const prompts = payload.messages.filter(item => item.role === 'user').map(item => typeof item.content === 'string' ? item.content : item.content.map(part => part.text).join(''));
+    const prompts = payload.messages.filter(item => item.role === 'user').map(item => {
+      const text = typeof item.content === 'string' ? item.content : item.content.map(part => part.text).join('');
+      const prefix = 'MING_USER_MESSAGE_V1\n';
+      if (!text.startsWith(prefix)) return text;
+      const envelope = JSON.parse(text.slice(prefix.length));
+      modelFiles.push(...(envelope.attachments ?? []));
+      return envelope.text;
+    });
     chatRequests.push(prompts);
     chatTools.push((payload.tools || []).map(tool => tool.function.name));
     const prompt = prompts.at(-1);
@@ -464,18 +506,38 @@ test('the Hub round-trips remote chat and reading actions through DesktopImRelay
   chat(firstClient, 'book', '做记账本');
   const completed = await run(firstClient, first.id);
   assert.equal(completed.events.at(-1).status, 'completed', JSON.stringify({events: completed.events, chatRequests}));
+  assert.equal(completed.events.filter(event => event.kind === 'start').length, 1);
   assert.equal(completed.events.filter(event => event.kind === 'text').map(event => event.text).join(''), '开始记账');
   assert.equal((await api(`/api/history?session=${first.id}`)).messages.filter(item => item.sender.kind === 'user').length, 1);
   assert.equal((await api(`/api/history?session=${second.id}`)).messages.length, 0);
 
-  chat(secondClient, 'slow', '先写再停止');
+  const attachmentId = crypto.randomUUID();
+  const attachmentText = '上月房租 1200';
+  const attachmentUrl = `https://im.test/api/files/${attachmentId}?session_id=${second.id}`;
+  const upload = await mf.dispatchFetch(attachmentUrl, {method: 'POST', body: attachmentText,
+    headers: {Authorization: `Bearer ${user}`, 'X-Ming-Filename': encodeURIComponent('预算.txt'),
+      'X-Ming-File-Size': String(Buffer.byteLength(attachmentText))}});
+  assert.equal(upload.status, 201);
+  secondClient.send({type: 'msg', kind: 'text', client_msg_id: 'slow', body: '先写再停止', attachments: [attachmentId]});
+
+  const accepted = await secondClient.next('msg');
+  assert.equal(accepted.body.attachments[0].id, attachmentId);
+  const started = await secondClient.next('runtime');
+  assert.equal(started.event.kind, 'start');
+  assert.equal(started.event.hasFiles, true);
+  assert.equal(started.event.text, undefined);
   const partial = await secondClient.next('runtime');
+  assert.equal(started.event.runId, partial.event.runId);
   assert.equal(partial.event.kind, 'text');
   assert.equal(partial.session_id, second.id);
   secondClient.send({type: 'stop', client_msg_id: 'stop-remote', run_id: partial.event.runId});
   const stopped = await run(secondClient, second.id);
   assert.equal(stopped.events.at(-1).status, 'stopped');
   assert.equal(discontinued, true);
+  const localSecond = relay.store.owned('round-trip').find(item => item.remote_id === second.id).local_id;
+  const received = await controller.files.get(localSecond, attachmentId);
+  assert.equal(await readFile(received.path, 'utf8'), attachmentText);
+  assert.deepEqual(modelFiles, [{name: '预算.txt', content: attachmentText}]);
 
   firstClient.socket.close();
   await relay.close();
@@ -487,6 +549,17 @@ test('the Hub round-trips remote chat and reading actions through DesktopImRelay
   const continued = await run(resumed, first.id, completed.cursor);
   assert.equal(continued.events.filter(event => event.kind === 'text').map(event => event.text).join(''), '继续记账');
   assert.deepEqual(chatRequests, [['做记账本'], ['先写再停止'], ['做记账本', '继续修改']]);
+
+  const localPath = join(root, '清单.txt');
+  await writeFile(localPath, '本机附件');
+  const localFile = await controller.files.importPath(first.id, localPath);
+  controller.send(first.id, '同步本机附件', {attachments: [localFile]});
+  const synced = await resumed.next('runtime');
+  assert.equal(synced.event.attachments[0].id, localFile.id);
+  const download = await mf.dispatchFetch(`https://im.test/api/files/${localFile.id}?session_id=${first.id}`,
+    {headers: {Authorization: `Bearer ${user}`}});
+  assert.equal(await download.text(), '本机附件');
+  await run(resumed, first.id);
 
   const action = async (id, name, payload) => {
     await api('/api/workspace/action', {client_msg_id: id, action: name, payload});
@@ -507,7 +580,7 @@ test('the Hub round-trips remote chat and reading actions through DesktopImRelay
     if (edition?.status === 'completed') break;
     await delay(25);
   }
-  assert.equal(edition?.title, '今日阅读');
+  assert.equal(edition?.title, '今日阅读', edition?.error);
   const pick = {editionId: edition.id, unitId: edition.units[0].id};
   assert.equal((await action('read-unit', 'feed.read', pick)).status, 'completed');
   assert.equal((await action('save-unit', 'feed.react', {...pick, reaction: 'love', saved: true})).status, 'completed');

@@ -1,0 +1,285 @@
+#!/bin/bash
+# Invoked inside an isolated image filesystem only.
+set -Eeuo pipefail
+[[ -f /tmp/ming-build/iso27/.building && $EUID == 0 ]]
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export DEBIAN_FRONTEND=noninteractive
+cd /tmp/ming-build
+MING_OS_VERSION=$(cat iso27/version)
+case "$MING_ISO_PROFILE" in
+    release-candidate)
+        case "$MING_BUILD_REF:$MING_OS_VERSION" in
+            refs/heads/codex/ming-os-27-release:27.0.0|refs/heads/codex/ming-os-27-0-1:27.0.1|refs/heads/codex/ming-os-27-0-2:27.0.2|refs/heads/codex/ming-os-27-0-3:27.0.3) ;;
+            *) exit 64 ;;
+        esac ;;
+    beta-candidate) [[ $MING_OS_VERSION == 27.0.0-rc.3 ]] ;;
+    vm-test) [[ $MING_OS_VERSION =~ ^27[.]0[.]0-(alpha|beta|rc)[.][0-9]{1,2}$ ]] ;;
+    *) exit 64 ;;
+esac
+export MING_USER=minglive MING_OS_VERSION
+install -d /usr/share/ming-os
+printf '%s\n' '青岚流光' >/usr/share/ming-os/display-codename
+install -d /usr/lib/ming-os /usr/local/lib/ming-os /etc/ming-update /etc/lightdm/lightdm.conf.d /etc/skel/.config
+sed -i 's/^# *zh_CN.UTF-8 UTF-8/zh_CN.UTF-8 UTF-8/;s/^# *en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen
+locale-gen
+editor=nm-connection-editor
+if ! apt-cache show "$editor" >/dev/null 2>&1; then
+    editor=network-manager-gnome
+fi
+apt-get -o Acquire::Retries=3 install --no-install-recommends -yq gir1.2-lightdm-1 gpg libpam-gnome-keyring iwd fprintd libpam-fprintd libfprint-2-2 "$editor" \
+    libxcb-res0 libarchive-tools rpm flatpak gir1.2-flatpak-1.0 va-driver-all libva-drm2 libva-x11-2 vainfo gnome-disk-utility simple-scan gnome-calculator \
+    blueman nftables libime-bin fcitx5-pinyin ddcutil fcitx5-config-qt fcitx5-rime librime-data rime-data-luna-pinyin python3-apt gpgv clamav clamav-freshclam \
+    plymouth plymouth-themes
+# On shutdown the stateless Bluetooth media proxy can block an entire
+# desktop session until the 90s systemd user default expires. Bound that
+# single unit without changing application or system-wide shutdown limits.
+test -f /usr/lib/systemd/user/mpris-proxy.service
+install -d -m755 /etc/systemd/user/mpris-proxy.service.d
+cat >/etc/systemd/user/mpris-proxy.service.d/50-ming-stop.conf <<'MPRIS'
+[Service]
+TimeoutStopSec=4s
+MPRIS
+# Bound only the document broker's teardown. Do not change the session's
+# global stop timeout or the stop policy of any document editor.
+test -f /usr/lib/systemd/user/xdg-document-portal.service
+test -x /usr/libexec/xdg-document-portal
+install -Dm644 iso27/document-portal-stop.conf \
+    /etc/systemd/user/xdg-document-portal.service.d/50-ming-stop.conf
+# On-demand scanning. No resident scanning or download at login.
+systemctl disable clamav-freshclam.service
+# Keep wpa_supplicant as the default. Switch only on an explicit Settings action.
+systemctl disable iwd.service
+ln -s /usr/local/sbin/ming-radio-repair /usr/local/bin/ming-radio-repair
+printf 'LANG=zh_CN.UTF-8\nLANGUAGE=zh_CN:zh\n' >/etc/default/locale
+ln -sf /usr/share/zoneinfo/Asia/Shanghai /etc/localtime
+echo Asia/Shanghai >/etc/timezone
+echo ming-os >/etc/hostname
+printf '127.0.0.1 localhost\n127.0.1.1 ming-os\n::1 localhost\n' >/etc/hosts
+printf 'KEYMAP=us\n' >/etc/vconsole.conf
+printf '[Seat:*]\nuser-session=ming-session\ngreeter-session=ming-lightdm-greeter\ngreeter-hide-users=false\ngreeter-show-manual-login=true\nallow-guest=false\n' >/etc/lightdm/lightdm.conf.d/50-ming.conf
+printf '[greeter]\nbackground=/usr/share/backgrounds/ming/terrace.png\nshow-clock=true\n' >/etc/lightdm/lightdm-gtk-greeter.conf
+ln -sfn /lib/systemd/system/lightdm.service /etc/systemd/system/display-manager.service
+systemctl set-default graphical.target
+systemctl enable NetworkManager.service systemd-timesyncd.service
+# Narrowly scoped runtime sleep selection for Q35 VMs using SeaBIOS.
+install -m755 assets/standby27/mode.py /usr/local/lib/ming-os/standby27
+install -m644 assets/standby27/ming-standby-mode.service /usr/lib/systemd/system/
+systemctl enable ming-standby-mode.service
+# Store the previous boot locally with a small cap for low-capacity devices.
+install -d /etc/systemd/journald.conf.d
+printf '[Journal]\nStorage=persistent\nSystemMaxUse=48M\nSystemMaxFileSize=8M\nMaxRetentionSec=7day\n' >/etc/systemd/journald.conf.d/50-ming.conf
+cat >/etc/systemd/system/ming-live.service <<'LIVE'
+[Unit]
+Description=Ming OS live boot environment
+ConditionKernelCommandLine=boot=live
+After=local-fs.target
+Before=display-manager.service lightdm.service
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ming-live-init
+RemainAfterExit=true
+[Install]
+WantedBy=multi-user.target
+LIVE
+systemctl enable ming-live.service
+# Only the fresh image: Debian USB event-triggered printing and local-only listeners.
+/usr/bin/python3 -IB iso27/printer-profile --apply
+install -Dm755 assets/ming-printer-status.py /usr/local/bin/ming-printer-status
+install -m755 iso27/live-init /usr/local/sbin/ming-live-init
+install -m755 iso27/ming-live-install /usr/local/sbin/
+install -m755 iso27/ming-install /usr/local/bin/
+install -m644 assets/ming_install27.py /usr/local/lib/ming-os/
+install -m755 iso27/target /usr/local/sbin/ming-target27
+install -Dm755 assets/ming-first-run.py /usr/libexec/ming-first-run
+install -Dm755 iso27/owner/install /usr/libexec/ming-owner-install
+install -Dm755 iso27/owner/owner.py /usr/libexec/ming-owner-init
+install -Dm755 iso27/owner/view.py /usr/libexec/ming-owner-view
+# Only the completed guided installation enables this unit on its own A root.
+install -Dm644 iso27/owner/ming-owner-setup.service /usr/lib/systemd/system/ming-owner-setup.service
+cat >/usr/share/polkit-1/actions/os.ming.live.policy <<'POL'
+<?xml version="1.0" encoding="UTF-8"?>
+<policyconfig><vendor>Ming OS</vendor>
+<action id="os.ming.live.install">
+  <description>Install Ming OS from live media</description>
+  <message>确认启动 Ming OS 安装程序</message>
+  <defaults><allow_any>no</allow_any><allow_inactive>no</allow_inactive><allow_active>auth_admin</allow_active></defaults>
+  <annotate key="org.freedesktop.policykit.exec.path">/usr/local/sbin/ming-live-install</annotate>
+  <annotate key="org.freedesktop.policykit.exec.allow_gui">true</annotate>
+</action></policyconfig>
+POL
+cat >/etc/xdg/autostart/ming-polkit.desktop <<'POL'
+[Desktop Entry]
+Type=Application
+Name=Ming authorization
+OnlyShowIn=Ming;
+Exec=lxpolkit
+POL
+install -Dm644 assets/ming-os-logo.png /usr/share/pixmaps/ming-os-logo.png
+install -m644 assets/ming_argparse.py /usr/local/sbin/
+install -m644 assets/ming_apt_plan.py assets/ming_install_review.py assets/ming_market27.py assets/ming_wps_handoff.py assets/ming_wps_maintenance.py /usr/local/lib/ming-os/
+# The final transaction can ingest authenticated local files and cached
+# dependencies only. APT's regular transport set is left untouched.
+offline=/usr/local/lib/ming-os/apt-file-methods
+mkdir -m755 "$offline"
+for method in file copy; do
+    test -x "/usr/lib/apt/methods/$method"
+    ln -s "/usr/lib/apt/methods/$method" "$offline/$method"
+done
+for name in ming-package-installer ming-store-control ming-installer-verify ming-install-mode ming-account-control ming-admin-bootstrap ming-security-control; do
+    install -m755 "assets/$name.py" "/usr/local/sbin/$name"
+done
+# Restore only Ming's own table at boot without activating Debian's global nftables service.
+install -Dm644 config/security/ming-owned-firewall.service /etc/systemd/system/ming-owned-firewall.service
+systemctl enable ming-owned-firewall.service
+install -m755 assets/ming-detect-other-os /usr/local/sbin/
+for name in ming-storage-status ming-display-control ming-device-control ming-appearance-control ming-input-repair ming-hardware-status ming-toolbox ming-audio-session ming-performance-status ming-performance-policy; do
+    install -m755 "assets/$name.py" "/usr/local/bin/$name"
+done
+install -m644 assets/ming-shell-common.py assets/ming-diagnostic-bundle.py /usr/local/lib/ming-os/
+install -m644 assets/ming_argparse.py /usr/lib/ming-os/
+install -d -m700 /var/cache/ming-os/store
+install -d /usr/share/ming-os/store/catalog
+install -m644 assets/ming-store-catalog/*.json /usr/share/ming-os/store/catalog/
+# Keep incomplete or unsafe new additions out of the image. Existing C04
+# entries are checked byte-for-byte at the record level and retained.
+python3 -IB /tmp/ming-build/iso27/reviewed-catalog.py
+install -Dm644 iso27/tested-apps.json /usr/share/doc/ming-os/software-validation.json
+install -Dm644 iso27/feedback-apps2702.json /usr/share/doc/ming-os/software-feedback-validation.json
+install -m644 assets/trusted-keys/ota-release.minisign.pub assets/ota-release.minisign.pub
+install -d /etc/ming-os/store
+# The verified public API accepts only explicitly reviewed, closed-schema reports.
+# No automatic upload, attachments or log collection.
+install -m644 iso27/feedback27-policy.json /etc/ming-os/feedback27-policy.json
+echo "ec9613dcc9501d1e1c2e38e783b69c69f9158a4d26b876285d0a09fb6dc218cd  assets/trusted-keys/spark-store.asc" | sha256sum -c -
+gpg --batch --dearmor --output /etc/ming-os/store/spark-archive-keyring.gpg assets/trusted-keys/spark-store.asc
+echo "49dfc2d391822e0e50ac9d79b94ff2b5a4ebebff9939cea056733fef01b9baa4  /etc/ming-os/store/spark-archive-keyring.gpg" | sha256sum -c -
+chmod 644 /etc/ming-os/store/spark-archive-keyring.gpg
+ln -s /usr/local/bin/ming-settings /usr/local/bin/ming-control-center
+bash modules/06_ota_update.sh
+bash iso27/upgrade-services
+if [[ $MING_OS_VERSION == 27.0.[23] && $MING_ISO_PROFILE == release-candidate ]]; then
+    bash iso27/owner/profile
+fi
+if [[ $MING_OS_VERSION == 27.0.3 && $MING_ISO_PROFILE == release-candidate ]]; then
+    bash iso27/owner/scallion_profile
+fi
+# The maintenance service is D-Bus activated, never a permanent login grant.
+install -Dm755 assets/developer27/broker.py /usr/libexec/ming-developer-broker
+install -Dm644 assets/developer27/org.mingos.Developer1.conf /usr/share/dbus-1/system.d/org.mingos.Developer1.conf
+install -Dm644 assets/developer27/org.mingos.Developer1.service /usr/share/dbus-1/system-services/org.mingos.Developer1.service
+install -Dm644 assets/developer27/org.mingos.developer.policy /usr/share/polkit-1/actions/org.mingos.developer.policy
+install -Dm644 assets/developer27/ming-developer.service /usr/lib/systemd/system/ming-developer.service
+case "${MING_ISO_PROFILE:-vm-test}" in
+beta-candidate|release-candidate)
+    # No VM probes, synthetic account, first-login override or lab keys.
+    install -Dm644 LICENSE /usr/share/doc/ming-os/copyright
+    test -x /usr/sbin/make-ssl-cert
+    install -Dm644 iso27/ming-local-certificate.service /usr/lib/systemd/system/ming-local-certificate.service
+    systemctl enable ming-local-certificate.service
+    ;;
+vm-test)
+# Only a laboratory VM explicitly marked in its DMI, with the synthetic test
+# account and the non-release profile, can run this one-shot local measurement.
+install -m755 iso27/metrics27 /usr/lib/ming-os/metrics27
+cat >/etc/xdg/autostart/ming-qa-metrics.desktop <<'QA'
+[Desktop Entry]
+Type=Application
+Name=Ming VM idle sample
+OnlyShowIn=Ming;
+Exec=/usr/lib/ming-os/metrics27
+NoDisplay=true
+QA
+    ;;
+*) exit 64 ;;
+esac
+# The per-login scheduler now owns all user notifications. Do not race
+# the retired root timers or start an upgrade without user confirmation.
+systemctl disable ming-update-check.timer ming-update-boot-check.timer
+# Refresh signed APT indexes only; package installation is always separate.
+printf 'APT::Periodic::Enable "1";\nAPT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "0";\n' >/etc/apt/apt.conf.d/25ming-indexes
+bash apps/ming-browser/install.sh --image
+install -m755 apps/ming-browser/storage-launch.py /usr/local/bin/ming-firefox
+install -Dm644 apps/ming-browser/storage-prefs.js /usr/lib/firefox-esr/defaults/pref/ming-storage.js
+install -m644 apps/ming-browser/ming-storage.cfg /usr/lib/firefox-esr/ming-storage.cfg
+mv /usr/share/applications/ming-firefox.desktop /usr/share/applications/ming-browser.desktop
+bash modules/09_ai_services.sh
+# The browser's activation path has the same system-account contract.
+install -m644 system/ming-ai/{ming_beta,ming_beta_manifest}.py /usr/lib/ming-os/
+install -m755 system/ming-ai/ming-beta-stage /usr/local/sbin/ming-beta-stage
+install -Dm644 iso27/ming-beta-scratch.conf /usr/lib/tmpfiles.d/ming-beta-scratch.conf
+install -Dm644 system/ming-ai/org.mingos.beta-stage.policy /usr/share/polkit-1/actions/org.mingos.beta-stage.policy
+export MING_IMAGE_NOTICE=/tmp/ming-build/tools/iso27-apps/copyright
+sh apps/ming-checksum/build-deb.sh /tmp/ming-build/checksum-deb
+apt-get install -yqq --no-install-recommends /tmp/ming-build/checksum-deb/ming-checksum_0.1.0-1_all.deb
+repo=/usr/share/ming-os/packages
+install -d -m755 "$repo"
+install -m644 checksum-deb/*.deb "$repo/"
+bash tools/iso27-apps/build-native "$repo"
+apt-get -yqq --no-install-recommends install "$repo"/*.deb
+for app in ming-compat ming-mirrors; do
+    dest=/usr/local/lib/ming-os/$app
+    install -d "$dest"
+    install -m644 apps/$app/*.py "$dest/"
+    chmod 755 "$dest/main.py"
+    ln -s "../lib/ming-os/$app/main.py" "/usr/local/bin/$app"
+done
+install -m755 apps/ming-mirrors/ming-set-mirror apps/ming-compat/ming-wine-on-demand /usr/local/sbin/
+install -m644 assets/ming_appimage_storage.py /usr/local/lib/ming-os/
+install -m755 assets/ming-appimage-installer.py /usr/local/bin/ming-appimage-installer
+install -m755 assets/ming-wine-installer.py /usr/local/bin/ming-wine-installer
+install -m644 apps/ming-compat/{ming-compat,ming-open-package}.desktop /usr/share/applications/
+install -m644 apps/ming-compat/{center.css,ming-open-package.svg} /usr/local/lib/ming-os/ming-compat/
+install -m644 apps/ming-compat/{ming-open-package,ming-compat}.svg /usr/share/icons/hicolor/scalable/apps/
+chmod 755 /usr/local/lib/ming-os/ming-compat/center.py
+ln -s ../lib/ming-os/ming-compat/center.py /usr/local/bin/ming-open-package
+install -Dm644 apps/ming-compat/ming-installable.xml /usr/share/mime/packages/ming-installable.xml
+update-mime-database /usr/share/mime
+cat >/usr/share/applications/ming-local-deb.desktop <<'DESKTOP'
+[Desktop Entry]
+Type=Application
+Name=Ming 软件安装
+Exec=ming-store --local-deb %f
+Icon=ming-store
+NoDisplay=true
+MimeType=application/vnd.debian.binary-package;application/x-deb;
+DESKTOP
+cat >/etc/xdg/mimeapps.list <<'MIME'
+[Default Applications]
+inode/directory=ming-files.desktop
+application/pdf=ming-reader.desktop
+image/png=ming-photos.desktop
+image/jpeg=ming-photos.desktop
+image/webp=ming-photos.desktop
+video/mp4=ming-video.desktop
+video/webm=ming-video.desktop
+video/x-matroska=ming-video.desktop
+application/vnd.debian.binary-package=ming-open-package.desktop
+application/x-deb=ming-open-package.desktop
+application/x-rpm=ming-open-package.desktop
+application/vnd.appimage=ming-open-package.desktop
+application/x-iso9660-appimage=ming-open-package.desktop
+application/x-appimage=ming-open-package.desktop
+application/vnd.flatpak=ming-open-package.desktop
+application/vnd.flatpak.ref=ming-open-package.desktop
+application/vnd.snap=ming-open-package.desktop
+application/x-snap=ming-open-package.desktop
+application/x-msi=ming-open-package.desktop
+application/x-msdownload=ming-open-package.desktop
+application/vnd.microsoft.portable-executable=ming-open-package.desktop
+application/x-ms-dos-executable=ming-open-package.desktop
+text/html=ming-browser.desktop
+x-scheme-handler/http=ming-browser.desktop
+x-scheme-handler/https=ming-browser.desktop
+MIME
+update-desktop-database /usr/share/applications
+bash iso27/calamares-config
+python3 -IB iso27/bootsplash/stage.py /
+install -d /etc/grub.d
+printf 'COMPRESS=zstd\n' > /etc/initramfs-tools/conf.d/ming
+# Include signed in-tree Apple SPI input modules in every initramfs rebuild.
+# The boot script probes only selected pre-T2 Apple DMI + ACPI hardware.
+install -Dm755 iso27/mac-spi-hook /etc/initramfs-tools/hooks/ming-apple-spi
+install -Dm755 iso27/mac-spi-init-top /etc/initramfs-tools/scripts/init-top/ming-apple-spi
+update-initramfs -u -k all
+apt-get clean
+test -z "$(dpkg --audit)"

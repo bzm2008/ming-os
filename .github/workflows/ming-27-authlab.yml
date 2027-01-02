@@ -1,0 +1,87 @@
+name: Ming 27 private login and lock regression
+on:
+  push:
+    branches: [codex/ming-os-27-release]
+    paths: ['tools/vm27/authlab-candidate', 'tools/vm27/authlab-checkpoint']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  authlab:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Bind all four candidate fields to the successful diagnostic image job
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test ! -e "$RUNNER_TEMP/authlab-report.json"
+          echo '{"passed":false,"stage":"image-identity"}' > "$RUNNER_TEMP/authlab-report.json"
+          pin=tools/vm27/authlab-candidate
+          [[ -f "$pin" && ! -L "$pin" && $(awk 'END {print NR}' "$pin") == 1 ]]
+          [[ $(cat "$pin") =~ ^[1-9][0-9]{5,15}\ [a-f0-9]{40}\ [a-f0-9]{64}\ [1-9][0-9]{8,9}$ ]]
+          read -r run sha digest size <<< "$(cat "$pin")"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" '
+            .head_repository.full_name=="bzm2008/ming-os" and .head_sha==$sha and
+            .head_branch=="codex/ming-os-27-release" and .path==".github/workflows/ming-27-iso.yml"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e '
+            any(.jobs[]; .name=="image" and .conclusion=="success")'
+          gh run download "$run" -n "ming27-release-$sha" --dir "$RUNNER_TEMP/media"
+          for file in build.json audit.json ming-os-27.0.0-amd64.iso; do
+            test -f "$RUNNER_TEMP/media/$file" && test ! -L "$RUNNER_TEMP/media/$file" || exit 1
+          done
+          jq -e --arg sha "$sha" --arg hash "$digest" --argjson bytes "$size" '
+            .source_commit==$sha and .iso_sha256==$hash and .iso_size==$bytes and
+            .architecture=="amd64" and .version=="27.0.0" and .profile=="release-candidate" and
+            .release_eligible==true' "$RUNNER_TEMP/media/build.json"
+          jq -e '.ok == true and .rootfs.errors == []' "$RUNNER_TEMP/media/audit.json"
+          echo "CANDIDATE_SHA=$sha" >> "$GITHUB_ENV"
+      - name: Prepare the KVM runner and verify refusal cases
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          sudo apt-get -qq update
+          sudo apt-get -o Acquire::Retries=3 -yqq install --no-install-recommends qemu-system-x86 qemu-utils \
+            fdisk e2fsprogs python3-pil python3-guestfs tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng
+          # Use the Debian 13 image digest from the D02 build. Only the two
+          # virtual display executables cross into the lab, with no host mount.
+          display=$(docker create --platform linux/amd64 debian:13@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c \
+            sh -ec 'apt-get -qq update
+              cd /tmp
+              apt-get -o Acquire::Retries=3 download xvfb
+              dpkg-deb -x xvfb_*_amd64.deb /display
+              test -x /display/usr/bin/Xvfb && test -x /display/usr/bin/xvfb-run')
+          trap 'docker rm -f "$display" >/dev/null' EXIT
+          timeout 150s docker start -a "$display"
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$display")" = 0
+          install -d -m700 "$RUNNER_TEMP/display"
+          for tool in Xvfb xvfb-run; do
+            docker cp "$display:/display/usr/bin/$tool" "$RUNNER_TEMP/display/$tool"
+          done
+          if ! compgen -G "/boot/vmlinuz-*" >/dev/null; then
+            sudo apt-get -yqq --no-install-recommends install linux-image-virtual
+          fi
+          /usr/bin/python3 -B -m unittest discover -s tests -p test_authlab27.py
+      - name: Check the private PAM session and subsequent normal owner login offline
+        run: |
+          set -euo pipefail
+          sudo timeout --kill-after=15s 1440s unshare --net -- env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 \
+            GITHUB_ACTIONS=true CI=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" \
+            LIBGUESTFS_BACKEND=direct CANDIDATE_SHA="$CANDIDATE_SHA" \
+            /usr/bin/python3 -B tools/vm27/authlab_probe.py "$RUNNER_TEMP"
+          jq -e '.passed==true and .stage=="verified" and .owner_login=="verified"
+            and .oobe_receipt_preserved==true and .network=="none" and .disk_gib==48
+            and .events==["private","standard","skip","shade","set","unlock","expired","locked","complete"]' \
+            "$RUNNER_TEMP/authlab-report.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming27-authlab
+          path: ${{ runner.temp }}/authlab-report.json
+          retention-days: 7
+          if-no-files-found: error

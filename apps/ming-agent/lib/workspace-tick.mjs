@@ -1,7 +1,8 @@
+import { getAccount } from './sca-account.mjs';
 import { DesktopController } from './desktop-controller.mjs';
 import { attachWorkspace } from './workspace-runtime.mjs';
 
-const controller = new DesktopController();
+const controller = new DesktopController({account: getAccount});
 const runtime = attachWorkspace(controller);
 const { workspace } = runtime;
 

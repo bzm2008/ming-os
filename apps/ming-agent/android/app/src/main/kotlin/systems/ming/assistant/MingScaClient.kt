@@ -15,6 +15,7 @@ import okhttp3.Response
 import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import java.util.UUID
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -36,7 +37,8 @@ internal data class ScaUsage(
     val remaining: Double?,
     val currency: String?,
     val autoFreeRemaining: Long?,
-    val paid: Boolean
+    val paid: Boolean,
+    val mode: String = if (paid) "paid" else "free"
 )
 
 internal data class ScaModel(
@@ -128,6 +130,24 @@ internal class MingScaClient(private val origin: HttpUrl = "https://sca-hub.cn/"
         return MingHostState.parse(hostRequest(access, hostId))
     }
 
+    suspend fun workspace(access: ImAccess): WorkspaceSnapshot =
+        WorkspaceSnapshot.fromJson(workspaceRequest(access, "GET", null))
+
+    suspend fun workspaceAction(
+        access: ImAccess,
+        action: String,
+        payload: JSONObject,
+        requestId: String = "workspace-${UUID.randomUUID()}"
+    ): WorkspaceActionState {
+        val value = workspaceRequest(access, "POST", WorkspaceActionRequest.toJson(action, payload, requestId))
+        return WorkspaceActionState(
+            id = value.optString("id", requestId),
+            action = value.optString("action", action),
+            status = value.optString("status", "queued"),
+            error = value.optString("error")
+        )
+    }
+
     /** GET or PUT /api/hosts with the short-lived IM ticket. Legacy Workers answer 404 not_found. */
     private suspend fun hostRequest(access: ImAccess, hostId: String?): JSONObject =
         suspendCancellableCoroutine { result ->
@@ -164,23 +184,62 @@ internal class MingScaClient(private val origin: HttpUrl = "https://sca-hub.cn/"
             })
         }
 
+    private suspend fun workspaceRequest(access: ImAccess, method: String, body: JSONObject?): JSONObject =
+        suspendCancellableCoroutine { result ->
+            val url = access.hub.resolve("/api/workspace")!!
+            val request = Request.Builder().url(
+                if (method == "GET") url else access.hub.resolve("/api/workspace/action")!!
+            ).header("Cache-Control", "no-store")
+                .header("Authorization", "Bearer ${access.token}")
+                .method(method, body?.toString()?.toRequestBody(json))
+                .build()
+            val call = http.newCall(request)
+            result.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, error: IOException) =
+                    result.resumeWithException(IOException("工作区暂时无法读取。"))
+
+                override fun onResponse(call: Call, response: Response) {
+                    val outcome = try {
+                        response.use {
+                            val value = try { JSONObject(it.body?.string().orEmpty()) } catch (_: Exception) { JSONObject() }
+                            when {
+                                it.code == 401 -> throw ImTicketRejected()
+                                it.code == 403 -> throw IOException("当前票据无权访问工作区。")
+                                !it.isSuccessful -> throw IOException(value.optString("message", "工作区操作失败。"))
+                                else -> value
+                            }
+                        }
+                    } catch (failure: IOException) {
+                        result.resumeWithException(failure)
+                        return
+                    }
+                    result.resume(outcome)
+                }
+            })
+        }
+
     suspend fun usage(bearer: String): ScaUsage {
         val url = origin.newBuilder().addPathSegments("api/dev-api/software-auto/v1/usage").build()
         val value = request(url, "暂时无法读取主站套餐用量。", bearer, scaBearer = true)
-        val paid = value.optString("mode") == "paid"
+        val mode = value.optString("mode").ifBlank {
+            value.optJSONObject("tier")?.optString("key").orEmpty().ifBlank { value.optJSONObject("plan")?.optString("key").orEmpty() }
+        }
+        val paid = mode == "paid"
         val quota = if (paid) value.optJSONObject("quota") else value.optJSONObject("quota") ?: value
         val plan = if (paid) value.optJSONObject("tier") else value.optJSONObject("plan")
         val autoFree = value.optJSONObject("auto_free")
         return ScaUsage(
             planName = plan?.optString("name")?.takeIf(String::isNotBlank)
                 ?: plan?.optString("key")?.takeIf(String::isNotBlank)
-                ?: if (paid) "付费套餐" else "免费套餐",
+                ?: when (mode) { "paid" -> "付费套餐"; "payg" -> "按量付费"; else -> "免费套餐" },
             used = quota?.firstFinite("used_rmb", "monthly_used", "used"),
             limit = quota?.firstFinite("budget_rmb", "monthly_limit", "limit"),
             remaining = quota?.firstFinite("remaining_rmb", "monthly_remaining", "remaining"),
             currency = if (paid) "CNY" else null,
             autoFreeRemaining = autoFree?.optLong("remaining")?.takeIf { autoFree.has("remaining") },
-            paid = paid
+            paid = paid,
+            mode = mode
         )
     }
 

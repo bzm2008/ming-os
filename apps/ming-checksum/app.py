@@ -7,9 +7,15 @@ import threading
 import time
 
 import gi
+from gi.repository import GLib
+
+# On X11 GDK derives WM_CLASS during initialization.
+if __name__ == "__main__":
+    GLib.set_prgname("ming-checksum")
+
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
-from gi.repository import Gdk, Gio, GLib, Gtk
+from gi.repository import Gdk, Gio, Gtk
 from core import Cancelled, VerificationError, expected_from_file, expected_from_text, verify
 
 APP_ID = "cn.scahub.MingChecksum"

@@ -1,0 +1,27 @@
+name: Ming 27 architecture inventory
+on:
+  push:
+    branches: [codex/ming-os-27-dev]
+    paths: ['tools/beta27/ports/inventory.py', '.github/workflows/ming-27-ports.yml']
+permissions:
+  contents: read
+jobs:
+  suites:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 26
+    container: debian:13
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Read signed suites, keep the host package state separate
+        run: |
+          apt-get -qq update
+          DEBIAN_FRONTEND=noninteractive apt-get -yqq --no-install-recommends install python3 ca-certificates debian-archive-keyring
+          LC_ALL=C.UTF-8 python3 -IB tools/beta27/ports/inventory.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ming27-ports
+          path: /tmp/ports-check/debian.json
+          retention-days: 7

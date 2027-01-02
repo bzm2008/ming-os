@@ -1,0 +1,32 @@
+{
+  "run": 52543484619,
+  "image": "52533652684",
+  "image_sha256": "3251d6d0bbd55bb543e6fe45442a131e152cf1d148424929fdb504330f86e094",
+  "manifest_sha256": "403184f3c39988278288b5ec4fb5353c8021e088a9983f72e0c483fe417c95c1",
+  "baseline_packages": 1406,
+  "baseline_sha256": "958c329ba60879aec3bc3b23bc16de7ca68122610c7f41050cafa56207b95f1c",
+  "cases": {
+    "dingtalk": {
+      "report_sha256": "b6b80eb5043916a7dc8bd2372919cd34d0f1619edd471e7b1615ff8724fed16e",
+      "reviewed_object_sha256": "b63b8b47d1336d83d30095e2ddd9fde5108bd9c603513a84745601ca832aaf9d",
+      "planned_target_sha256": "4ea5de143caeffa1bb3395b6f5301ea89a2e5aafc09c428da0fd8fe8507e62a3",
+      "dependencies_only_sha256": "958c329ba60879aec3bc3b23bc16de7ca68122610c7f41050cafa56207b95f1c",
+      "actual_set_sha256": "4ea5de143caeffa1bb3395b6f5301ea89a2e5aafc09c428da0fd8fe8507e62a3",
+      "actual_new_packages": 1,
+      "installed_version_on_disk": true,
+      "transaction_marked": false,
+      "original_passed": false
+    },
+    "wps": {
+      "report_sha256": "3b1f44e3aa3850fa895f802cd301293886b8714ed96566ecc21ef7cde96b092e",
+      "reviewed_object_sha256": "7b3b25acb55f66471981e2884990c235013feb097214e833815eb6cc19e988be",
+      "planned_target_sha256": "3a71c8c845c14e22c6a7781113661fa8374665569d7ebb7e744dd062da15c7d8",
+      "dependencies_only_sha256": "3160beece7fde6e754ab99466b56acbf2d9ca8e67703598c1fa6659acaadbf29",
+      "actual_set_sha256": "3160beece7fde6e754ab99466b56acbf2d9ca8e67703598c1fa6659acaadbf29",
+      "actual_new_packages": 1,
+      "installed_version_on_disk": false,
+      "transaction_marked": false,
+      "original_passed": false
+    }
+  }
+}

@@ -123,6 +123,23 @@ class InteractionStateTests(unittest.TestCase):
 
 
 class DesktopSourceTests(unittest.TestCase):
+    def test_agent_prefers_installed_ming_assistant_without_losing_custom_or_legacy_apps(self):
+        namespace = load_phone_dedup_functions()
+        with tempfile.TemporaryDirectory() as directory:
+            applications = pathlib.Path(directory)
+            namespace["SYSTEM_APPLICATION_DIR"] = applications
+            names = ("papyrus.desktop", "xiahai-xiaoming.desktop", "ming-assistant.desktop", "custom-agent.desktop")
+            apps = []
+            for index, name in enumerate(names):
+                path = applications / name
+                path.write_text(f"[Desktop Entry]\nType=Application\nExec=/usr/bin/app-{index}\n", encoding="utf-8")
+                apps.append({"path": str(path), "basename": name})
+            deduplicate = namespace["deduplicate_apps"]
+            self.assertEqual([apps[2], apps[3]], deduplicate(apps))
+            for legacy in apps[:2]:
+                self.assertEqual([legacy, apps[3]], deduplicate([legacy, apps[3]]))
+                self.assertTrue(pathlib.Path(legacy["path"]).is_file())
+
     @classmethod
     def setUpClass(cls):
         cls.phone = PHONE_DESKTOP.read_text(encoding="utf-8")
@@ -197,7 +214,8 @@ class DesktopSourceTests(unittest.TestCase):
         core_start = self.phone.index("CORE_NAMES = {")
         core = self.phone[core_start:self.phone.index("}\nDESKTOP_ORDER", core_start)]
         self.assertIn('"Install Ming OS.desktop"', core)
-        self.assertIn('"xiahai-xiaoming.desktop"', core)
+        self.assertNotIn('"xiahai-xiaoming.desktop"', core)
+        self.assertIn('"ming-assistant.desktop"', core)
 
     def test_desktop_module_generates_the_live_installer_entry(self):
         installer = self.desktop[
@@ -1844,13 +1862,17 @@ class HardwareAndWirelessContractTests(unittest.TestCase):
         for marker in [
             "wifi_diagnostic_snapshot",
             "未检测到无线网卡",
-            "硬件无线开关或 BIOS",
             "缺少固件",
             "rfkill",
         ]:
             self.assertIn(marker, self.settings)
         wifi_helper = self.settings[self.settings.index("def wifi_diagnostic_snapshot"):
                                     self.settings.index("class MingSettings")]
+        # The shared device controller supplies the localized rfkill detail.
+        controller = (ROOT / "assets/ming-device-control.py").read_text(encoding="utf-8")
+        self.assertIn("硬件无线开关或 BIOS", controller)
+        self.assertIn("module.DeviceController().wifi_status()", wifi_helper)
+        self.assertIn('self.wifi_diagnostic_row.set_subtitle(self.wifi_diagnostic["detail"])', self.settings)
         self.assertIn("lsusb", wifi_helper)
         self.assertIn("USB", wifi_helper)
 
@@ -1860,8 +1882,8 @@ class HardwareAndWirelessContractTests(unittest.TestCase):
             "设备卡片",
             "ming-hardware-status",
             "型号：%s · 驱动：%s · 建议：%s",
-            "正常、注意或失败",
-            "原始诊断",
+            "已识别", "驱动已加载", "尚未验证", "不适用", "功能受限",
+            "脱敏摘要", "查看兼容报告",
         ]:
             self.assertIn(marker, self.settings)
 

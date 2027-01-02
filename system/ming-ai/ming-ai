@@ -3,10 +3,12 @@
 
 import base64
 import binascii
+from contextlib import contextmanager
 import errno
 import http.client
 import json
 import os
+import socket
 import threading
 import time
 import urllib.error
@@ -117,6 +119,42 @@ def stream_deltas(response):
                         yield content
 
 
+@contextmanager
+def browser_response(broker, request, timeout):
+    """Use the session broker only. A failed account request cannot select another provider."""
+    cancelled = getattr(request, "cancelled", None)
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.settimeout(timeout)
+        if not broker.socket_info or not os.path.samestat(broker.socket_info, broker.path.lstat()):
+            raise AIError("auth", "账户服务已变化，请重新发送")
+        sock.connect(str(broker.path))
+        conn = http.client.HTTPConnection("localhost", timeout=timeout)
+        conn.sock = sock
+        request.socket = sock
+        try:
+            if cancelled and cancelled.is_set():
+                raise AIError("offline", "已取消")
+            conn.request("POST", "/v1/chat/completions", body=request.data,
+                         headers={"X-Ming-App": "ming-browser", "Content-Type": "application/json",
+                                  "Connection": "close"})
+            with conn.getresponse() as response:
+                if response.status != 200:
+                    code = {401: "auth", 402: "quota", 403: "auth", 409: "auth",
+                            429: "quota", 503: "offline", 504: "timeout"}.get(response.status, "server")
+                    try:
+                        result = json.loads(response.read(4096))
+                        label = result["error"]["code"]
+                        if label in ("chat_unavailable", "billing_blocked", "denied", "conflict", "text_only"):
+                            code = label
+                    except (ValueError, TypeError, KeyError):
+                        pass
+                    raise AIError(code, "请检查 Ming 账户、额度与若蘅的云服务授权")
+                yield response
+        finally:
+            request.socket = None
+            conn.close()
+
+
 class MingAI:
     def __init__(self, config_path=None, quota_limit=None, opener=None):
         self.config_path = config_path or os.path.expanduser("~/.baiwork/config.json")
@@ -126,6 +164,8 @@ class MingAI:
         self.provider = "本机模型" if self.local_port is not None else "SiliconCloud"
         self.opener = opener or (urllib.request.build_opener(
             urllib.request.ProxyHandler({}), NoRedirect()).open if self.local_port is not None else urllib.request.urlopen)
+        self.broker = None
+        self._owner_streams = {}
         self._used = 0
         self._active_streams = 0
         self._active_chats = 0
@@ -133,6 +173,24 @@ class MingAI:
         self._last_activity = time.monotonic()
         self._connected = False
         self._error = "尚未连接"
+
+    def use_account(self, broker):
+        if self.local_port is None:
+            self.broker = broker
+            self.provider = "Ming 账户"
+            self.opener = lambda request, timeout: browser_response(broker, request, timeout)
+
+    def cancel_owner(self, owner):
+        with self._lock:
+            for sender, request in self._owner_streams.values():
+                if sender == owner:
+                    request.cancelled.set()
+                    active = getattr(request, "socket", None)
+                    if active is not None:
+                        try:
+                            active.shutdown(socket.SHUT_RDWR)
+                        except OSError:
+                            pass
 
     def _api_key(self):
         environment_key = os.environ.get("MING_SILICONFLOW_KEY", "").strip()
@@ -234,7 +292,10 @@ class MingAI:
                    "max_tokens": int(options.get("max_tokens", 1024)),
                    "temperature": float(options.get("temperature", 0.7))}
         headers = {"Content-Type": "application/json"}
-        if self.local_port is None:
+        if self.broker:
+            address = "http://localhost/v1/chat/completions"  # descriptor only, always sent over AF_UNIX
+            payload["model"] = "auto"
+        elif self.local_port is None:
             headers["Authorization"] = "Bearer " + key
         if streaming:
             payload["stream"] = True
@@ -245,7 +306,7 @@ class MingAI:
         with self._lock:
             self._last_activity = time.monotonic()
         self._validate_prompt(prompt)
-        key = None if self.local_port is not None else self._require_key()
+        key = None if self.broker or self.local_port is not None else self._require_key()
         with self._lock:
             self._check_quota()
             self._active_chats += 1
@@ -255,8 +316,8 @@ class MingAI:
             try:
                 with self.opener(request, timeout=60) as response:
                     check_http_status(getattr(response, "status", 200), self.provider)
-                    raw = response.read(MAX_LOCAL_REPLY + 1) if self.local_port is not None else response.read()
-                    if self.local_port is not None and len(raw) > MAX_LOCAL_REPLY:
+                    raw = response.read(MAX_LOCAL_REPLY + 1) if self.broker or self.local_port is not None else response.read()
+                    if (self.broker or self.local_port is not None) and len(raw) > MAX_LOCAL_REPLY:
                         raise ValueError("本机模型响应过大")
                     result = json.loads(raw)
                 answer = result["choices"][0]["message"]["content"]
@@ -275,7 +336,7 @@ class MingAI:
                     self._connected, self._error = not message, message
                     self._used += int(not message)
 
-    def stream(self, prompt, options, emit):
+    def stream(self, prompt, options, emit, owner=None):
         # Subscribe to signals before calling Stream. An immediate error may precede the method reply.
         # Accepted streams emit exactly one terminal signal. Full capacity raises a D-Bus method error.
         # Key and quota checks share Chat's configuration. Workers read SSE by line and keep AI awake.
@@ -286,13 +347,16 @@ class MingAI:
                 raise AIError("quota", "AI 流式请求已达 4 条，请稍后重试")
         try:
             self._validate_prompt(prompt)
-            key = None if self.local_port is not None else self._require_key()
+            key = None if self.broker or self.local_port is not None else self._require_key()
             request = self._request(prompt, options, key, streaming=True)
             with self._lock:
                 if self._active_streams >= MAX_STREAMS:
                     raise AIError("quota", "AI 流式请求已达 4 条，请稍后重试")
                 self._check_quota()
                 self._active_streams += 1
+                if self.broker and owner:
+                    request.cancelled = threading.Event()
+                    self._owner_streams[stream_id] = (owner, request)
         except (AIError, AIInputError) as error:
             emit("StreamError", stream_id, error.code, error.message)
             return stream_id
@@ -323,6 +387,7 @@ class MingAI:
 
     def _finish_stream(self, stream_id, emit, failure, delta_count, char_count):
         with self._lock:
+            self._owner_streams.pop(stream_id, None)
             self._active_streams -= 1
             self._last_activity = time.monotonic()
             self._connected = failure is None
@@ -349,6 +414,7 @@ class MingAI:
 def main():
     import dbus
     import dbus.service
+    import dbus.lowlevel
     from dbus.mainloop.glib import DBusGMainLoop
     from gi.repository import GLib
 
@@ -360,6 +426,14 @@ def main():
             self.bus = bus
             self.core = core
             self.sca = None
+            self.owner_watch = bus.add_signal_receiver(
+                self._owner_changed, signal_name="NameOwnerChanged",
+                dbus_interface="org.freedesktop.DBus", bus_name="org.freedesktop.DBus",
+                path="/org/freedesktop/DBus")
+
+        def _owner_changed(self, name, previous, current):
+            if previous and not current and name == previous:
+                self.core.cancel_owner(name)
 
         @dbus.service.method(INTERFACE, in_signature="", out_signature="", sender_keyword="sender")
         def InitializeSCA(self, sender=None):
@@ -370,35 +444,48 @@ def main():
                     from ming_sca import ScaService
                     self.sca = ScaService()
                 self.sca.initialize()
+                self.core.use_account(self.sca.broker)
             except Exception:
                 raise dbus.exceptions.DBusException(
                     "SCA local service is unavailable.", name="os.ming.AI1.Error") from None
 
-        @dbus.service.method(INTERFACE, in_signature="sa{sv}", out_signature="s")
-        def Chat(self, prompt, options):
+        @dbus.service.method(INTERFACE, in_signature="sa{sv}", out_signature="s", sender_keyword="sender")
+        def Chat(self, prompt, options, sender=None):
+            if self.core.local_port is None:
+                self.InitializeSCA(sender)
             try:
                 return self.core.chat(prompt, dict(options))
             except (RuntimeError, ValueError) as error:
                 raise dbus.exceptions.DBusException(str(error), name="os.ming.AI1.Error")
 
-        @dbus.service.method(INTERFACE, in_signature="sa{sv}", out_signature="s")
-        def Stream(self, prompt, options):
+        @dbus.service.method(INTERFACE, in_signature="sa{sv}", out_signature="s", sender_keyword="sender")
+        def Stream(self, prompt, options, sender=None):
+            if self.core.local_port is None:
+                self.InitializeSCA(sender)
             try:
-                return self.core.stream(prompt, dict(options), self._emit_stream)
+                return self.core.stream(prompt, dict(options),
+                                        lambda *args: self._emit_stream(sender, *args), owner=sender)
             except RuntimeError as error:
                 raise dbus.exceptions.DBusException(str(error), name="os.ming.AI1.Error")
 
-        def _emit_stream(self, event, *args):
-            signal = getattr(self, event)
+        def _emit_stream(self, destination, event, *args):
+            def signal():
+                # Keep page answers private to the requesting native host.
+                message = dbus.lowlevel.SignalMessage(OBJECT_PATH, INTERFACE, event)
+                message.set_destination(destination)
+                message.append(*args, signature={"StreamDelta": "sus", "StreamDone": "suu",
+                                                 "StreamError": "sss"}[event])
+                self.bus.send_message(message)
+
             if threading.current_thread() is threading.main_thread():
-                signal(*args)
+                signal()
                 return
             delivered = threading.Event()
             failures = []
 
             def send():
                 try:
-                    signal(*args)
+                    signal()
                 except Exception as error:
                     failures.append(error)
                 finally:

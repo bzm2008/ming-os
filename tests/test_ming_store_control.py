@@ -5,9 +5,11 @@ import json
 import os
 import pathlib
 import tempfile
+import time
 import types
 import unittest
 from contextlib import contextmanager
+from unittest import mock
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -17,9 +19,8 @@ CONTROL_PATH = ROOT / "assets" / "ming-store-control.py"
 def non_root_posix():
     """True when the runner cannot create root-owned trusted directories.
 
-    StoreControl rejects artifact and claim directories that are not owned by
-    uid 0 (correct for /var/lib/ming-os in production), so contracts whose
-    fixtures must look trusted can only be exercised as root.
+    Claim locks are root-only. Artifact tests run in private per-test
+    directories without writing to the system package cache.
     """
     return os.name != "nt" and hasattr(os, "geteuid") and os.geteuid() != 0
 
@@ -126,6 +127,23 @@ class MingStoreControlTests(unittest.TestCase):
                 control._secure_artifact_dir("a" * 32)
         self.assertIn(caught.exception.state, {"runtime_missing", "runtime_untrusted"})
 
+    def test_curated_debian_update_rejects_same_or_lower_candidate_before_mutation(self):
+        control = self.make_control(lambda command, timeout=300: (1, "", ""))
+        request = self.request("update")
+        request.app_id = "cherrytree"
+        item = {"package_name": "cherrytree", "origin": "debian-main"}
+        control._provider = lambda _request: types.SimpleNamespace(
+            get=lambda _app_id: item,
+            resolve=lambda _app_id: dict(item, resolved_version="3.0.21", apt_target="cherrytree=3.0.21"),
+        )
+        control._installed = lambda _package: {"installed": True, "version": "4.0", "architecture": "amd64"}
+        control._apt_install = mock.Mock()
+        self.prepare(control, request, pathlib.Path("unused"))
+        with self.assertRaises(self.control_module.StoreControlError) as caught:
+            control.execute("update", request.request_id)
+        self.assertEqual("candidate_not_newer", caught.exception.state)
+        control._apt_install.assert_not_called()
+
     def test_install_rejects_architecture_mismatch_after_apt_readback(self):
         control = self.make_control(lambda command, timeout=300: (0, "", ""))
         request = self.request()
@@ -188,6 +206,141 @@ class MingStoreControlTests(unittest.TestCase):
         self.assertTrue(result["installed"])
         self.assertEqual("amd64", result["architecture"])
         self.assertEqual(resolved["download_url"], calls[0][0])
+
+    def test_download_pause_preserves_partial_across_new_opaque_request(self):
+        import io
+        control = self.make_control()
+        data = b"abcdef"
+        digest = hashlib.sha256(data).hexdigest()
+        url = control.core.SPARK_BASE_URL + "/store/tools/demo/app.deb"
+        request = self.request()
+        request.provider = "spark-public"
+        seen = []
+
+        def opener(req, timeout):
+            offset = 3 if req.get_header("Range") else 0
+            seen.append(offset)
+            response = io.BytesIO(data[offset:])
+            response.headers = {"Content-Length": str(len(data) - offset)}
+            response.getcode = lambda: 206 if offset else 200
+            response.geturl = lambda: url
+            return response
+
+        def pause(received, total, host):
+            if received == 3:
+                raise self.control_module.StoreControlError("paused", "已暂停")
+
+        downloader = control.core.SecureDownloader(
+            opener=opener, chunk_size=3, allowed_hosts=control.core.SPARK_ALLOWED_HOSTS)
+        with tempfile.TemporaryDirectory() as directory:
+            control.artifact_root = pathlib.Path(directory) / "private"
+            destination = control._secure_artifact_dir(request.request_id) / "app.deb"
+            control._download_status = pause
+            with self.assertRaises(self.control_module.StoreControlError) as caught:
+                control._artifact(request, downloader, url, destination, digest)
+            self.assertEqual("paused", caught.exception.state)
+            self.assertFalse(destination.exists())
+            request.request_id = "b" * 32
+            destination = control._secure_artifact_dir(request.request_id) / "app.deb"
+            control._download_status = mock.Mock()
+            control._artifact(request, downloader, url, destination, digest)
+            self.assertEqual(data, destination.read_bytes())
+            self.assertEqual([0, 3], seen)
+
+    def test_primary_only_download_is_rechecked_after_user_confirmation(self):
+        control = self.make_control(self.control_module.default_runner)
+        control.supports_review = control.streaming = True
+        policy = control.core.install_review()
+        first = dict(primary={"source":"Debian trixie main"}, dependencies=[], needs_network=True,
+                     download_bytes=80, digest="c"*64)
+        control._confirm_dependencies = mock.Mock()
+        control._apt_download = mock.Mock()
+        control._call = mock.Mock()
+        with mock.patch.object(control.core, "install_review", return_value=policy), \
+                mock.patch.object(policy, "review", side_effect=[first, dict(first, download_bytes=81)]):
+            with self.assertRaises(self.control_module.StoreControlError) as error:
+                control._apt_install(self.request(), "vlc=1")
+        self.assertEqual(error.exception.state, "candidate_changed")
+        control._confirm_dependencies.assert_called_once_with(policy, first)
+        control._apt_download.assert_not_called()
+        control._call.assert_not_called()
+
+    def test_apt_pause_cannot_enter_mutating_phase(self):
+        control = self.make_control()
+        control.streaming = True
+        control._apt_download = mock.Mock(side_effect=self.control_module.StoreControlError("paused", "已暂停"))
+        control._call = mock.Mock()
+        with self.assertRaises(self.control_module.StoreControlError):
+            control._apt_install(self.request(), "vlc=1")
+        self.assertIn("--no-remove", control._apt_download.call_args[0][0])
+        control._call.assert_not_called()
+
+    def test_install_failure_checks_the_exact_object_and_suppresses_raw_output(self):
+        for status, version, expected in (("iF ", "3", "configuration_pending"), ("iiR", "3", "configuration_pending"),
+                                          ("iF ", "2", "install_failed"), ("rc ", "3", "install_failed")):
+            calls = []
+            def runner(command, timeout=15):
+                calls.append(command[0])
+                if command[0] == "apt-get":
+                    return 1, "", "private fixture"
+                return 0, "%s\t%s\tamd64\n" % (status, version), ""
+            control = self.make_control(runner)
+            control._journal = lambda *_: None
+            with self.assertRaises(self.control_module.StoreControlError) as caught:
+                control._apt_install(self.request(), "/local.deb", package="demo", version="3")
+            self.assertEqual(caught.exception.state, expected)
+            self.assertNotIn("private fixture", str(caught.exception))
+            self.assertEqual(calls, ["apt-get", "dpkg-query"])
+
+    def test_removal_rejects_partial_state_and_query_failure_but_preserves_config(self):
+        prefix = "dpkg\tii \n"
+        for code, raw in ((1, prefix), (0, ""), (0, "malformed"), (0, "demo\trc \n"),
+                          (0, prefix+"demo\tiiR\n"), (0, prefix+"demo\tiF \n"),
+                          (0, prefix+"demo\tih\n"), (0, prefix+"demo\trc \ndemo\thi \n")):
+            control = self.make_control(lambda *a, **kw: (code, raw, ""))
+            with self.assertRaises(self.control_module.StoreControlError) as caught:
+                control._verify_removed("demo")
+            self.assertEqual(caught.exception.state, "readback_failed")
+        for raw in (prefix, prefix+"demo\trc \n", prefix+"demo\tun \n"):
+            control = self.make_control(lambda *a, **kw: (0, raw, ""))
+            self.assertFalse(control._verify_removed("demo")["installed"])
+
+    def test_root_simulation_never_reconfigures_unrelated_pending_packages(self):
+        for extra in ("Conf other", "Purg other", "Inst another", "Remv ming-calculator:i386"):
+            calls = []
+            def runner(command, timeout=15):
+                calls.append(command)
+                return 0, "Remv ming-calculator [27]\n" + extra + "\n", ""
+            control = self.make_control(runner)
+            request = self.request("remove")
+            request.app_id = "ming-calculator"
+            self.prepare(control, request, pathlib.Path("unused"))
+            control._is_protected = lambda _: False
+            control._provider = lambda _: types.SimpleNamespace(get=lambda _: {"package_name":request.app_id})
+            with self.assertRaises(self.control_module.StoreControlError) as caught:
+                control.execute("remove", request.request_id)
+            self.assertEqual(caught.exception.state, "protected_package")
+            self.assertEqual(len(calls), 1)
+
+    def test_remove_aborts_before_touching_dependent_app(self):
+        calls = []
+
+        def runner(command, timeout=30):
+            calls.append(command)
+            return 0, "Remv ming-search [27]\nRemv ming-calculator [27]\n", ""
+
+        control = self.make_control(runner)
+        request = self.request("remove")
+        request.app_id = "ming-calculator"
+        self.prepare(control, request, pathlib.Path("unused"))
+        control._is_protected = lambda _: False
+        control._provider = lambda _: types.SimpleNamespace(get=lambda _: {"package_name": request.app_id})
+        with self.assertRaises(self.control_module.StoreControlError) as caught:
+            control.execute("remove", request.request_id)
+        self.assertEqual("protected_package", caught.exception.state)
+        self.assertEqual(1, len(calls))
+        self.assertIn("-s", calls[0])
+        self.assertNotIn("-y", calls[0])
 
     def test_changed_candidate_is_rejected_before_apt(self):
         calls = []
@@ -263,6 +416,26 @@ class MingStoreControlTests(unittest.TestCase):
         self.assertEqual("protected_package", caught.exception.state)
         self.assertFalse(any(command and command[0] == "apt-get" for command in calls))
 
+    def test_desktop_retry_never_runs_apt_or_changes_packages(self):
+        for pending in (False, True):
+            request = self.request("refresh")
+            control = self.make_control()
+            self.prepare(control, request, None)
+            control._provider = lambda _: types.SimpleNamespace(get=lambda _: {"package_name": "vlc"})
+            control._call = mock.Mock(side_effect=AssertionError("unexpected external package command"))
+            control._installed = mock.Mock(return_value={"installed": False, "pending": pending})
+            control._refresh_desktop = mock.Mock(return_value={"desktop_state": True})
+            if pending:
+                with self.assertRaises(self.control_module.StoreControlError) as error:
+                    control.execute("refresh", request.request_id)
+                self.assertEqual(error.exception.state, "configuration_pending")
+                control._refresh_desktop.assert_not_called()
+            else:
+                self.assertEqual(control.execute("refresh", request.request_id)["state"], "succeeded")
+                control._refresh_desktop.assert_called_once_with(1000, "alice")
+            control._installed.assert_called_once_with("vlc")
+            control._call.assert_not_called()
+
     def test_refresh_failure_is_a_warning_after_verified_install(self):
         control = self.make_control()
         request = self.request()
@@ -321,6 +494,65 @@ class MingStoreControlTests(unittest.TestCase):
         self.assertIn("claimed", loader)
         self.assertLess(loader.index("os.replace"), loader.index("os.open"))
 
+    @unittest.skipUnless(os.name == "posix", "POSIX desktop runtime")
+    def test_request_consumed_on_user_tmpfs_with_separate_root_lock(self):
+        control = self.make_control()
+        uid = os.getuid()
+        req_id = "a" * 32
+        with tempfile.TemporaryDirectory() as directory:
+            control.request_base = pathlib.Path(directory) / "user"
+            control.claim_base = pathlib.Path(directory) / "root-lock"
+            path = control._request_path(uid, req_id)
+            path.parent.mkdir(parents=True)
+            payload = dict(vars(self.request()), uid=uid, schema=control.core.TRANSACTION_SCHEMA,
+                           created_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+            path.write_text(json.dumps(payload))
+            path.chmod(0o600)
+            replace = os.replace
+
+            def same_mount(src, dest, *, src_dir_fd, dst_dir_fd):
+                self.assertEqual(src_dir_fd, dst_dir_fd)
+                self.assertFalse(os.path.isabs(dest))
+                replace(src, dest, src_dir_fd=src_dir_fd, dst_dir_fd=dst_dir_fd)
+                path.write_text("next request")
+
+            with mock.patch.object(os, "replace", side_effect=same_mount):
+                claimed, request = control._load_request(uid, "install", req_id)
+            self.assertEqual(payload, request.to_dict())
+            self.assertFalse(claimed.exists())
+            self.assertEqual("next request", path.read_text())
+
+    @unittest.skipUnless(os.name == "posix", "POSIX desktop runtime")
+    def test_request_parent_link_does_not_move_the_target(self):
+        control = self.make_control()
+        with tempfile.TemporaryDirectory() as directory:
+            control.request_base = pathlib.Path(directory) / "user"
+            path = control._request_path(os.getuid(), "a" * 32)
+            path.parent.parent.mkdir(parents=True)
+            path.parent.symlink_to(directory, target_is_directory=True)
+            path.write_text("unchanged")
+            with self.assertRaises(self.control_module.StoreControlError):
+                control._load_request(os.getuid(), "install", "a" * 32)
+            self.assertEqual("unchanged", path.read_text())
+
+    def test_ming_shell_refresh_does_not_invoke_old_desktop_tools(self):
+        runner = mock.Mock(return_value=(0, "", ""))
+        control = self.make_control(runner)
+        with mock.patch.object(pathlib.Path, "is_file", return_value=True):
+            checks = control._refresh_desktop(1000, "alice")
+        self.assertEqual({"desktop_database": True, "icon_cache": True}, checks)
+        self.assertEqual(2, runner.call_count)
+
+    def test_architecture_independent_apt_candidate_on_amd64(self):
+        control = self.make_control()
+        self.prepare(control, self.request(), None)
+        control._provider = lambda request: types.SimpleNamespace(
+            get=lambda _: {"package_name": "vlc"},
+            resolve=lambda _: {"resolved_version": "3.0.21", "resolved_architecture": "amd64",
+                               "apt_target": "vlc=3.0.21"})
+        control._installed = lambda _: {"installed": True, "version": "3.0.21", "architecture": "all"}
+        self.assertTrue(control.execute("install", "a" * 32)["ok"])
+
     def test_live_mode_blocks_before_loading_request(self):
         control = self.make_control()
         control._live_mode = lambda: True
@@ -328,7 +560,6 @@ class MingStoreControlTests(unittest.TestCase):
             control.execute("install", "a" * 32)
         self.assertEqual("live_blocked", caught.exception.state)
 
-    @unittest.skipIf(non_root_posix(), NEEDS_ROOT)
     def test_spark_public_package_downloads_verified_artifact_without_url_in_apt_command(self):
         calls = []
         digest = hashlib.sha256(b"verified deb").hexdigest()
@@ -366,6 +597,7 @@ class MingStoreControlTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = pathlib.Path(directory) / "request.json"
             path.write_text("{}", encoding="utf-8")
+            control.artifact_root = pathlib.Path(directory) / "cache"
             self.prepare(control, request, path)
             control._provider = lambda _request: provider
             control._is_protected = lambda _package: False
@@ -382,7 +614,6 @@ class MingStoreControlTests(unittest.TestCase):
         self.assertTrue(any("demo" in argument for argument in apt))
         self.assertNotIn("http", apt)
 
-    @unittest.skipIf(non_root_posix(), NEEDS_ROOT)
     def test_spark_public_rejects_download_result_when_file_hash_is_wrong(self):
         calls = []
 
@@ -419,6 +650,7 @@ class MingStoreControlTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = pathlib.Path(directory) / "request.json"
             path.write_text("{}", encoding="utf-8")
+            control.artifact_root = pathlib.Path(directory) / "cache"
             self.prepare(control, request, path)
             control._provider = lambda _request: provider
             control._is_protected = lambda _package: False

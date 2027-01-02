@@ -1,0 +1,316 @@
+name: Ming 27.0.3 private ISO and offline acceptance
+on:
+  push:
+    branches: [codex/ming-os-27-0-3]
+    paths: ['tools/iso27/request-2703']
+permissions:
+  contents: read
+jobs:
+  image:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-0-3'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      MING_BUILD_BASE: debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Bind a clean source tree and an immutable Debian builder
+        id: qualification
+        run: |
+          set -Eeuo pipefail
+          test -c /dev/kvm && test "$RUNNER_TEMP" = /home/runner/work/_temp
+          test "$(df -B1 --output=avail "$RUNNER_TEMP" | tail -1)" -ge 32212254720
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain)"
+          test "$(cat tools/iso27/version)" = '27.0.3'
+          python3 -B -m unittest discover -s tests -p test_recovery_pinned2703.py
+          bash -n tools/qa/signedab2703/fault.sh
+          [[ -f tools/iso27/request-2703 && ! -L tools/iso27/request-2703 ]]
+          test "$(awk 'END {print NR}' tools/iso27/request-2703)" = 1
+          grep -Eq '^27[.]0[.]3 / release-candidate [0-9]{2} / [^[:space:]].*$' tools/iso27/request-2703
+          scope=full
+          if grep -Eq '^27[.]0[.]3 / release-candidate [0-9]{2} / slot-check / ' tools/iso27/request-2703; then
+            scope=slot-check
+          fi
+          echo "scope=$scope" >> "$GITHUB_OUTPUT"
+          echo "SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)" >> "$GITHUB_ENV"
+          mkdir "$RUNNER_TEMP/base27" "$RUNNER_TEMP/media27" "$RUNNER_TEMP/media"
+          git archive HEAD | tar -C "$RUNNER_TEMP/media27" -xf -
+          docker pull "$MING_BUILD_BASE"
+          df -h "$RUNNER_TEMP"
+      - name: Build the guided partition module from verified matching Debian sources
+        run: |
+          set -Eeuo pipefail
+          docker run --rm --security-opt=no-new-privileges -w /src -e SOURCE_DATE_EPOCH \
+            -v "$RUNNER_TEMP/media27/tools/iso27:/src/tools/iso27:ro" \
+            -v "$RUNNER_TEMP/media:/out" "$MING_BUILD_BASE" bash tools/iso27/build-partition-module
+      - name: Authenticate a fresh Debian root without a cross-run cache
+        run: |
+          docker run --rm --privileged -w /src -v "$RUNNER_TEMP/media27:/src:ro" \
+            -v "$RUNNER_TEMP/base27:/export" "$MING_BUILD_BASE" bash tools/iso27/base.sh
+          df -h "$RUNNER_TEMP"
+      - name: Build the release candidate profile, inspect the compressed root and compare both boot paths
+        run: |
+          docker run --rm --privileged -w /src -e SOURCE_COMMIT="$GITHUB_SHA" -e SOURCE_DATE_EPOCH \
+            -e MING_ISO_PROFILE=release-candidate -e MING_BUILD_BASE -e MING_BUILD_REF="$GITHUB_REF" \
+            -e MING_BUILD_REPOSITORY="$GITHUB_REPOSITORY" -e MING_BUILD_RUN="$GITHUB_RUN_ID" \
+            -e MING_BUILD_ATTEMPT="$GITHUB_RUN_ATTEMPT" \
+            -v "$RUNNER_TEMP/media27:/src:ro" -v "$RUNNER_TEMP/base27:/cache:ro" \
+            -v "$RUNNER_TEMP/media:/out" "$MING_BUILD_BASE" \
+            bash -ec 'bash tools/iso27/build && python3 -IB tools/qa/private2702/release-files.py'
+          jq -e --arg sha "$GITHUB_SHA" --arg ref "$GITHUB_REF" --arg run "$GITHUB_RUN_ID" '
+            .embedded.version == "27.0.3" and .embedded.source_commit == $sha and .source_ref == $ref and
+            .run == ($run | tonumber) and .embedded.profile == "release-candidate" and
+            .ship_authorized == false and .production_signed == false and .legal_review_complete == false' \
+            "$RUNNER_TEMP/media/profile.json"
+          df -h "$RUNNER_TEMP"
+      - name: Verify the exact compressed output and seal this internal ISO to the review recipient
+        id: seal
+        run: |
+          set -euo pipefail
+          cert=tools/qa/private2702/certificate.pem
+          echo "ed3eaeebff24b03b1051318d6f29fb3f2c6f96c0646394ca862421292a96d7b9  $cert" | sha256sum -c -
+          openssl x509 -in "$cert" -checkend 432000 -noout
+          iso="$RUNNER_TEMP/media/ming-os-27.0.3-amd64.iso"
+          test -f "$iso" && test ! -L "$iso"
+          jq -e --arg sha "$GITHUB_SHA" --arg hash "$(sha256sum "$iso" | cut -d' ' -f1)" \
+            --argjson size "$(stat -c%s "$iso")" '
+            .source_commit==$sha and .version=="27.0.3" and .architecture=="amd64"
+            and .iso_size==$size and .iso_sha256==$hash' "$RUNNER_TEMP/media/build.json"
+          jq -n --arg scope '${{ steps.qualification.outputs.scope }}' --arg sha "$GITHUB_SHA" \
+            '{source:$sha,scope:$scope,production_release:false,test_floor:($scope=="full"),production_ostree:false}' \
+            > "$RUNNER_TEMP/media/qualification.json"
+          echo "SEALED_MEDIA_HASH=$(jq -er .iso_sha256 "$RUNNER_TEMP/media/build.json")" >> "$GITHUB_ENV"
+          echo "SEALED_MEDIA_BYTES=$(stat -c%s "$iso")" >> "$GITHUB_ENV"
+          mkdir -m 700 "$RUNNER_TEMP/sealed"
+          # Bounded CMS objects allow independent, low-memory decryption on the
+          # review machine. No key material or cleartext is an upload input.
+          export recipient="$PWD/$cert"
+          ( cd "$RUNNER_TEMP/sealed"
+            split -b 64M -d -a 3 --filter='openssl cms -encrypt -binary -stream -aes256 -outform DER -out "$FILE.cms" "$recipient"' "$iso" block-
+            sha256sum block-???.cms > SHA256SUMS )
+          cp "$RUNNER_TEMP/sealed/SHA256SUMS" "$RUNNER_TEMP/media/sealed.sha256"
+      - name: Save only ciphertext for offline review
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ming2703-sealed-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/sealed/block-???.cms
+            ${{ runner.temp }}/sealed/SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+      - name: Retain selected builder receipts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ming2703-inventory-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/media/build.json
+            ${{ runner.temp }}/media/profile.json
+            ${{ runner.temp }}/media/qualification.json
+            ${{ runner.temp }}/media/versions.tsv
+            ${{ runner.temp }}/media/audit.json
+            ${{ runner.temp }}/media/index-check.json
+            ${{ runner.temp }}/media/live-efi.json
+            ${{ runner.temp }}/media/live.sha256
+            ${{ runner.temp }}/media/SHA256SUMS
+            ${{ runner.temp }}/media/sealed.sha256
+            ${{ runner.temp }}/media/*-readback.json
+            ${{ runner.temp }}/media/sources/**
+            ${{ runner.temp }}/media/partition/**
+            ${{ runner.temp }}/media/build-tools.txt
+            ${{ runner.temp }}/media/boot.txt
+            ${{ runner.temp }}/media/package-check.json
+            ${{ runner.temp }}/media/mac-compat-proof.json
+            ${{ runner.temp }}/media/squash-profile.json
+          if-no-files-found: warn
+          retention-days: 21
+      - name: Prepare disposable firmware and disk readers on this runner
+        id: fixture
+        if: ${{ !cancelled() && steps.seal.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          sudo apt-get -qq -o Acquire::Retries=3 update
+          sudo apt-get install --no-install-recommends -o Acquire::Retries=3 -yqq qemu-system-x86 qemu-utils \
+            ovmf fdisk e2fsprogs ntfs-3g dosfstools mtools exfatprogs gdisk python3-virt-firmware python3-guestfs python3-pil \
+            tesseract-ocr tesseract-ocr-eng tesseract-ocr-chi-sim xorriso \
+            squashfs-tools busybox-static grub-pc-bin grub-common grub-efi-amd64-bin zstd kmod minisign jq
+          if ! compgen -G '/boot/vmlinuz-*' >/dev/null; then
+            sudo apt-get -yqq install --no-install-recommends linux-image-virtual
+          fi
+          test "$(df -B1 --output=avail "$RUNNER_TEMP" | tail -1)" -ge 30064771072
+      - name: Read the full compressed Live initramfs and actual GRUB targets from this ISO
+        if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          sudo apt-get -yqq install --no-install-recommends -o Acquire::Retries=3 python3-zstandard python3-pyelftools
+          /usr/bin/python3 -IB tools/qa/boot2702/readback.py > "$RUNNER_TEMP/live-boot-proof.json"
+          jq -e '.verified and .entries >= 3 and .initramfs.init.bytes>0 and .initramfs.shell.bytes>0' "$RUNNER_TEMP/live-boot-proof.json"
+      - name: Store boot inventory only
+        if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ming2703-boot-readback-${{ github.sha }}
+          path: ${{ runner.temp }}/live-boot-proof.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Read the immutable 27.0.2 release for the legacy transition
+        id: old
+        if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
+        timeout-minutes: 14
+        run: |
+          set -euo pipefail
+          python3 -IBu tools/qa/signedab2703/baseline.py fetch
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ !cancelled() && steps.old.outcome == 'success' }}
+        with:
+          name: ming2703-baseline-${{ github.sha }}
+          path: ${{ runner.temp }}/old2702-readback.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Signed offline upgrade - uefi 26
+        if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
+        timeout-minutes: 55
+        run: |
+          set -euo pipefail
+          test ! -e "$RUNNER_TEMP/signedab2703"
+          trap 'if [[ -d "$RUNNER_TEMP/signedab2703" ]]; then sudo mv -T "$RUNNER_TEMP/signedab2703" "$RUNNER_TEMP/ab-uefi-26"; fi' EXIT
+          bash tools/qa/signedab2703/check.sh uefi 26
+      - name: Preserve bounded evidence for uefi-26
+        if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ming2703-ab-uefi-26-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/ab-uefi-26/report.json
+            ${{ runner.temp }}/ab-uefi-26/session-*.png
+          if-no-files-found: error
+          retention-days: 14
+      - name: Reject a broken window manager and require unattended A/B recovery
+        if: ${{ !cancelled() && steps.old.outcome == 'success' }}
+        timeout-minutes: 55
+        run: |
+          set -euo pipefail
+          test ! -e "$RUNNER_TEMP/signedab2703"
+          trap 'if [[ -d "$RUNNER_TEMP/signedab2703" ]]; then sudo mv -T "$RUNNER_TEMP/signedab2703" "$RUNNER_TEMP/ab-uefi-fault"; fi' EXIT
+          bash tools/qa/signedab2703/fault.sh
+      - name: Preserve bounded evidence for uefi-fault
+        if: ${{ !cancelled() && steps.old.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ming2703-ab-uefi-fault-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/ab-uefi-fault/report.json
+            ${{ runner.temp }}/ab-uefi-fault/session-*.png
+          if-no-files-found: error
+          retention-days: 14
+      - name: Signed offline upgrade - uefi legacy
+        if: ${{ !cancelled() && steps.old.outcome == 'success' }}
+        timeout-minutes: 55
+        run: |
+          set -euo pipefail
+          test ! -e "$RUNNER_TEMP/signedab2703"
+          trap 'if [[ -d "$RUNNER_TEMP/signedab2703" ]]; then sudo mv -T "$RUNNER_TEMP/signedab2703" "$RUNNER_TEMP/ab-uefi-legacy"; fi' EXIT
+          bash tools/qa/signedab2703/check.sh uefi legacy
+      - name: Preserve bounded evidence for uefi-legacy
+        if: ${{ !cancelled() && steps.old.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ming2703-ab-uefi-legacy-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/ab-uefi-legacy/report.json
+            ${{ runner.temp }}/ab-uefi-legacy/session-*.png
+          if-no-files-found: error
+          retention-days: 14
+      - name: Signed offline upgrade - bios retail28
+        if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
+        timeout-minutes: 55
+        run: |
+          set -euo pipefail
+          test ! -e "$RUNNER_TEMP/signedab2703"
+          trap 'if [[ -d "$RUNNER_TEMP/signedab2703" ]]; then sudo mv -T "$RUNNER_TEMP/signedab2703" "$RUNNER_TEMP/ab-bios-retail28"; fi' EXIT
+          bash tools/qa/signedab2703/check.sh bios retail28
+      - name: Preserve bounded evidence for bios-retail28
+        if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ming2703-ab-bios-retail28-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/ab-bios-retail28/report.json
+            ${{ runner.temp }}/ab-bios-retail28/session-*.png
+          if-no-files-found: error
+          retention-days: 14
+      - name: Run independent post-install acceptance on both default boot paths
+        if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          failed=0
+          for fw in bios uefi; do
+            echo "Isolated 2 GiB installation $fw"
+            if ! sudo timeout --kill-after=10s 1450s unshare --net -- env -i \
+              PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 CI=true GITHUB_ACTIONS=true TEST_BUILT_2702=1 TEST_BUILT_2703=1 \
+              GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" GITHUB_RUN_ID="$GITHUB_RUN_ID" \
+              GITHUB_SHA="$GITHUB_SHA" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" LIBGUESTFS_BACKEND=direct \
+              /usr/bin/python3 -IB tools/qa/restart2702/probe.py "$fw"; then failed=1; fi
+            jq -e '.passed and .checked_restart and .extra_keys==0 and .guest_reset and .disk_only_login and .no_firmware_keys' \
+              "$RUNNER_TEMP/restart-$fw/restart-report.json" || failed=1
+            jq -e '.passed and .dock_accepted and .notification_accepted and .dnd_accepted and .locked_session_accepted and .clean_menu_exit' \
+              "$RUNNER_TEMP/restart-$fw/session-report.json" || failed=1
+          done
+          exit "$failed"
+      - name: Preserve the first boot and installed session evidence
+        if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ming2703-installed-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/restart-*/restart-report.json
+            ${{ runner.temp }}/restart-*/restart-*.png
+            ${{ runner.temp }}/restart-*/pending-*.png
+            ${{ runner.temp }}/restart-*/desktop.png
+            ${{ runner.temp }}/restart-*/owner-first-empty.png
+            ${{ runner.temp }}/restart-*/installed-media.json
+            ${{ runner.temp }}/restart-*/shutdown-timing.json
+            ${{ runner.temp }}/restart-*/session-report.json
+            ${{ runner.temp }}/restart-*/session-media.json
+            ${{ runner.temp }}/restart-*/session-dock-result.json
+            ${{ runner.temp }}/restart-*/session-dock-*.png
+            ${{ runner.temp }}/restart-*/session-notify-result.json
+            ${{ runner.temp }}/restart-*/session-notify-installed-notification.png
+            ${{ runner.temp }}/restart-*/session-notify-action-diagnostic.json
+            ${{ runner.temp }}/restart-*/session-notify_policy-action-diagnostic.json
+            ${{ runner.temp }}/restart-*/session-notify_policy-result.json
+            ${{ runner.temp }}/restart-*/session-notify_policy-dnd-*.png
+            ${{ runner.temp }}/restart-*/session-notify_policy-locked-*.png
+          if-no-files-found: error
+          retention-days: 14
+      - name: Verify manual preservation and the selected capacity scope
+        if: ${{ !cancelled() && steps.fixture.outcome == 'success' && steps.qualification.outputs.scope == 'full' }}
+        run: |
+          set -euo pipefail
+          failed=0
+          if [[ '${{ steps.qualification.outputs.scope }}' == full ]]; then
+            for fw in bios uefi; do
+              for size in 25.99 26 retail28; do
+                echo "Checking exact image on $fw capacity $size"
+                TEST_BUILT_2703=1 bash tools/qa/installer2702/check.sh exact "$fw" "$size" || failed=1
+              done
+            done
+          fi
+          TEST_BUILT_2703=1 bash tools/qa/installer2702/check.sh exact manual || failed=1
+          exit "$failed"
+      - name: Collect scope-bound disk readbacks
+        if: ${{ !cancelled() && steps.fixture.outcome == 'success' && steps.qualification.outputs.scope == 'full' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ming2703-disks-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/manual-install/report.json
+            ${{ runner.temp }}/manual-install/*.png
+            ${{ runner.temp }}/floor-results/*/*/report.json
+            ${{ runner.temp }}/floor-results/*/*/*.png
+          if-no-files-found: error
+          retention-days: 14

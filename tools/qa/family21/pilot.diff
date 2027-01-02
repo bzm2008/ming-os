@@ -1,0 +1,145 @@
+diff --git a/desktop/greeter/lightdm27/ming-lightdm-greeter b/desktop/greeter/lightdm27/ming-lightdm-greeter
+index 73abaa76e0e2a16d3c93607452fa7b7be9ac1381..6dfd176e329cfc026da2dbbb006a95fd3db2eca6 100755
+--- a/desktop/greeter/lightdm27/ming-lightdm-greeter
++++ b/desktop/greeter/lightdm27/ming-lightdm-greeter
+@@ -5,0 +6,2 @@ sys.path.insert(0, "/usr/lib/ming-os/lightdm27")
++from software_display import before_gtk
++before_gtk()
+diff --git a/desktop/greeter/lightdm27/software_display.py b/desktop/greeter/lightdm27/software_display.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..61bd507b8e1090d84a2577ce1e5380c874ee001a
+--- /dev/null
++++ b/desktop/greeter/lightdm27/software_display.py
+@@ -0,0 +1,60 @@
++"""Select a conservative renderer before graphics initialization on AMD Family 15h.
++
++Only the greeter and the already authorized installer use this selector.
++An actual render node, unknown hardware or a mixed CPU set leaves normal
++driver selection intact. No test identity, login or PAM state is consulted.
++"""
++import os
++from pathlib import Path
++import re
++import sys
++
++
++def needs_software(cpuinfo, drm_entries):
++    if any(re.fullmatch(r'renderD[0-9]+', name) for name in drm_entries):
++        return False
++    if not any(re.fullmatch(r'card[0-9]+', name) for name in drm_entries):
++        return False
++    seen = set()
++    for block in cpuinfo.strip().split('\n\n'):
++        data = {}
++        for line in block.splitlines():
++            name, sep, value = line.partition(':')
++            key = name.strip()
++            if sep and key in ('processor', 'vendor_id', 'cpu family', 'flags'):
++                if key in data:
++                    return False
++                data[key] = value.strip()
++        if not data:
++            continue
++        processor = data.get('processor', '')
++        flags = set(data.get('flags', '').split())
++        if (not processor.isdecimal() or processor in seen or
++                data.get('vendor_id') != 'AuthenticAMD' or data.get('cpu family') != '21' or
++                not {'sse4a', 'avx'} <= flags or 'avx2' in flags):
++            return False
++        seen.add(processor)
++    return bool(seen)
++
++
++def slow_path():
++    try:
++        # Presence of a device is enough to stay out of the way. It can be
++        # temporarily inaccessible until the display manager takes its seat.
++        devices = os.listdir('/sys/class/drm')
++        if Path('/dev/dri').is_dir():
++            devices.extend(os.listdir('/dev/dri'))
++        return needs_software(Path('/proc/cpuinfo').read_text(encoding='ascii', errors='replace'), devices)
++    except OSError:
++        return False
++
++
++def before_gtk():
++    if slow_path():
++        os.environ['GSK_RENDERER'] = 'cairo'
++        os.environ['GALLIUM_DRIVER'] = 'softpipe'
++        os.environ['LIBGL_ALWAYS_SOFTWARE'] = '1'
++
++
++if __name__ == '__main__':
++    raise SystemExit(0 if len(sys.argv) == 1 and slow_path() else 1)
+diff --git a/desktop/greeter/lightdm27/tests/test_software_display.py b/desktop/greeter/lightdm27/tests/test_software_display.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..49c91424172fe5fd64369fbae4d895375586fb5c
+--- /dev/null
++++ b/desktop/greeter/lightdm27/tests/test_software_display.py
+@@ -0,0 +1,55 @@
++"""No hardware, graphical desktop or access to account state required."""
++from pathlib import Path
++import importlib.util
++import os
++import unittest
++from unittest.mock import patch
++
++ROOT = Path(__file__).resolve().parents[1]
++SPEC = importlib.util.spec_from_file_location('software_display', ROOT/'software_display.py')
++screen = importlib.util.module_from_spec(SPEC)
++SPEC.loader.exec_module(screen)
++
++
++def processor(n, vendor='AuthenticAMD', family=21, flags='lm sse4a avx xsave'):
++    return f'processor : {n}\nvendor_id : {vendor}\ncpu family : {family}\nflags : {flags}\n'
++
++
++class SoftwareDisplay(unittest.TestCase):
++    def test_target_generations_and_no_render_node(self):
++        for flags in ('lm sse4a avx xsave', 'lm sse4a avx xsave fma f16c'):
++            self.assertTrue(screen.needs_software(processor(0, flags=flags)+'\n'+processor(1, flags=flags), ['card0', 'card0-VGA-1']))
++
++    def test_leave_other_processors_alone(self):
++        for value in ('', 'flags : avx sse4a', processor(0,vendor='GenuineIntel'), processor(0,family=23),
++                      processor(0,family=16), processor(0,flags='sse4a'), processor(0,flags='sse4a avx avx2'),
++                      processor(0)+'\n'+processor(1,family=16), processor(0)+'\n'+processor(0),
++                      processor(1)+'flags : extra'):
++            with self.subTest(value=value):
++                self.assertFalse(screen.needs_software(value, ['card0']))
++
++    def test_unknown_or_accelerated_graphics_is_unchanged(self):
++        for entries in ([], ['card0-DP-1'], ['renderD128'], ['renderD128','card0'], ['card1','renderD241']):
++            self.assertFalse(screen.needs_software(processor(0), entries))
++        with patch.object(screen.os, 'listdir', side_effect=PermissionError()):
++            self.assertFalse(screen.slow_path())
++
++    def test_process_only_graphics_environment(self):
++        for selected in (False, True):
++            with patch.dict(os.environ, {'LANG':'zh_CN.UTF-8','DISPLAY':':0'}, clear=True), patch.object(screen,'slow_path',return_value=selected):
++                before=dict(os.environ)
++                screen.before_gtk()
++                self.assertEqual(dict(os.environ), dict(before, GSK_RENDERER='cairo', LIBGL_ALWAYS_SOFTWARE='1',
++                                                       GALLIUM_DRIVER='softpipe') if selected else before)
++
++    def test_only_after_authorization_and_before_gui_import(self):
++        shell=(ROOT.parents[2]/'tools/iso27/ming-live-install').read_text()
++        self.assertLess(shell.index('ming-installer-verify receipt'),shell.index('software_display.py'))
++        self.assertLess(shell.index('software_display.py'),shell.index('exec /usr/bin/calamares'))
++        self.assertIn('/usr/bin/python3 -IB /usr/lib/ming-os/lightdm27/software_display.py',shell)
++        greeter=(ROOT/'ming-lightdm-greeter').read_text()
++        self.assertLess(greeter.index('before_gtk()'),greeter.index('from login27 import run'))
++
++
++if __name__ == '__main__':
++    unittest.main()
+diff --git a/tools/iso27/ming-live-install b/tools/iso27/ming-live-install
+index 53320120637194dd1ac471ace957bcdd4bfe7c41..9ba9a1a7cc59f84f68bcb21ab7d65ea54227b6c9 100644
+--- a/tools/iso27/ming-live-install
++++ b/tools/iso27/ming-live-install
+@@ -17,0 +18,6 @@ export LANG=zh_CN.UTF-8 LANGUAGE=zh_CN:zh QT_QPA_PLATFORM=xcb
++# Only the renderer changes. Keep the fixed binary, caller and installer
++# mode checks, authorized receipt and exclusive attempt lock above intact.
++if /usr/bin/python3 -IB /usr/lib/ming-os/lightdm27/software_display.py; then
++    export GALLIUM_DRIVER=softpipe LIBGL_ALWAYS_SOFTWARE=1
++    export QT_QUICK_BACKEND=software QT_OPENGL=software
++fi
