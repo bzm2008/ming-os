@@ -7,6 +7,7 @@ import re
 import socket
 import sys
 import time
+import traceback
 from pathlib import Path
 from types import SimpleNamespace
 import gi
@@ -56,7 +57,10 @@ settings.wifi_hardware_fingerprint = lambda: ("usb",)
 settings.bluetooth_hardware_fingerprint = lambda: ("bluetooth",)
 device.current_wifi_usb_aliases = lambda: {}
 errors=[]
-sys.excepthook = lambda t,v,tb: errors.append(str(v))
+def exception(t,v,tb):
+    traceback.print_exception(t,v,tb)
+    errors.append(str(v))
+sys.excepthook = exception
 
 class Lab(settings.MingSettings):
     def __init__(self):
@@ -125,6 +129,9 @@ assert "USB 无线网卡兼容说明"==d.get_heading()
 assert "a69c:5721" in d.get_body() and "水星 UX3" in d.get_body()
 d.response("copy")
 pump()
+if d.get_visible():
+    d.close()
+    pump()
 clip=clipboard()
 assert "a69c:5721" in clip and "未建立" in clip
 assert "1234:5678" not in clip and "SecretSerial" not in clip
@@ -156,7 +163,7 @@ with tempfile.TemporaryDirectory() as temp:
         win.wifi_scan_btn.emit("clicked")
         pump()
         d=dialog()
-        assert d.has_response("identify")
+        assert d.get_response_label("identify") == "检查本地官方驱动包"
         d.response("identify")
         pump()
         assert len(captured)==1
@@ -189,12 +196,18 @@ d=dialog()
 assert d.get_heading()=="Broadcom 无线兼容说明"
 d.response("cancel")
 pump()
+if d.get_visible():
+    d.close()
+    pump()
 win.wifi_usb_help_btn.emit("clicked")
 pump()
 d=dialog()
 assert d.get_heading()=="USB 无线网卡兼容说明"
 d.response("cancel")
 pump()
+if d.get_visible():
+    d.close()
+    pump()
 print(json.dumps({"settings_actual_gtk":True,"network_page":True,"compatibility_dialog":True,
                   "clipboard_sanitized":True,"local_file_checked_without_install":True,"b43_independent":True,"no_privileged_commands":True,
                   "synthetic_device_inputs":True,"physical_radio_tested":False,
