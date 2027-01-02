@@ -15,11 +15,14 @@ run('useradd','-m','-u','1000','-G','sudo','-s','/bin/bash','ming')
 run('chpasswd',input=('ming:'+fixture['BEFORE']+'\n').encode())
 first=Path('/home/.ming-first-run'); first.mkdir(mode=0o755)
 profile=Path('/home/ming')
+(profile/'keep.txt').write_text('synthetic owner data');os.chown(profile/'keep.txt',1000,profile.stat().st_gid)
 receipt=dict(schema=1,id=secrets.token_hex(16),uid=1000,gid=profile.stat().st_gid,home_inode=Path('/home').stat().st_ino,profile_inode=profile.stat().st_ino)
 (first/'installation.json').write_text(json.dumps(receipt));(first/'installation.json').chmod(0o644)
-for target,source in {'ming-owner-access':'access.py','ming-owner-init':'owner.py','ming-scallion-recovery-root':'scallion_root.py','ming-scallion-recovery-client':'scallion_client.py','ming-scallion-recovery-transport':'scallion_transport.py','ming-scallion-recovery-settings':'scallion_settings.py'}.items():
+for target,source in {'ming-owner-access':'access.py','ming-owner-init':'owner.py','ming-owner-view':'view.py','ming-scallion-recovery-root':'scallion_root.py','ming-scallion-recovery-client':'scallion_client.py','ming-scallion-recovery-transport':'scallion_transport.py','ming-scallion-recovery-settings':'scallion_settings.py'}.items():
     run('install','-Dm755',str(OWNER/source),'/usr/libexec/'+target)
-for unit in ('ming-scallion-recovery.socket','ming-scallion-recovery@.service'):
+run('install','-Dm644','/src/desktop/greeter/lightdm27/touch27.py','/usr/lib/ming-os/lightdm27/touch27.py')
+run('useradd','--system','--user-group','--no-create-home','--home-dir','/nonexistent','--shell','/usr/sbin/nologin','ming-recover')
+for unit in ('ming-scallion-recovery.socket','ming-scallion-recovery@.service','ming-local-enrollment.service'):
     run('install','-Dm644',str(OWNER/unit),'/usr/lib/systemd/system/'+unit)
 with open('/etc/hosts','a') as f:f.write('\n127.0.0.1 sca-hub.cn\n')
 assert {x[4][0] for x in socket.getaddrinfo('sca-hub.cn',443,family=socket.AF_INET,type=socket.SOCK_STREAM)}=={'127.0.0.1'}
@@ -59,3 +62,63 @@ while time.monotonic()<end:
         print('REAL-KVM-SEAT-POLKIT-PAM-BIND-PASS',flush=True);break
     time.sleep(.2)
 else:raise TimeoutError('session did not finish')
+
+
+# Now request recovery using the actual greeter request implementation, never
+# writing a fake root credential or overriding the production trusted boot/Qr.
+# This is a real pre-login VT transition in the same disposable VM; a full boot
+# power cycle is separately qualified in the product's A/B ISO acceptance.
+run('runuser','-u','lightdm','--','/usr/bin/python3','-IB','-c',
+    "import runpy; m=runpy.run_path('/src/desktop/greeter/lightdm27/recovery27.py');assert m['supported']('ming');m['request'](True)")
+run('systemctl','stop','lightdm')
+run('loginctl','terminate-user','ming',check=False)
+end=time.monotonic()+20
+while time.monotonic()<end and run('loginctl','list-sessions','--no-legend','--no-pager').stdout.strip():time.sleep(.2)
+assert not run('loginctl','list-sessions','--no-legend','--no-pager').stdout.strip()
+run('systemctl','start','--no-block','ming-local-enrollment.service')
+actions=[];used=set();end=time.monotonic()+120
+def privateui(directory):
+    pid=run('systemctl','show','ming-local-enrollment.service','-p','MainPID','--value').stdout.decode().strip()
+    if not pid.isdigit() or int(pid)==0:return None
+    auth=directory/'authority'
+    if not auth.is_file():return None
+    args=['nsenter','-t',pid,'-m','-n','--','env','DISPLAY=:71','XAUTHORITY='+str(auth),'xdotool']
+    if run(*args,'getwindowfocus','getwindowname',check=False).returncode:return None
+    return args
+while time.monotonic()<end:
+    if run('systemctl','is-active','ming-local-enrollment.service',check=False).returncode==0:break
+    for d in Path('/run/ming-private-login').glob('tmp*'):
+        if d in used:continue
+        args=privateui(d)
+        if args is None:continue
+        # The real private X server must own tty7; actual GTK app's guard
+        # independently rejects other displays, uid or output descriptor.
+        assert Path('/sys/class/tty/tty0/active').read_text().strip()=='tty7'
+        q=d/'ui/.ming-scallion-link'
+        if q.is_file():
+            detail=json.loads(q.read_text())
+            assert detail['purpose']==('show' if not actions else 'reset')
+            site.approve(detail)
+            run(*args,'key','Return')
+            actions.append(detail['purpose'])
+        else:
+            assert actions==['show']
+            for i in range(2):
+                run(*args,'type','--clearmodifiers',fixture['AFTER'])
+                run(*args,'key','Return');time.sleep(.2)
+            actions.append('password')
+        used.add(d)
+    time.sleep(.2)
+assert run('systemctl','is-active','ming-local-enrollment.service',check=False).returncode==0,actions
+assert actions==['show','password','reset'],actions
+assert 'consume:show' in site.events and 'consume:reset' in site.events
+root()['verify_password'](access(),fixture['AFTER'])
+try:root()['verify_password'](access(),fixture['BEFORE'])
+except ValueError:pass
+else:raise AssertionError('old password accepted')
+assert (profile/'keep.txt').read_text()=='synthetic owner data'
+assert not (first/'scallion-recovery-v1.json').exists()
+# Real production LightDM PAM stack (not a credential hash comparison).
+assert run('pamtester','lightdm','ming','authenticate',input=(fixture['BEFORE']+'\n').encode(),check=False).returncode!=0
+assert run('pamtester','lightdm','ming','authenticate','acct_mgmt',input=(fixture['AFTER']+'\n').encode()).returncode==0
+print('REAL-KVM-PRIVATE-VT7-RECOVERY-OLD-PAM-REJECT-NEW-PAM-ACCEPT-DATA-PASS',flush=True)
