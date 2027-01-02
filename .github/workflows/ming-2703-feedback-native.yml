@@ -2,7 +2,7 @@ name: Ming 27.0.3 native feedback isolation
 on:
   push:
     branches: [dot/2703-feedback-native-20270102]
-    paths: ['.github/workflows/ming-2703-feedback-native.yml']
+    paths: ['.github/workflows/ming-2703-feedback-native.yml', 'assets/ming-feedback27.py', 'tests/test_feedback_categories2703.py']
 permissions:
   contents: read
 jobs:

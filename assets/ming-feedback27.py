@@ -85,6 +85,15 @@ ISSUES = {
 CODES = tuple(ISSUES)
 
 
+def resolve_initial_issue(value):
+    # A caller may be newer than this feedback UI. Open a generic draft
+    # instead of losing the report; never store, display, or transmit the
+    # unrecognized string itself. Payload validation remains strict.
+    if isinstance(value, str) and value in ISSUES:
+        return value, False
+    return "manual", True
+
+
 def system_version():
     try:
         version = Path("/etc/ming-version").read_text(encoding="utf-8").strip()
@@ -310,6 +319,7 @@ window.feedback27:not(.maximized):not(.fullscreen) { border-radius: 20px; }
 def build_window(application, issue="manual", drafts=None, transport=None):
     from gi.repository import Adw, Gdk, GLib, Gtk, Pango
 
+    issue, unknown_issue = resolve_initial_issue(issue)
     store = drafts or Drafts()
     enabled = transport is not None or delivery_enabled()
     draft = new_draft(issue)
@@ -479,7 +489,10 @@ def build_window(application, issue="manual", drafts=None, transport=None):
         selected = CODES[choices.get_selected()]
         item = ISSUES[selected]
         summary.set_text(item.summary)
-        choice_help.set_text(review_guidance(draft._replace(issue=selected)))
+        guidance = review_guidance(draft._replace(issue=selected))
+        if unknown_issue and selected == "manual":
+            guidance = "未识别到受支持的问题类型，已按通用反馈打开。原始错误码不会发送。 " + guidance
+        choice_help.set_text(guidance)
         code = selected if selected.startswith("E_") else ""
         copy.set_visible(bool(code))
         values = ("Ming OS " + draft.version if draft.version != "unknown" else "未读取到版本",
@@ -656,7 +669,8 @@ def build_window(application, issue="manual", drafts=None, transport=None):
 
 def main():
     parser = argparse.ArgumentParser(description="Ming OS 错误反馈中心")
-    parser.add_argument("--issue", choices=CODES, default="manual")
+    parser.add_argument("--issue", default="manual",
+                        help="已知固定错误码；未知类型仅打开通用反馈草稿")
     args = parser.parse_args()
     import gi
     gi.require_version("Gtk", "4.0")

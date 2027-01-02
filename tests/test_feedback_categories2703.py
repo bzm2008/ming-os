@@ -2,8 +2,6 @@
 import importlib.util
 import json
 import os
-import subprocess
-import sys
 import tempfile
 import time
 from pathlib import Path
@@ -71,10 +69,15 @@ class FeedbackCategories(unittest.TestCase):
         for code in NEW:
             self.assertIn("[" + code + "]", entries[feedback.CODES.index(code)])
         self.assertNotIn("E_UNKNOWN_27", "\n".join(entries))
-        proc = subprocess.run([sys.executable, "-B", str(ROOT / "assets/ming-feedback27.py"),
-                               "--issue", "E_UNKNOWN_27"], capture_output=True, text=True)
-        self.assertEqual(2, proc.returncode)
-        self.assertIn("invalid choice", proc.stderr)
+        raw = "E_UNKNOWN_27/private/token=synthetic-secret"
+        issue, unknown = feedback.resolve_initial_issue(raw)
+        self.assertEqual(("manual", True), (issue, unknown))
+        draft = feedback.new_draft(issue)
+        self.assertNotIn(raw, str(draft))
+        self.assertNotIn("synthetic-secret", feedback.wire_bytes(draft).decode())
+        self.assertIsNone(feedback.payload(draft)["error_code"])
+        self.assertEqual(("E_WIFI_INLINE", False), feedback.resolve_initial_issue("E_WIFI_INLINE"))
+        self.assertEqual(("manual", False), feedback.resolve_initial_issue("manual"))
 
     def test_unknown_codes_and_notes_never_reach_transport(self):
         transport = Mock(return_value=(201, b'{"ok":true,"report_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}'))
@@ -136,11 +139,12 @@ class FeedbackCategoriesGtk(unittest.TestCase):
                         if isinstance(x, Gtk.Button) and
                         (x.get_label() == title or title in label_texts(x)))
 
-        window = feedback.build_window(app, "manual", store, transport=transport)
+        window = feedback.build_window(app, "E_UNKNOWN/private-token-synthetic", store, transport=transport)
         self.addCleanup(window.destroy)
         window.present()
         wait(window.get_mapped)
-        self.assertTrue(any("开发者只会收到通用问题" in x for x in label_texts(window)))
+        self.assertTrue(any("开发者只会收到通用问题" in x and "未识别到受支持" in x for x in label_texts(window)))
+        self.assertFalse(any("private-token-synthetic" in x for x in label_texts(window)))
         drop = next(x for x in descendants(window) if isinstance(x, Gtk.DropDown))
         self.assertTrue(drop.get_enable_search())
         drop.set_selected(feedback.CODES.index("E_OTA_AB_STATUS_UNVERIFIED"))
