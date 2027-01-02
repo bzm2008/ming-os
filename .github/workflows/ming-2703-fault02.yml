@@ -1,0 +1,71 @@
+name: Ming 27.0.3 unattended boot failure on exact archived 02
+on:
+  push:
+    branches: [codex/qa-2703-fault02]
+    paths: ['.github/workflows/ming-2703-fault02.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  image:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/qa-2703-fault02'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 92
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Ephemeral encrypted receipt for a single isolated QA run
+        run: |
+          set -euo pipefail
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -c /dev/kvm
+          umask 077
+          d=/dev/shm/isolated-$GITHUB_RUN_ID
+          mkdir -m700 "$d"
+          openssl req -x509 -nodes -newkey rsa:4096 -sha256 -days 1 -subj "/CN=QA-$GITHUB_RUN_ID-$GITHUB_SHA" -keyout "$d/receiver.key" -out "$RUNNER_TEMP/receiver.pem" 2>/dev/null
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: isolated-receiver-${{ github.run_id }}
+          path: ${{ runner.temp }}/receiver.pem
+          if-no-files-found: error
+          retention-days: 1
+      - name: Fetch only authenticated archive and recipient-scoped ciphertext
+        env:
+          GH_TOKEN: ${{ github.token }}
+        timeout-minutes: 26
+        run: python3 -IB tools/qa/signedab2703/recheck.py fetch
+      - name: Verify the original image inside the private temporary work area
+        run: python3 -IB tools/qa/signedab2703/recheck.py receive
+      - name: Prepare offline KVM
+        run: |
+          set -euo pipefail
+          sudo apt-get -qq -o Acquire::Retries=3 update
+          sudo apt-get install --no-install-recommends -o Acquire::Retries=3 -yqq qemu-system-x86 qemu-utils \
+            ovmf fdisk e2fsprogs ntfs-3g dosfstools mtools exfatprogs gdisk python3-virt-firmware python3-guestfs python3-pil \
+            tesseract-ocr tesseract-ocr-eng tesseract-ocr-chi-sim xorriso \
+            squashfs-tools busybox-static grub-pc-bin grub-common grub-efi-amd64-bin zstd kmod minisign jq
+          if ! compgen -G '/boot/vmlinuz-*' >/dev/null; then
+            sudo apt-get -yqq install --no-install-recommends linux-image-virtual
+          fi
+          test "$(df -B1 --output=avail "$RUNNER_TEMP" | tail -1)" -ge 30064771072
+      - name: Read the signed older image
+        run: python3 -IBu tools/qa/signedab2703/baseline.py fetch
+      - name: Check an actual boot failure with no manual GRUB interaction
+        timeout-minutes: 52
+        run: bash tools/qa/signedab2703/fault.sh
+      - name: Release ephemeral recipient on early exit
+        if: always()
+        run: |
+          python3 -IB -c 'from pathlib import Path;import os; (Path("/dev/shm")/("isolated-"+os.environ["GITHUB_RUN_ID"])/"receiver.key").unlink(missing_ok=True)'
+      - name: Retain bounded non-secret evidence only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ming2703-fault02-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/signedab2703/report.json
+            ${{ runner.temp }}/signedab2703/session-*.png
+          if-no-files-found: warn
+          retention-days: 14

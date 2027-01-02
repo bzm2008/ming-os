@@ -30,7 +30,7 @@ import run
 
 TEMP = Path("/home/runner/work/_temp")
 REPORT = TEMP/"signedab2703"
-BRANCH = "refs/heads/codex/ming-os-27-0-3"
+BRANCH = "refs/heads/codex/qa-2703-fault02"
 GiB = fixtures.GIB
 CASES = {"26":26*GiB, "retail28":28_000_000_000, "legacy":48*GiB}
 LOCAL = "/ming/本地更新"
@@ -67,14 +67,15 @@ def serial_events(raw):
 def candidate():
     folder = TEMP/"media"
     assert folder.resolve(strict=True)==folder
-    source = os.environ["GITHUB_SHA"]
+    source = "dee7a0cad109c962638297949df17babd016f52e"
     os.environ["CANDIDATE_SHA"] = source
     image = run.verified_iso(folder)
     info = json.loads((folder/"build.json").read_bytes())
     assert info["version"]=="27.0.3" and info["profile"]=="release-candidate"
     assert info["release_eligible"] and info["architecture"]=="amd64"
     assert GiB <= info["iso_size"] <= 4*GiB and info["iso_sha256"]!=fixtures.OLD["iso_sha256"]
-    info["run"] = os.environ["GITHUB_RUN_ID"]
+    assert info["iso_sha256"]=="a5d5e6a205a872cc6cdf5bcb38dcb6bebe18f1afc3b0f281324f3dde1a51aa81"
+    info["run"] = "53284040819"
     beta_stage_pin.provenance(folder,info)
     assert initial_owner.detect(image) and image.name in run.INSTALLER_ISOS
     return image,info
@@ -536,7 +537,7 @@ def main(firmware,case,mode="normal"):
         vm.start = time.monotonic()
         vm.fault=mode=="fault"
         vm.case,vm.capacity,vm.legacy = case,CASES[case],case=="legacy"
-        vm.report = dict(case=case,firmware=firmware,mode=mode,passed=False,sessions={},kvm_only=True,
+        vm.report = dict(qa_run=os.environ["GITHUB_RUN_ID"],qa_source=os.environ["GITHUB_SHA"],case=case,firmware=firmware,mode=mode,passed=False,sessions={},kvm_only=True,
                          production_signing=False,settings_ui=False,real_usb=False,synthetic_updates=not vm.legacy)
         try:
             vm.record("started",True)
