@@ -1,7 +1,7 @@
 """Reconstitute the already archived source bytes, filling missing assets of one draft only.
 No code or build input from a release archive is run. No credentials are persisted.
 """
-import os,sys,subprocess,hashlib,tarfile,tempfile,json,zipfile,time,shutil,re
+import os,sys,subprocess,hashlib,tarfile,tempfile,json,zipfile,time,shutil,re,struct
 from pathlib import Path
 assert __debug__ and sys.flags.isolated
 os.umask(0o077)
@@ -100,9 +100,12 @@ def build():
             x=items[name]
             fetch(x['url'],ROOT/'objects'/x['sha256'],dict(size=x['size'],checksum=x['sha256']))
         r.create(result,items,reuse,z,ROOT,blobs,info,{'run':r.RUN})
-    assert result.stat().st_size==5690564591 and digest(result)=='7d660a8e204ccb5e7e05c7230fc167eec152e822a3f04661eb02e5dee84b4bde'
+    # Python versions differ in their serialization of small ZIP_STORED members
+    # opened with force_zip64. Check the bytes after reproducing the NAS wire format.
+    assert zipfile.is_zipfile(result)
+    print('Native writer',sys.version_info[:3],result.stat().st_size,digest(result),flush=True)
     original.unlink()
-    print('Exact 27.0.3 ZIP64 verified',flush=True)
+    print('2784 source object digests checked',flush=True)
     for attempt in range(90):
         current=assets()
         if all(src['parts'][i]['filename'] in current for i in (0,-1)):break
@@ -121,10 +124,39 @@ def build():
     with tarfile.open(a,'r:') as tar:
         assert len(tar.getmembers())==8
         m=tar.getmember('Ming-OS-27.0.3-debian-sources.zip')
-        assert m.isreg() and m.size==result.stat().st_size and m.offset_data<500000000 and m.offset_data+m.size>5800000000
-    with a.open('r+b') as f,result.open('rb') as z:
+        assert m.isreg() and m.size==5690564591 and m.offset_data<500000000 and m.offset_data+m.size>5800000000
+    # Read the pinned, original central directory from the final volume.
+    # Rebuild each local header from its actual CRC/length, then compare the full
+    # header map to the independent observation on the NAS before accepting bytes.
+    assert m.offset_data+5690237624>5800000000
+    headers=[]
+    with a.open('r+b') as f,zipfile.ZipFile(result) as z:
+        assert len(z.infolist())==2787 and set(z.namelist())==set(items)|set(r.NAMES)|{'README.txt'}
         f.seek(m.offset_data)
-        shutil.copyfileobj(z,f,1024**2)
+        for info_node in z.infolist():
+            assert info_node.compress_type==0 and not info_node.flag_bits & 9
+            name=info_node.filename
+            raw=name.encode('ascii')
+            length=info_node.file_size
+            extra=struct.pack('<HHQQ',1,16,length,length) if name in items else b''
+            fixed=struct.pack('<4sHHHHHIIIHH',b'PK\x03\x04',20,0,0,0,0x5e22,info_node.CRC,length,length,len(raw),len(extra))
+            headers.append([name,fixed.hex(),extra.hex()])
+            f.write(fixed+raw+extra)
+            with z.open(info_node) as srcfile:
+                checksum,n=r.stream(srcfile,f)
+                assert n==length
+                if name in items:assert checksum==items[name]['sha256']
+        assert f.tell()==m.offset_data+5690237624
+        assert r.sha((json.dumps(headers,separators=(',',':'))+'\n').encode())=='fc960a41125b58a27884accfff5d303ec661f07667f8d82ac6c6683c0e276022'
+        f.seek(m.offset_data)
+        whole=hashlib.sha256()
+        pending=m.size
+        while pending:
+            buf=f.read(min(1024**2,pending))
+            assert buf
+            whole.update(buf);pending-=len(buf)
+        assert whole.hexdigest()=='7d660a8e204ccb5e7e05c7230fc167eec152e822a3f04661eb02e5dee84b4bde'
+    print('Exact NAS ZIP64 verified',flush=True)
     verify(a,src)
     print('Exact archive verified',digest(a),flush=True)
     with a.open('rb') as combined:

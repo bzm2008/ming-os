@@ -17,7 +17,7 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: tools/qa/source2703
-      - name: Verify the two source sets and reproduce the approved NAS bytes
+      - name: Verify the two source sets and reproduce the exact NAS ZIP64 layout
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
