@@ -79,7 +79,12 @@ deploy_ota_bundle_engine() {
     install -o root -g root -m 0644 /tmp/ming-build/assets/ming_ota_import.py \
         /usr/lib/ming-os/ming_ota_import.py || return 1
     python3 -m py_compile /usr/lib/ming-os/ming_ota_mirrors.py /usr/lib/ming-os/ming_ota_torrent.py /usr/lib/ming-os/ming_ota_import.py || return 1
-    python3 -m py_compile /usr/lib/ming-os/ming-ota-bundle.py
+    python3 -m py_compile /usr/lib/ming-os/ming-ota-bundle.py || return 1
+    # A power cut or SIGKILL can bypass EXIT cleanup. Only at boot, before
+    # users start new updates, reclaim the reserved private temporary names.
+    install -d -m 0755 /usr/lib/tmpfiles.d
+    printf '%s\n' 'r! /var/lib/ming-update/ab-staging/.offline-????????.iso - - - -' \
+        > /usr/lib/tmpfiles.d/ming-offline-update.conf
 }
 
 deploy_ota_cli() {
@@ -134,129 +139,86 @@ log_warn() { printf '[WARN] %s\n' "$*" >&2; }
 log_error() { printf '[ERROR] %s\n' "$*" >&2; }
 log_step() { printf '\n=====> %s <=====\n\n' "$*"; }
 
-offline_bundle_scan() {
-    local bundle="${1:-}"
-    [[ -n "${bundle}" ]] || { printf '{"ok":false,"reason":"missing_bundle"}\n'; return 1; }
-    [[ -x "${OFFLINE_BUNDLE_TOOL}" || -f "${OFFLINE_BUNDLE_TOOL}" ]] || {
-        printf '{"ok":false,"reason":"bundle_tool_missing"}\n'; return 1;
-    }
-    local result
-    result="$(python3 "${OFFLINE_BUNDLE_TOOL}" "${bundle}" --current-version "$(current_version)")" || { printf '%s\n' "${result}"; return 1; }
-    if [[ "$(printf '%s' "${result}" | jq -r '.ok // false')" == true ]] && ! offline_bundle_verify_signature "${bundle}"; then
-        printf '%s\n' "${result}" | jq '.ok=false | .reason="signature_invalid"'
-        return 1
-    fi
-    printf '%s\n' "${result}"
-}
-
 offline_bundle_verify_signature() {
-    local bundle="$1" tempdir manifest signature canonical sigfile
-    [[ -r "${OTA_RELEASE_PUBLIC_KEY}" && ! -L "${OTA_RELEASE_PUBLIC_KEY}" ]] || {
-        log_error "系统 OTA 发布公钥缺失，拒绝离线更新。"
-        return 1
-    }
-    tempdir="$(mktemp -d)"
-    manifest="$(python3 "${OFFLINE_BUNDLE_TOOL}" "${bundle}" --current-version "$(current_version)" --manifest-out "${tempdir}" | jq -r '.manifest_path // empty')" || true
-    [[ -f "${manifest}" && ! -L "${manifest}" ]] || { rm -rf -- "${tempdir}"; return 1; }
-    signature="$(jq -r '.signature // empty' "${manifest}")"
-    [[ -n "${signature}" ]] || { rm -rf -- "${tempdir}"; return 1; }
-    canonical="${tempdir}/canonical.json"
-    sigfile="${tempdir}/manifest.minisig"
-    jq 'del(.signature, .minisign_signature)' "${manifest}" > "${canonical}" || { rm -rf -- "${tempdir}"; return 1; }
-    printf '%s\n' "${signature}" > "${sigfile}"
-    if ! command -v minisign >/dev/null 2>&1 || ! minisign -V -q -p "${OTA_RELEASE_PUBLIC_KEY}" -m "${canonical}" -x "${sigfile}"; then
-        rm -rf -- "${tempdir}"
-        log_error "离线更新 bundle 的 Minisign 签名验证失败。"
-        return 1
-    fi
-    rm -rf -- "${tempdir}"
+    # No caller-provided key, output path or scan options are admitted by
+    # the public command dispatcher. The verifier reads a single pinned fd.
+    python3 -I -B "${OFFLINE_BUNDLE_TOOL}" --current-version "$(current_version)" \
+        --verify-key "${OTA_RELEASE_PUBLIC_KEY}" --staging "${AB_STAGING_DIR}" "$@"
 }
 
-offline_bundle_stage() {
-    local bundle="${1:-}" expected="${2:-}" result bundle_sha tempdir payload payload_sha version build_id target_iso temp_iso free_bytes payload_size
-    [[ "${EUID:-$(id -u)}" -eq 0 ]] || { log_error "离线更新暂存需要管理员权限。"; return 1; }
+offline_bundle_scan() {
+    [[ -n "${1:-}" ]] || { printf '{"ok":false,"reason":"missing_bundle"}\n'; return 1; }
+    offline_bundle_verify_signature -- "$1"
+}
+
+offline_bundle_stage() (
+    local bundle="${1:-}" expected="${2:-}" result bundle_sha payload_sha version build_id
+    local tx=/home/.ming-ota/ab-transaction.json old
+    [[ "$EUID" -eq 0 ]] || { log_error "离线更新暂存需要管理员权限。"; return 1; }
     [[ -n "${bundle}" && "${expected}" =~ ^[A-Fa-f0-9]{64}$ ]] || {
-        log_error "必须提供 bundle 路径和已确认的 SHA256 指纹。"
+        log_error "必须提供更新包路径和已确认的 SHA256 指纹。"
         return 1
     }
-    [[ -f "${bundle}" && ! -L "${bundle}" ]] || { log_error "离线更新介质已移除或路径不安全。"; return 1; }
-    bundle_sha="$(sha256sum -- "${bundle}" | awk '{print $1}')"
-    if [[ -n "${expected}" && "${bundle_sha,,}" != "${expected,,}" ]]; then
-        log_error "离线更新 bundle 已变化，拒绝继续暂存。"
-        return 1
-    fi
-    result="$(offline_bundle_scan "${bundle}")" || { printf '%s\n' "${result}"; return 1; }
-    [[ "$(printf '%s' "${result}" | jq -r '.ok // false')" == true ]] || { printf '%s\n' "${result}"; return 1; }
-    install -d -o root -g root -m 0700 "${OFFLINE_BUNDLE_CACHE}"
-    tempdir="$(mktemp -d "${OFFLINE_BUNDLE_CACHE}/.bundle.XXXXXX")"
-    if ! payload="$(python3 "${OFFLINE_BUNDLE_TOOL}" "${bundle}" --current-version "$(current_version)" --extract "${tempdir}" | jq -r '.payload_path // empty')"; then
-        rm -rf -- "${tempdir}"
-        log_error "无法安全提取离线更新 payload。"
-        return 1
-    fi
-    if [[ "$(sha256sum -- "${bundle}" | awk '{print $1}')" != "${bundle_sha,,}" ]]; then
-        rm -rf -- "${tempdir}"
-        log_error "离线介质在校验期间发生变化，请重新扫描。"
-        return 1
-    fi
-    payload_sha="$(printf '%s' "${result}" | jq -r '.payload_sha256')"
-    payload_size="$(printf '%s' "${result}" | jq -r '.payload_size')"
-    version="$(printf '%s' "${result}" | jq -r '.version')"
-    build_id="$(printf '%s' "${result}" | jq -r '.build_id')"
-    major_ota_allowed || { rm -rf -- "${tempdir}"; return 1; }
-    ota_ab_status_json >/dev/null 2>&1 || {
-        rm -rf -- "${tempdir}"
-        log_error "当前离线 bundle 仅支持具有可验证 A/B 槽的系统。"
+    major_ota_allowed || return 1
+    ota_ab_status_json | jq -e '.ready == true' >/dev/null || {
+        log_error "离线更新需要可验证的 A/B 系统槽。"
         return 1
     }
-    if [[ -e /home/.ming-ota/ab-transaction.json ]]; then
-        [[ -f /home/.ming-ota/ab-transaction.json && ! -L /home/.ming-ota/ab-transaction.json ]] || {
-            rm -rf -- "${tempdir}"
-            log_error "A/B 事务记录不可信，拒绝覆盖现有更新。"
+    if [[ -e "$tx" || -L "$tx" ]]; then
+        [[ -f "$tx" && ! -L "$tx" ]] &&
+            jq -e '.status == "confirmed" or .status == "rolled_back"' "$tx" >/dev/null || {
+            log_error "已有更新等待启动确认或回滚，或事务记录异常。"
             return 1
         }
-        local pending_status
-        pending_status="$(jq -r '.status // ""' /home/.ming-ota/ab-transaction.json 2>/dev/null || true)"
-        if [[ "${pending_status}" == pending || "${pending_status}" == rollback_required ]]; then
-            rm -rf -- "${tempdir}"
-            log_error "已有更新正在等待启动确认或回滚；请先重启并完成该事务。"
-            return 1
-        fi
     fi
-    [[ -f "${payload}" && ! -L "${payload}" ]] || {
-        rm -rf -- "${tempdir}"
-        log_error "离线 payload 不是常规 ISO 文件。"
-        return 1
-    }
-    [[ "$(stat -c '%s' -- "${payload}")" == "${payload_size}" &&
-       "$(sha256sum -- "${payload}" | awk '{print $1}')" == "${payload_sha,,}" ]] || {
-        rm -rf -- "${tempdir}"
-        log_error "离线 ISO 与签名清单中的大小或 SHA256 不匹配。"
-        return 1
-    }
-    install -d -o root -g root -m 0700 "${AB_STAGING_DIR}"
-    free_bytes="$(df --output=avail -B1 "${AB_STAGING_DIR}" | tail -n 1 | tr -d ' ')"
-    [[ "${free_bytes}" =~ ^[0-9]+$ && "${free_bytes}" -ge $((payload_size + 268435456)) ]] || {
-        rm -rf -- "${tempdir}"
-        log_error "系统盘空间不足，无法安全暂存离线 ISO。"
-        return 1
-    }
-    target_iso="${AB_STAGING_DIR}/ming-os-${version}-offline.iso"
-    temp_iso="${target_iso}.tmp.$$"
-    if ! install -o root -g root -m 0600 "${payload}" "${temp_iso}"; then
-        rm -rf -- "${tempdir}" "${temp_iso}"
-        log_error "复制离线 ISO 到受控暂存目录失败。"
+    umask 077
+    exec 8>>/run/ming-offline-stage.lock
+    flock -n 8 || { log_error "已有离线更新正在处理。"; return 1; }
+    for dir in "${OFFLINE_BUNDLE_CACHE}" "${AB_STAGING_DIR}"; do
+        [[ ! -L "$dir" ]] || return 1
+        install -d -o root -g root -m 0700 "$dir"
+        [[ "$(realpath -e -- "$dir")" == "$dir" ]] || return 1
+    done
+    # Only orphaned, private copies from this writer, under the same lock.
+    for old in "${AB_STAGING_DIR}"/.offline-????????.iso; do
+        [[ -f "$old" && ! -L "$old" && "$(stat -c '%u:%g:%a:%h' "$old")" == 0:0:600:1 ]] || continue
+        rm -f -- "$old"
+    done
+    offline_private_iso="$(mktemp --suffix=.iso "${AB_STAGING_DIR}/.offline-XXXXXXXX")"
+    trap 'rm -f -- "$offline_private_iso"' EXIT
+    trap 'exit 130' INT TERM HUP
+    if ! result="$(offline_bundle_verify_signature --expected "$expected" --target "$offline_private_iso" -- "$bundle")"; then
+        printf '%s\n' "$result"
         return 1
     fi
-    mv -f -- "${temp_iso}" "${target_iso}"
-    sync -f "${target_iso}"
-    rm -rf -- "${tempdir}"
-    /usr/local/sbin/ming-ota-ab-stage --iso "${target_iso}" --version "${version}" \
-        --build-id "${build_id}" --checksum "${payload_sha}" || {
-        rm -f -- "${target_iso}"
-        log_error "A/B 离线暂存失败；当前活动系统和默认启动项保持不变。"
+    jq -e '.ok == true and .signature_verified == true and .space_ok == true' <<<"$result" >/dev/null || return 1
+    bundle_sha="$(jq -er '.bundle_sha256' <<<"$result")"
+    [[ "$bundle_sha" == "${expected,,}" ]] || return 1
+    payload_sha="$(jq -er '.payload_sha256' <<<"$result")"
+    version="$(jq -er '.version' <<<"$result")"
+    build_id="$(jq -er '.build_id' <<<"$result")"
+    [[ "$(stat -c %s -- "$offline_private_iso")" == "$(jq -er '.payload_size' <<<"$result")" ]] || return 1
+    # The shared engine rereads the private copy's hash before any mount.
+    /usr/local/sbin/ming-ota-ab-stage --iso "${offline_private_iso}" --version "${version}" \
+        --build-id "${build_id}" --checksum "${payload_sha}" >&2 || {
+        log_error "写入备用系统失败，请检查系统更新状态。"
         return 1
     }
+    # No boot entry points to the staging ISO. Leave only a transaction-bound
+    # receipt and a boot-local, path-free view for unprivileged Settings.
+    target_receipt="$(mktemp /run/.ming-offline-status.XXXXXXXX)"
+    if jq -e '{ok:true,status:"staged",version,build_id}' <<<"$result" > "$target_receipt" &&
+            chmod 0644 "$target_receipt"; then
+        mv -f -- "$target_receipt" /run/ming-offline-status.json
+    else
+        rm -f -- "$target_receipt"
+    fi
+    offline_bundle_receipt
+)
+
+offline_bundle_receipt() {
+    local target_iso="" payload=""
+    # New receipts reference the transaction, never a retained ISO.
     local record_tmp="${OFFLINE_BUNDLE_CACHE}/.staging.$$.tmp"
     jq -ne --arg path "${bundle}" --arg sha "${bundle_sha}" --arg payload "${payload}" \
        --argjson scan "${result}" \
@@ -273,6 +235,11 @@ offline_bundle_stage() {
 
 offline_bundle_status() {
     local record="${OFFLINE_BUNDLE_CACHE}/staging.json" status iso expected actual
+    if [[ "$EUID" -ne 0 && -f /run/ming-offline-status.json && ! -L /run/ming-offline-status.json &&
+          "$(stat -c %u:%a /run/ming-offline-status.json)" == 0:644 ]]; then
+        jq -e '{ok,status,version,build_id}' /run/ming-offline-status.json
+        return
+    fi
     if [[ ! -f "${record}" || -L "${record}" ]]; then
         printf '{"status":"none","ok":true}\n'
         return 0
@@ -280,6 +247,10 @@ offline_bundle_status() {
     status="$(jq -r '.status // ""' "${record}" 2>/dev/null || true)"
     iso="$(jq -r '.iso_path // ""' "${record}" 2>/dev/null || true)"
     expected="$(jq -r '.scan.payload_sha256 // ""' "${record}" 2>/dev/null || true)"
+    if [[ "$status" == staged && -z "$iso" ]]; then
+        offline_transaction_status "$record" /home/.ming-ota/ab-transaction.json
+        return
+    fi
     [[ "${status}" == staged && "${iso}" == "${AB_STAGING_DIR}/"*.iso &&
        -f "${iso}" && ! -L "${iso}" &&
        "$(stat -c '%u:%a' "${iso}" 2>/dev/null || true)" == "0:600" ]] || {
@@ -292,6 +263,30 @@ offline_bundle_status() {
         return 1
     }
     jq '{ok:true,status,version:.scan.version,build_id:.scan.build_id,bundle_sha256,iso_path}' "${record}"
+}
+
+offline_transaction_status() {
+    local record="$1" tx="$2"
+    if [[ ! -e "$tx" && ! -L "$tx" ]]; then
+        printf '{"status":"none","ok":true}\n'
+        return
+    fi
+    if [[ -f "$tx" && ! -L "$tx" && "$(stat -c %u:%a "$record")" == 0:600 ]]; then
+        if jq -e '.status == "confirmed" or .status == "rolled_back" or .status == "rollback_required"' "$tx" >/dev/null; then
+            printf '{"status":"none","ok":true}\n'
+            return
+        fi
+        if jq -e --slurpfile receipt "$record" '
+          .status == "pending" and .version == $receipt[0].scan.version and
+          .build_id == $receipt[0].scan.build_id and (.checksum | test("^[a-f0-9]{64}$")) and
+          .checksum == ($receipt[0].scan.payload_sha256 | ascii_downcase)
+        ' "$tx" >/dev/null; then
+            jq '{ok:true,status,version:.scan.version,build_id:.scan.build_id,bundle_sha256}' "$record"
+            return
+        fi
+    fi
+    printf '{"status":"failed","ok":false,"error":"离线更新记录与启动事务不符。"}\n'
+    return 1
 }
 
 major_ota_allowed() {

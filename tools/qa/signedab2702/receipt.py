@@ -64,7 +64,29 @@ receipt(){
     assert bad['ok'] is False and bad['status']=='failed'
     iso.write_bytes(payload)
     assert run(CLI,'offline-status')==row and list(DIR.iterdir())==[file]
+    transaction_receipt = False
+    if build['version'] == '27.0.3':
+        # New writers release staging space immediately. Exercise the exact
+        # pending-transaction reader against a synthetic file on this tmpfs.
+        start = 'offline_transaction_status() {'
+        assert text.count(start) == 1
+        function = text[text.index(start):text.index('\n}\n', text.index(start))+2]
+        assert '/home/' not in function and '/usr/local/sbin/' not in function
+        read = ['bash', '-euc', function+'\noffline_transaction_status "$1" "$2"', '_', file, BASE/'tx']
+        run('/bin/bash','-c',cmd,'_',hashlib.sha256(b'synthetic').hexdigest(),details,'')
+        assert json.loads(file.read_bytes())['iso_path'] == ''
+        tx = dict(version=build['version'],build_id=build['build_id'],status='pending',
+                  checksum=hashlib.sha256(payload).hexdigest())
+        (BASE/'tx').write_text(json.dumps(tx))
+        assert run(*read)['status'] == 'staged'
+        for bad in (dict(checksum='0'*64),dict(build_id='wrong'),dict(version='wrong')):
+            (BASE/'tx').write_text(json.dumps({**tx, **bad}))
+            assert run(*read, success=False)['ok'] is False
+        (BASE/'tx').write_text(json.dumps(dict(tx, status='confirmed')))
+        assert run(*read) == {'status':'none','ok':True}
+        transaction_receipt = True
     print(json.dumps(dict(passed=True,empty_stdin=True,real_status_entry=True,writer_fragment=True,
+        transaction_receipt=transaction_receipt,
         cli_sha256=hashlib.sha256(CLI.read_bytes()).hexdigest(),source=build["source_commit"],
         receipt_mode="0600",damaged_rejected=True,restored=True,synthetic_payload=True,
         full_offline_stage=False,slot_change=False)))

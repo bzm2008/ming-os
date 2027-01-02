@@ -29,7 +29,6 @@ cleanup() {
     fi
     [[ -z "${ISO_MOUNT}" ]] || rmdir "${ISO_MOUNT}" 2>/dev/null || true
 }
-trap cleanup EXIT INT TERM
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -43,6 +42,20 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ ${EUID:-$(id -u)} -eq 0 ]] || fail "root privileges are required"
+# All signed online, offline and beta writers share this guard. Do not
+# install cleanup until we own the lock and know the mountpoint was free.
+exec 9>>/run/ming-ota-ab-stage.lock
+flock -n 9 || fail "another A/B stage is running"
+if [[ -e "$TRANSACTION" || -L "$TRANSACTION" ]]; then
+    [[ -f "$TRANSACTION" && ! -L "$TRANSACTION" ]] &&
+        jq -e '.status == "confirmed" or .status == "rolled_back"' "$TRANSACTION" >/dev/null ||
+        fail "pending, rollback-required or invalid A/B transaction"
+fi
+if mountpoint -q "$MOUNT_ROOT" 2>/dev/null; then
+    fail "inactive staging mount is busy"
+fi
+trap cleanup EXIT
+trap 'exit 130' INT TERM HUP
 [[ -f "${ISO}" && ! -L "${ISO}" ]] || fail "ISO is missing or unsafe"
 [[ "${CHECKSUM}" =~ ^[A-Fa-f0-9]{64}$ ]] || fail "checksum is invalid"
 [[ "${VERSION}" =~ ^[0-9]+(\.[0-9]+){1,3}([A-Za-z0-9._-]*)?$ ]] || fail "version is invalid"

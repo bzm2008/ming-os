@@ -52,7 +52,9 @@ def test_release23_old_engine_is_never_substitutable(qa, monkeypatch):
     g.read_file.side_effect = files.__getitem__
     def sha(name):
         return hashlib.sha256((ROOT / "assets" / name).read_bytes()).hexdigest()
-    hashes = {"ming-ota-ab": sha("ming-ota-ab.py"), "ming-ota-ab-stage": sha("ming-ota-ab-stage.sh"),
+    # The old release23 engine is pinned independently of later writer changes.
+    hashes = {"ming-ota-ab": sha("ming-ota-ab.py"),
+              "ming-ota-ab-stage": "e763efe312dce0c33326175f0b7282a66bb8d2c5dcc0420d90989aef573f9cef",
               "ming-slot-users": sha("ming-slot-users.py"), "ming-state-compat": sha("ming-state-compat.py"),
               "ota-release.minisign.pub": pin.candidate_identity.KEY}
     g.checksum.side_effect = lambda _, path: hashes[Path(path).name]

@@ -10,7 +10,6 @@ import subprocess
 import os
 import signal
 import json
-import hashlib
 import getpass
 import importlib.util
 import threading
@@ -752,12 +751,22 @@ def offline_bundle_candidates():
     return sorted(found, key=lambda item: str(item))
 
 
-def file_sha256(path):
-    digest = hashlib.sha256()
-    with Path(path).open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+def offline_update_error(result, fallback=""):
+    reasons = {
+        "not_bundle": "请选择本地存储或 U 盘中的 .ming-ota 文件，不支持普通 ISO 或链接。",
+        "signature_missing": "缺少官方签名或签名说明。",
+        "signature_invalid": "官方签名验证失败。请重新获取对应版本的官方更新包。",
+        "incompatible_base_version": "此包不适用于当前系统版本。",
+        "version_not_forward": "目标版本不高于当前版本，已拒绝安装。",
+        "unsafe_archive": "更新包结构异常，请重新获取官方更新包。",
+        "payload_sha256_mismatch": "镜像内容与签名不符，已拒绝安装。",
+        "payload_size_mismatch": "镜像长度不符，更新包可能未下载完整。",
+        "insufficient_space": "系统暂存空间不足，请释放空间后重新选择更新包。",
+        "bundle_changed": "验证后文件发生变化，请重新选择更新包。",
+        "media_removed": "无法完整读取更新包，请检查 U 盘并重新选择。",
+        "scan_failed": "无法读取或验证更新包，请检查文件和 U 盘连接。",
+    }
+    return reasons.get(result.get("reason"), fallback[-360:] or "无法验证更新包，请重新选择。")
 
 
 def pointer_device_snapshot():
@@ -5856,26 +5865,34 @@ class MingSettings(Adw.ApplicationWindow):
 
         offline = Adw.PreferencesGroup(
             title="离线更新",
-            description="在线更新不可用时，请插入存有已签名 .ming-ota 文件的 U 盘。不会执行 U 盘中的脚本或任意 ISO。切换系统版本后，另装的系统软件可能需要重新安装。")
+            description="在线更新不可用时，可从本地文件夹或 U 盘选择官方签名的 .ming-ota 更新包。不接受普通 ISO。切换系统版本后，另装的系统软件可能需要重新安装。")
         offline.add_css_class("ming-wifi-group")
         box.append(offline)
         self.offline_bundle_path = ""
         self.offline_bundle_sha256 = ""
+        self.offline_generation = 0
+        self.offline_cancel = None
+        self.offline_installing = False
         self.offline_update_status = Adw.ActionRow(
-            title="未扫描离线介质", subtitle="插入包含 .ming-ota 文件的 U 盘后扫描。")
+            title="选择离线更新包", subtitle="验证时只读取文件。确认并授权后才会安装。")
+        self.offline_update_status.set_use_markup(False)
         offline.add(self.offline_update_status)
         offline_actions = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, column_spacing=8,
                                       min_children_per_line=1, max_children_per_line=3)
         offline_actions.set_halign(Gtk.Align.END)
         self.offline_scan_button = Gtk.Button(label="扫描 U 盘")
         self.offline_scan_button.connect("clicked", self.on_offline_scan)
-        self.offline_stage_button = Gtk.Button(label="验证并暂存")
+        self.offline_choose_button = Gtk.Button(label="选择更新包…")
+        self.offline_choose_button.connect("clicked", self.on_offline_choose)
+        offline_actions.append(self.offline_choose_button)
+        self.offline_stage_button = Gtk.Button(label="安装离线更新")
         self.offline_stage_button.add_css_class("suggested-action")
         self.offline_stage_button.set_sensitive(False)
         self.offline_stage_button.connect("clicked", self.on_offline_stage)
         offline_actions.append(self.offline_scan_button)
         offline_actions.append(self.offline_stage_button)
         self.offline_reboot_button = Gtk.Button(label="立即重启")
+        self.offline_reboot_button.set_visible(False)
         self.offline_reboot_button.set_sensitive(False)
         self.offline_reboot_button.connect("clicked", self.on_offline_reboot)
         offline_actions.append(self.offline_reboot_button)
@@ -5890,7 +5907,10 @@ class MingSettings(Adw.ApplicationWindow):
         return sc
 
     def refresh_offline_status(self):
+        generation = self.offline_generation
         def done(rc, output, error):
+            if generation != self.offline_generation or self.offline_installing:
+                return False
             try:
                 result = json.loads(output or "{}")
             except (TypeError, ValueError):
@@ -5901,7 +5921,10 @@ class MingSettings(Adw.ApplicationWindow):
                 self.offline_update_status.set_subtitle(
                     "构建 %s 已写入非活动系统；重启后由健康检查确认，失败时自动回滚。" %
                     result.get("build_id", "未知"))
+                self.offline_reboot_button.set_visible(True)
                 self.offline_reboot_button.set_sensitive(True)
+                self.offline_scan_button.set_sensitive(False)
+                self.offline_choose_button.set_sensitive(False)
             elif rc != 0:
                 self.offline_update_status.set_title("离线暂存状态异常")
                 self.offline_update_status.set_subtitle(
@@ -5924,82 +5947,157 @@ class MingSettings(Adw.ApplicationWindow):
 
         run_capture_async(["pkexec", "systemctl", "reboot"], timeout=15, on_done=done)
 
-    def on_offline_scan(self, _button):
+    def on_offline_choose(self, _button):
+        if self.offline_installing:
+            return
+        dialog = Gtk.FileChooserNative.new(
+            "选择离线更新包", self, Gtk.FileChooserAction.OPEN, "验证", "取消")
+        file_filter = Gtk.FileFilter()
+        file_filter.set_name("Ming OS 离线更新包 (.ming-ota)")
+        file_filter.add_pattern("*.ming-ota")
+        dialog.add_filter(file_filter)
+        def selected(chooser, response):
+            file = chooser.get_file() if response == Gtk.ResponseType.ACCEPT else None
+            chooser.destroy()
+            if file:
+                self.on_offline_scan(None, file.get_path() or "")
+        dialog.connect("response", selected)
+        dialog.show()
+
+    def on_offline_scan(self, _button, selected=None):
+        if self.offline_installing:
+            return
+        self.offline_generation += 1
+        generation = self.offline_generation
         self.offline_bundle_path = ""
         self.offline_bundle_sha256 = ""
         self.offline_stage_button.set_sensitive(False)
+        if self.offline_cancel is not None:
+            self.offline_cancel()
+            self.offline_cancel = None
+            self.offline_scan_button.set_label("扫描 U 盘")
+            self.offline_choose_button.set_sensitive(True)
+            self.offline_update_status.set_title("已取消验证")
+            self.offline_update_status.set_subtitle("未开始安装。")
+            return
         self.offline_update_status.set_title("正在扫描可移动介质")
-        self.offline_update_status.set_subtitle("只读取 .ming-ota 文件，不会修改 U 盘。")
+        self.offline_update_status.set_subtitle("只读取 .ming-ota 文件。")
 
         def scan_result(candidates, scan_error):
-            if scan_error or not candidates:
-                self.offline_update_status.set_title("未发现离线更新包")
-                self.offline_update_status.set_subtitle(
-                    scan_error or "请插入 U 盘并确认其中有 .ming-ota 文件。")
+            if generation != self.offline_generation:
                 return False
-            path = candidates[0]
-            self.offline_update_status.set_title("正在验证离线更新包")
-            self.offline_update_status.set_subtitle(str(path))
-
-            def done(rc, output, error):
+            if scan_error or not candidates or len(candidates) != 1:
+                self.offline_update_status.set_title(
+                    "找到多个更新包" if candidates else "未发现离线更新包")
+                self.offline_update_status.set_subtitle(
+                    "请点击“选择更新包…”指定本地文件夹或 U 盘中的 .ming-ota 文件。")
+                return False
+            path = str(candidates[0])
+            self.offline_update_status.set_title("正在验证官方签名和镜像内容")
+            self.offline_update_status.set_subtitle(path)
+            self.offline_choose_button.set_sensitive(False)
+            self.offline_scan_button.set_label("取消验证")
+            last = []
+            def line(message):
+                last[:] = [message]
+            def done(rc):
+                if generation != self.offline_generation:
+                    return
+                self.offline_cancel = None
+                self.offline_scan_button.set_label("扫描 U 盘")
+                self.offline_choose_button.set_sensitive(True)
                 try:
-                    result = json.loads(output or "{}")
-                except (TypeError, ValueError):
-                    result = {}
-                if rc != 0 or not result.get("ok"):
+                    result = json.loads(last[-1]) if last else {}
+                    digest = result.get("bundle_sha256", "")
+                    verified = (rc == 0 and result.get("ok") is True
+                                and result.get("signature_verified") is True
+                                and re.fullmatch(r"[a-f0-9]{64}", digest)
+                                and result["path"] == path)
+                    if verified:
+                        details = ("%s → %s · %s\n%s\n暂存需要 %.2f GiB（含安全余量），可用 %.2f GiB。"
+                                   % (result["base_version"], result["version"], result["build_id"], path,
+                                      result["staging_required_bytes"] / 2**30,
+                                      result["staging_available_bytes"] / 2**30))
+                except (KeyError, TypeError, ValueError, AttributeError):
+                    result, verified = {}, False
+                if not verified:
                     self.offline_update_status.set_title("离线更新包不可用")
-                    self.offline_update_status.set_subtitle(
-                        str(result.get("error") or result.get("reason") or error or "签名、版本或 payload 校验失败。"))
-                    return False
-                try:
-                    digest = file_sha256(path)
-                except OSError as exc:
-                    self.offline_update_status.set_title("无法读取离线更新包")
-                    self.offline_update_status.set_subtitle(str(exc))
-                    return False
-                self.offline_bundle_path = str(path)
+                    self.offline_update_status.set_subtitle(offline_update_error(result))
+                    return
+                self.offline_update_status.set_subtitle(details)
+                if result.get("space_ok") is not True:
+                    self.offline_update_status.set_title("签名已验证，暂存空间不足")
+                    return
+                self.offline_bundle_path = path
                 self.offline_bundle_sha256 = digest
-                self.offline_update_status.set_title("可用离线更新：Ming OS %s" % result.get("version", "未知"))
-                self.offline_update_status.set_subtitle(
-                    "构建 %s · SHA256 %s · %s · %s 字节" % (
-                        result.get("build_id", "未知"), digest, result.get("trusted_comment", "已签名"),
-                        result.get("payload_size", "未知")))
+                self.offline_version = result["version"]
+                self.offline_update_status.set_title("已验证官方更新 · Ming OS " + self.offline_version)
                 self.offline_stage_button.set_sensitive(True)
-                return False
 
-            run_capture_async(
-                ["ming-update", "offline-scan", "--json", str(path)], timeout=30, on_done=done)
+            self.offline_cancel = run_hybrid_async(
+                ["/usr/local/bin/ming-update", "offline-scan", "--json", path], on_line=line, on_done=done)
             return False
 
-        run_task_async(offline_bundle_candidates, scan_result)
+        if selected is None:
+            run_task_async(offline_bundle_candidates, scan_result)
+        else:
+            scan_result([selected] if selected else [], None)
 
     def on_offline_stage(self, _button):
-        if not self.offline_bundle_path or not self.offline_bundle_sha256:
+        if self.offline_installing or not self.offline_bundle_path or not self.offline_bundle_sha256:
             return
-        self.offline_stage_button.set_sensitive(False)
-        self.offline_update_status.set_title("正在暂存离线更新")
-        self.offline_update_status.set_subtitle("需要管理员授权；暂存不会立即切换当前系统。")
+        path, digest = self.offline_bundle_path, self.offline_bundle_sha256
+        generation = self.offline_generation
+        dialog = Adw.MessageDialog(transient_for=self,
+            heading="安装 Ming OS %s？" % self.offline_version,
+            body=("%s\n更新包 SHA256 前 16 位 · %s\n\n授权后将重新验证并写入备用系统槽。"
+                  "请保持介质连接，不要关机。安装后由你选择重启时间。" % (path, digest[:16])))
+        dialog.add_response("cancel", "取消")
+        dialog.add_response("install", "确认安装")
+        dialog.set_default_response("cancel")
+        dialog.set_close_response("cancel")
+
+        def respond(_dialog, choice):
+            if (choice != "install" or self.offline_installing or generation != self.offline_generation
+                    or (path, digest) != (self.offline_bundle_path, self.offline_bundle_sha256)):
+                return
+            self.offline_generation += 1
+            self.offline_installing = True
+            self.offline_stage_button.set_sensitive(False)
+            self.offline_choose_button.set_sensitive(False)
+            self.offline_scan_button.set_sensitive(False)
+            self.offline_update_status.set_title("正在授权并安装离线更新")
+            self.offline_update_status.set_subtitle("请保持介质连接。完成后不会自动重启。")
+            # Closing a dialog must not kill a privileged writer mid-transaction.
+            run_capture_async([
+                "/usr/bin/pkexec", "/usr/local/bin/ming-update", "offline-stage", "--json", path,
+                "--sha256", digest,
+            ], timeout=None, on_done=done)
 
         def done(rc, output, error):
+            self.offline_installing = False
+            self.offline_bundle_path = self.offline_bundle_sha256 = ""
             try:
                 result = json.loads(output or "{}")
             except (TypeError, ValueError):
                 result = {}
-            if rc == 0 and result.get("ok"):
+            if (rc == 0 and result.get("ok") and result.get("status") == "staged"
+                    and result.get("bundle_sha256") == digest):
                 self.offline_update_status.set_title("离线更新已暂存")
-                self.offline_update_status.set_subtitle("更新已写入非活动系统；重启后由健康检查确认，失败时自动回滚。")
+                self.offline_update_status.set_subtitle("已写入备用系统，重启后由健康检查确认。")
+                self.offline_reboot_button.set_visible(True)
                 self.offline_reboot_button.set_sensitive(True)
             else:
-                self.offline_update_status.set_title("离线更新暂存失败")
+                self.offline_update_status.set_title("未授权安装" if rc in (126, 127) else "未能确认安装完成")
                 self.offline_update_status.set_subtitle(
-                    str(result.get("error") or result.get("reason") or error or output or "请重新扫描 U 盘。"))
-                self.offline_stage_button.set_sensitive(True)
+                    "未开始安装。" if rc in (126, 127) else offline_update_error(result, error))
+                self.offline_choose_button.set_sensitive(True)
+                self.offline_scan_button.set_sensitive(True)
+                self.refresh_offline_status()
             return False
 
-        run_capture_async([
-            "pkexec", "ming-update", "offline-stage", "--json", self.offline_bundle_path,
-            "--sha256", self.offline_bundle_sha256,
-        ], timeout=60, on_done=done)
+        dialog.connect("response", respond)
+        dialog.present()
 
     @staticmethod
     def _update_status_payload(rc, output, error):
