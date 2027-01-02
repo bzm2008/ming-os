@@ -1,0 +1,35 @@
+name: Ming 27.0.3 isolated recovery Linux QA
+on:
+  push:
+    branches: [dot/scallion-recovery-2703-linux-qa]
+permissions:
+  contents: read
+jobs:
+  isolated-linux:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/dot/scallion-recovery-2703-linux-qa'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Build ephemeral Debian 13 test container
+        run: |
+          set -euo pipefail
+          docker build --tag ming-recovery-ci - <<'EOF'
+          FROM debian:13-slim
+          RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends systemd systemd-sysv dbus dbus-user-session polkitd pkexec iproute2 util-linux passwd procps openssl ca-certificates python3 python3-cryptography python3-pytest python3-gi python3-qrcode python3-pil gir1.2-gtk-4.0 xvfb xauth fonts-dejavu-core && rm -rf /var/lib/apt/lists/*
+          CMD ["/sbin/init"]
+          EOF
+      - name: Isolated socket, systemd, credential write and GTK acceptance
+        run: |
+          set -euo pipefail
+          # Only an ephemeral CI container. No host credentials passed in, no
+          # network interfaces except lo; synthetic HTTPS fixture entirely inside.
+          docker run -d --name ming-recovery-ci --hostname ming-recovery-ci --privileged --network none --cgroupns host             -v /sys/fs/cgroup:/sys/fs/cgroup:rw             --tmpfs /run --tmpfs /run/lock --tmpfs /tmp             --mount "type=bind,source=$GITHUB_WORKSPACE,target=/src,readonly"             -e MING_RECOVERY_CI=1 ming-recovery-ci
+          trap 'docker logs ming-recovery-ci || true; docker exec ming-recovery-ci journalctl -u ming-local-enrollment.service -u "ming-scallion-recovery@*" -n 60 --no-pager || true; docker rm -f ming-recovery-ci >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 30); do docker exec ming-recovery-ci systemctl list-units --no-pager >/dev/null 2>&1 && break; sleep 1; done
+          docker exec ming-recovery-ci sh -c 'cd /src && python3 -B -m pytest -q tests/test_owner_access2702.py tests/test_scallion_recovery_client2703.py tests/test_recovery_contract2702.py tests/test_recovery_contract2703.py'
+          docker exec ming-recovery-ci /usr/bin/python3 -ISB /src/tools/qa/recovery-contract2703/linux_service_acceptance.py
+          docker exec ming-recovery-ci runuser -u ming -- dbus-run-session -- xvfb-run -a /usr/bin/python3 -IB /src/tools/qa/recovery-contract2703/linux_gtk_acceptance.py
+          docker exec ming-recovery-ci runuser -u ming -- /usr/bin/python3 -B /src/tests/test_scallion_recovery_linux2703.py -v

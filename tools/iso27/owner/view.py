@@ -1,6 +1,8 @@
 #!/usr/bin/python3 -IB
 """Unprivileged local first-boot prompt. No session or account operations."""
 import ctypes
+import json
+import runpy
 import os
 from pathlib import Path
 import pwd
@@ -129,12 +131,34 @@ def show(mode="first"):
             label("未启用离线恢复" if mode == "missing" else "恢复码无效或已使用", "owner-title")
             label("本机密码没有改变。如有其他已授权管理员，请联系对方。请勿格式化存有个人资料的磁盘。", "owner-hint")
             return add_button("返回登录", lambda: finish(b"CANCEL-2702\n"))
+        if mode == "scallion-unavailable":
+            label("账户恢复暂不可用", "owner-title")
+            label("没有修改本机密码。请返回登录并使用先前保存的离线恢复码，或重新发起账户恢复。", "owner-hint")
+            return add_button("返回登录",lambda:finish(b"CANCEL-2702\n"))
+        if mode == "scallion-confirm":
+            data=json.loads((Path.home()/".ming-scallion-link").read_text())
+            if data.get("purpose") not in ("show","reset"):
+                raise ValueError()
+            protocol=runpy.run_path("/usr/libexec/ming-scallion-recovery-client")
+            url=protocol["approval_url"](data["device"],data["nonce"])
+            label("确认重设密码" if data["purpose"]=="reset" else "Scallion 账户恢复","owner-title")
+            label("使用另一台设备扫描二维码，在官方 Scallion 页面重新认证并确认本次用途。设备 "+data["device_suffix"]+"，90 秒内有效。","owner-hint")
+            import qrcode
+            path=Path.home()/"recovery-qr.png"
+            qrcode.make(url).save(path)
+            picture=Gtk.Picture.new_for_filename(str(path))
+            picture.set_size_request(220,220)
+            panel.append(picture)
+            button=add_button("已在另一台设备确认，继续",lambda:finish(b"APPROVE-2703\n"))
+            add_button("取消并返回登录",lambda:finish(b"CANCEL-2702\n"),True)
+            return button
         recovery = mode == "recover"
-        label("重设本机密码" if recovery else "设置本机密码", "owner-title")
+        online_password = mode == "scallion-password"
+        label("重设本机密码" if recovery or online_password else "设置本机密码", "owner-title")
         label("输入先前为这台设备保存的 40 位恢复码。原密码将失效，磁盘加密密钥不会改变。" if recovery else
               "登录和解锁这台设备时使用。密码至少 8 位，设置后请再登录一次。", "owner-hint")
         fields = []
-        captions = ("离线恢复码", "新密码", "再次输入密码") if recovery else ("输入本机密码", "再次输入密码")
+        captions = ("离线恢复码", "新密码", "再次输入密码") if recovery else (("新密码", "再次输入密码") if online_password else ("输入本机密码", "再次输入密码"))
         for title in captions:
             field = Gtk.PasswordEntry()
             field.set_property("placeholder-text", title)
@@ -147,7 +171,7 @@ def show(mode="first"):
             panel.append(line)
             fields.append(field)
         create = Gtk.CheckButton(label="创建离线恢复码")
-        create.set_visible(not recovery)
+        create.set_visible(not recovery and not online_password)
         panel.append(create)
         note = label("离线恢复不会重置云账户、钥匙串或磁盘密码。" if recovery else
                      "无需联网。建议保存一份恢复码，忘记本机密码时可用。", "owner-hint")
@@ -165,7 +189,7 @@ def show(mode="first"):
                 note.set_text(error)
                 fields[0].grab_focus()
                 return
-            if not recovery and create.get_active():
+            if not recovery and not online_password and create.get_active():
                 digits = "%040d" % secrets.randbelow(10**40)
             payload = ("OWNER-2702\n" + digits + "\n" + one+"\n"+two+"\n").encode("utf-8")
             if digits and not recovery:
@@ -175,8 +199,8 @@ def show(mode="first"):
         for index in range(len(fields)-1):
             fields[index].connect("activate", lambda _, i=index: fields[i+1].grab_focus())
         fields[-1].connect("activate", submit)
-        add_button("重设密码" if recovery else "完成设置", submit)
-        if not recovery:
+        add_button("继续验证" if online_password else ("重设密码" if recovery else "完成设置"), submit)
+        if not recovery and not online_password:
             add_button("以后再说", confirm_skip, True)
         else:
             add_button("返回登录", lambda: finish(b"CANCEL-2702\n"), True)
@@ -199,7 +223,8 @@ def show(mode="first"):
 
 
 def main():
-    if len(sys.argv) != 2 or sys.argv[1] not in ("first", "enroll", "recover", "missing", "invalid"):
+    if len(sys.argv) != 2 or sys.argv[1] not in ("first", "enroll", "recover", "missing", "invalid",
+            "scallion-confirm","scallion-password","scallion-unavailable"):
         return 1
     mode = sys.argv[1]
     if not (sys.flags.isolated and 0 < os.getuid() == os.geteuid() < 1000
