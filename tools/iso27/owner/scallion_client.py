@@ -12,7 +12,19 @@ from pathlib import Path
 import re
 import secrets
 import stat
+import sys
 import tempfile
+
+# The existing root owner service deliberately starts Python -ISB. Debian
+# distro packages are not on the path under -S. Add only the immutable
+# root-owned distro package directory, never user site or .pth processing.
+if sys.flags.no_site and sys.platform.startswith("linux"):
+    distro=Path("/usr/lib/python3/dist-packages")
+    st=distro.lstat()
+    if (distro.resolve(strict=True)!=distro or not stat.S_ISDIR(st.st_mode)
+            or st.st_uid!=0 or st.st_mode&0o022):
+        raise ImportError("untrusted distribution package directory")
+    sys.path.append(str(distro))
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
