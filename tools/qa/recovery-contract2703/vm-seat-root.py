@@ -83,7 +83,8 @@ def privateui(directory):
     auth=directory/'authority'
     if not auth.is_file():return None
     args=['nsenter','-t',pid,'-m','-n','--','env','DISPLAY=:71','XAUTHORITY='+str(auth),'xdotool']
-    if run(*args,'getwindowfocus','getwindowname',check=False).returncode:return None
+    focus=run(*args,'getwindowfocus','getwindowname',check=False)
+    if focus.returncode or focus.stdout.decode(errors='replace').strip()!='设置本机密码':return None
     return args
 while time.monotonic()<end:
     if run('systemctl','is-active','ming-local-enrollment.service',check=False).returncode==0:break
