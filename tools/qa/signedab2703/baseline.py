@@ -112,7 +112,7 @@ def main(mode):
     if mode=="check":
         print("authenticated public 27.0.2 release, descriptor and v1 torrent")
         return
-    if not (sys.platform=="linux" and os.getuid()!=0 and os.environ.get("GITHUB_REF")=="refs/heads/codex/ming-os-27-0-3"
+    if not (sys.platform=="linux" and os.getuid()!=0 and os.environ.get("GITHUB_REF")=="refs/heads/codex/qa-2703-fault02"
             and os.environ.get("GITHUB_REPOSITORY")=="bzm2008/ming-os" and os.environ.get("RUNNER_ENVIRONMENT")=="github-hosted"
             and os.environ.get("RUNNER_TEMP")==str(TEMP) and TEMP.resolve()==TEMP):
         raise SystemExit("isolated CI only")

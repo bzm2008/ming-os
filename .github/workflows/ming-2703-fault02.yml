@@ -38,7 +38,7 @@ jobs:
         run: python3 -IB tools/qa/signedab2703/recheck.py fetch
       - name: Verify the original image inside the private temporary work area
         run: python3 -IB tools/qa/signedab2703/recheck.py receive
-      - name: Prepare offline KVM
+      - name: Prepare offline KVM for the pinned archived-image branch
         run: |
           set -euo pipefail
           sudo apt-get -qq -o Acquire::Retries=3 update

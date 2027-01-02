@@ -31,7 +31,7 @@ class ProbeTests(unittest.TestCase):
         expr = (HERE/"fault.sh").read_text().split('--arg id "$GITHUB_RUN_ID" \x27')[1].split("\x27")[0]
         home = {"document":"unchanged","completed":True}
         good = dict(home=home,identity_preserved=True,migration_receipt=True,boot_payload_intact=True,saved="A")
-        doc = dict(passed=True,case="legacy",firmware="uefi",mode="fault",candidate=dict(INFO,run="123"),
+        doc = dict(passed=True,case="legacy",firmware="uefi",mode="fault",qa_source="a"*40,qa_run="123",candidate=dict(INFO,source_commit="dee7a0cad109c962638297949df17babd016f52e",run="53284040819"),
              baseline=dict(version="27.0.2"),first=dict(staged=True,wrong_key_rejected=True,payload_sha256="b"*64),
              reset=dict(guest_reset=True,actual_slot="B"),fault=dict(slot="B"),before=home,production_signing=False,
              rejected=dict(good,transaction="rollback_required",next="A"),
