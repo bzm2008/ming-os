@@ -51,7 +51,11 @@ jobs:
           fi
           test "$(df -B1 --output=avail "$RUNNER_TEMP" | tail -1)" -ge 30064771072
       - name: Read the signed older image
-        run: python3 -IBu tools/qa/signedab2703/baseline.py fetch
+        run: |
+          set -euo pipefail
+          test -s "$RUNNER_TEMP/media/live.sha256"
+          (cd "$RUNNER_TEMP/media" && sha256sum -c SHA256SUMS)
+          python3 -IBu tools/qa/signedab2703/baseline.py fetch
       - name: Check an actual boot failure with no manual GRUB interaction
         timeout-minutes: 52
         run: bash tools/qa/signedab2703/fault.sh

@@ -69,7 +69,7 @@ def fetch():
             media.mkdir(mode=0o700)
             with zipfile.ZipFile(dest) as z:
                 for p in ('build.json','profile.json','index-check.json','sources/manifest.json','sources/notices.tar.gz',
-                          'live-efi.json','sources/boot-payloads.json','sealed.sha256'):
+                          'live-efi.json','sources/boot-payloads.json','sealed.sha256','live.sha256','SHA256SUMS'):
                     target=media/p
                     target.parent.mkdir(exist_ok=True)
                     assert z.getinfo(p).file_size<24*1024**2
