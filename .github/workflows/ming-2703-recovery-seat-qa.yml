@@ -51,5 +51,5 @@ jobs:
       - name: Boot a real virtual VT, LightDM, X11, Polkit and PAM
         run: |
           set -Eeuo pipefail
-          timeout 260 sudo qemu-system-x86_64 -enable-kvm -cpu host -m 2048 -smp 2 -machine q35              -drive file="$RUNNER_TEMP/recovery-seat.img",format=raw,if=virtio              -kernel "$RUNNER_TEMP/kernel" -initrd "$RUNNER_TEMP/initrd"              -append 'root=/dev/vda rw console=ttyS0' -nic none -vga std -display none -serial stdio -no-reboot              | tee "$RUNNER_TEMP/recovery-seat.log"
+          timeout 260 sudo qemu-system-x86_64 -enable-kvm -cpu host -m 2048 -smp 2 -machine q35 -smbios type=1,product=MingRecoverySeatQA              -drive file="$RUNNER_TEMP/recovery-seat.img",format=raw,if=virtio              -kernel "$RUNNER_TEMP/kernel" -initrd "$RUNNER_TEMP/initrd"              -append 'root=/dev/vda rw console=ttyS0' -nic none -vga std -display none -serial stdio -no-reboot              | tee "$RUNNER_TEMP/recovery-seat.log"
           grep -F REAL-KVM-SEAT-POLKIT-PAM-BIND-PASS "$RUNNER_TEMP/recovery-seat.log"
