@@ -132,7 +132,24 @@ def validate(root, src, build, mapping):
                   if row.startswith('root:')]
     require(root_hash.startswith(('!', '*')), 'expected locked root')
     require(not any((root / 'etc/ssh').glob('ssh_host_*_key')), 'shared host identity')
-    for after, before in MUST_MATCH.items():
+    components = dict(MUST_MATCH)
+    if build["version"] == "27.0.3":
+        components.update({
+            "usr/lib/ming-os/ming_ota_torrent.py": "assets/ming_ota_torrent.py",
+            "usr/lib/ming-os/ming_ota_import.py": "assets/ming_ota_import.py",
+            "usr/lib/ming-os/ming-ota-bundle.py": "assets/ming-ota-bundle.py",
+            "usr/local/sbin/ming-ota-ab": "assets/ming-ota-ab.py",
+            "usr/local/sbin/ming-ota-ab-stage": "assets/ming-ota-ab-stage.sh",
+            "usr/local/sbin/ming-security-control": "assets/ming-security-control.py",
+            "usr/local/bin/ming-feedback": "assets/ming-feedback27.py",
+            "usr/local/bin/ming-device-control": "assets/ming-device-control.py",
+            "usr/lib/ming-os/ming_shell/install_layout27.py": "desktop/shell/ming_shell/install_layout27.py",
+            "usr/lib/ming-os/ming_shell/install_shortcuts.py": "desktop/shell/ming_shell/install_shortcuts.py",
+            "usr/libexec/ming-scallion-recovery-root": "tools/iso27/owner/scallion_root.py",
+        })
+        cli = (src/"modules/06_ota_update.sh").read_bytes().split(b"<< 'OTACLI'\n",1)[1].split(b"\nOTACLI\n",1)[0]+b"\n"
+        require((root/"usr/local/bin/ming-update").read_bytes()==cli, "unmatched generated OTA client")
+    for after, before in components.items():
         path = root / after
         require(path.is_file() and not path.is_symlink() and sha(path) == sha(src / before),
                 'unmatched installed component: ' + after)
@@ -161,7 +178,10 @@ def validate(root, src, build, mapping):
     require(not set(packages).intersection({'cocomusic','linuxqq','wemeet','wechat','weixin',
                                            'onlyoffice-desktopeditors','xfce4','xfce4-session','xfwm4'}),
             'unexpected preinstalled package')
-    return {path: sha(root / path) for path in MUST_MATCH}
+    verified = {path: sha(root / path) for path in components}
+    if build["version"] == "27.0.3":
+        verified["usr/local/bin/ming-update"] = sha(root/"usr/local/bin/ming-update")
+    return verified
 
 
 def main(mode):
