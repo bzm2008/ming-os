@@ -16,7 +16,7 @@ case "$attempt" in
         done
         [[ $(lsblk -dnro TRAN /dev/sda) == usb && $(cat /sys/class/block/sda/ro) == 1 ]]
         [[ $(blkid -p -s TYPE -o value /dev/sda) == iso9660 ]]
-        mkdir -m700 /run/qa-usb
+        mkdir -m755 /run/qa-usb
         mount -t iso9660 -o ro,nodev,nosuid,noexec /dev/sda /run/qa-usb
         bundle=/run/qa-usb/candidate.ming-ota
         [[ $(findmnt -nro SOURCE -T "$bundle") == /dev/sda ]]

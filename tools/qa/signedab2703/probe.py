@@ -110,16 +110,17 @@ class Machine(previous.Machine):
         self.phase = name
         assert name in ("live","seed","first","accepted1","unplug","second","upgraded","returned","persisted")
         assert (iso==self.baseline_image if name=="live" else iso is None) and not self.serial.exists()
+        if name in ("second","unplug"):
+            assert self.usb==self.work/"readonly-usb.raw" and self.usb.resolve(strict=True)==self.usb
+            assert fixtures.digest(self.usb)==self.usb_sha
         run.VM.boot(self,name,iso)
         assert self.call("query-kvm")["enabled"] and self.proc.args[self.proc.args.index("-nic")+1]=="none"
         data = json.loads((self.out/(name+"-media.json")).read_bytes())
         assert data["network"]=="none" and data["memory_mib"]==self.memory and data["firmware"]==self.firmware
         if name in ("second","unplug"):
-            assert self.usb==self.work/"readonly-usb.raw" and self.usb.resolve(strict=True)==self.usb
-            assert fixtures.digest(self.usb)==self.usb_sha
-            self.call("blockdev-add",driver="raw",file={"driver":"file","filename":str(self.usb)},
+            self.call("blockdev-add",driver="raw",file={"driver":"file","filename":str(self.usb),"read-only":True},
                       **{"node-name":"qadisk","read-only":True})
-            self.call("device_add",driver="usb-storage",drive="qadisk",id="qausb",serial="MingOfflineQA")
+            self.call("device_add",driver="usb-storage",drive="qadisk",id="qausb",serial="MingOfflineQA",removable=True)
         drives = [d["inserted"] for d in self.call("query-block") if "inserted" in d]
         actual = [(d["file"],d["image"]["virtual-size"],d["ro"]) for d in drives if not d["file"].endswith(".fd")]
         want = [(str(self.disk),self.capacity,False)]
@@ -368,6 +369,10 @@ class Machine(previous.Machine):
                 self.apply("first",base,info,key,bundle,fingerprint)
             else:
                 self.usb = self.work/"readonly-usb.raw"
+                # The parent temp directory remains 0700 on the host. Inside the
+                # optical filesystem the ordinary user must be able to scan.
+                bundle.parent.chmod(0o755)
+                bundle.chmod(0o644)
                 fixtures.optical(bundle.parent,self.usb)
                 self.usb_sha = fixtures.digest(self.usb)
                 self.apply("unplug",base,info,key,bundle,fingerprint)

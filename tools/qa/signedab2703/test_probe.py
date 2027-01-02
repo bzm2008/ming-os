@@ -5,6 +5,7 @@ import runpy
 import subprocess
 import sys
 from types import SimpleNamespace
+import tempfile
 import unittest
 from unittest.mock import MagicMock,patch
 
@@ -43,6 +44,25 @@ class ProbeTests(unittest.TestCase):
         with self.assertRaises(AssertionError):
             fixtures.synthetic(INFO,3)
 
+    def test_small_archive_layout_and_corruption(self):
+        # Structural parser only. No key injection or cryptographic acceptance is claimed.
+        scan = runpy.run_path(str(HERE.parents[2]/"assets/ming-ota-bundle.py"))["scan_bundle"]
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            image = folder/"sample.iso"
+            image.write_bytes(b"disposable data"*256)
+            info = dict(fixtures.synthetic(INFO,1),iso_size=image.stat().st_size,iso_sha256=fixtures.digest(image))
+            doc = dict(fixtures.manifest(INFO["version"],info),signature="structure-only")
+            bundle = folder/"sample.ming-ota"
+            fixtures.archive(bundle,doc,image)
+            result = scan(bundle,INFO["version"])
+            self.assertTrue(result["ok"])
+            self.assertEqual(info["iso_sha256"],result["payload_sha256"])
+            self.assertFalse(scan(bundle,info["version"])["ok"])
+            body = bundle.read_bytes().replace(b"disposable data",b"damaged payload",1)
+            bundle.write_bytes(body)
+            self.assertEqual(scan(bundle,INFO["version"])["reason"],"payload_sha256_mismatch")
+
     def test_services(self):
         for legacy,role,slot in [(True,"seed","A"),(True,"final","B"),(False,"seed","A"),
                                  (False,"intermediate","B"),(False,"final","A")]:
@@ -76,12 +96,20 @@ class ProbeTests(unittest.TestCase):
             first=dict(wrong_key_rejected=True,staged=True,near_full_rejected=True,payload_sha256="x"),
             second=dict(staged=True,readonly_usb=True,bundle_sha256="usb",payload_sha256="y"),
             unplug=dict(partial_cleaned=True,bundle_sha256="usb"))
+        for phase in ("accepted1","upgraded","returned","persisted"):
+            doc["sessions"][phase]=dict(pam_login=True,oobe_opened=False)
+            doc[phase]=dict(home="same",transaction="confirmed",identity_preserved=True,
+                            slot="A" if phase in ("upgraded","persisted") else "B")
+        for phase in ("first","second"):
+            doc[phase].update(scan_uid=1000,user_status_readback=True,staging_reclaimed=True)
         def accepted():
             return subprocess.run(["jq","-e","--arg","case","26","--arg","sha","a"*40,"--arg","id","123",expr],
                 input=json.dumps(doc).encode(),stdout=subprocess.DEVNULL,timeout=5).returncode==0
         self.assertTrue(accepted())
         for key,field,bad in [("unplug","partial_cleaned",False),("first","near_full_rejected",False),
-                              ("second","bundle_sha256","other"),("returned","home","changed")]:
+                              ("second","bundle_sha256","other"),("returned","home","changed"),
+                              ("first","scan_uid",0),("second","user_status_readback",False),
+                              ("upgraded","transaction","pending"),("returned","slot","A")]:
             with patch.dict(doc[key],{field:bad}):
                 self.assertFalse(accepted())
         doc["sessions"]["persisted"]["oobe_opened"]=True

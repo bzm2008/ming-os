@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import pwd
 import re
 import subprocess
 import sys
@@ -85,11 +86,17 @@ def main(bundle, attempt):
     scan = ["offline-scan","--json",bundle]
     stage = ["offline-stage","--json",bundle,"--sha256",spec["fingerprint"]]
 
-    def invoke(args, success=True, detach=False):
+    owner = pwd.getpwnam("ming")
+    assert owner.pw_uid==1000 and owner.pw_dir=="/home/ming"
+    user_opts = dict(user=owner.pw_uid, group=owner.pw_gid, extra_groups=(), cwd=owner.pw_dir,
+                     env=dict(PATH=os.environ["PATH"], HOME=owner.pw_dir, LANG="C.UTF-8"))
+
+    def invoke(args, success=True, detach=False, user=False):
         deadline = time.monotonic()+680
         notified = False
         with open("output.json","wb") as stream, open("diag","wb") as err:
-            with subprocess.Popen([CLI,*args],stdin=subprocess.DEVNULL,stdout=stream,stderr=err) as child:
+            with subprocess.Popen([CLI,*args],stdin=subprocess.DEVNULL,stdout=stream,stderr=err,
+                                  **(user_opts if user else {})) as child:
                 while child.poll() is None:
                     if time.monotonic() > deadline:
                         child.kill()
@@ -98,8 +105,8 @@ def main(bundle, attempt):
                     for key,row in metrics.items():
                         if key=="source" and notified:
                             continue
-                        user,root = available(row["probe"])
-                        row["min_available"] = min(row["min_available"],user)
+                        usable,root = available(row["probe"])
+                        row["min_available"] = min(row["min_available"],usable)
                         row["min_free_root"] = min(row["min_free_root"],root)
                     for file in STAGE.glob(".offline-*.iso"):
                         try:
@@ -120,7 +127,12 @@ def main(bundle, attempt):
                             event("DIAG_"+key)
                     raise RuntimeError("unexpected exit")
         if detach:
-            assert notified and not Path("/sys/class/block/sda").exists()
+            assert notified
+            for _ in range(100):
+                if not Path("/sys/class/block/sda").exists():
+                    break
+                time.sleep(.05)
+            assert not Path("/sys/class/block/sda").exists()
             return
         if legacy and args is stage:
             # .2 writes unsquashfs progress and the final staged object to stdout.
@@ -129,7 +141,8 @@ def main(bundle, attempt):
         return read("output.json")
 
     # No confirmation after scan. Prove the user can stop here without staging anything.
-    valid = invoke(scan)
+    valid = invoke(scan,user=not legacy)
+    result["scan_uid"] = 0 if legacy else owner.pw_uid
     assert valid["ok"] and valid["payload_sha256"]==spec["iso_sha256"] and valid["build_id"]==spec["build_id"]
     if not legacy:
         assert valid["bundle_sha256"]==spec["fingerprint"] and valid["space_ok"] is True
@@ -146,7 +159,7 @@ def main(bundle, attempt):
         with filler.open("xb") as stream:
             os.posix_fallocate(stream.fileno(),0,available(".")[0]-reserve)
             try:
-                blocked = invoke(scan)
+                blocked = invoke(scan,user=True)
                 assert blocked["ok"] and blocked["space_ok"] is False
                 low = invoke(stage,success=False)
                 assert low["ok"] is False and low["reason"]=="insufficient_space"
@@ -181,6 +194,10 @@ def main(bundle, attempt):
         assert tx["version"]==spec["version"]
         assert guard(dev.name)[0] > before[0]
         if not legacy:
+            visible = invoke(["offline-status"],user=True)
+            assert visible["ok"] and visible["status"]=="staged" and visible["build_id"]==spec["build_id"]
+            assert not set(visible).intersection({"source_bundle","iso_path","payload_path","path"})
+            result["user_status_readback"] = True
             assert not list(STAGE.glob("*")) and not list(CACHE.glob(".bundle.*"))
             assert result["peak_partial_bytes"] > 0
         result.update(staged=True,status_readback=True,staging_reclaimed=not legacy)

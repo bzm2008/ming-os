@@ -130,10 +130,14 @@ def pack(directory, base, info, image):
         command("minisign","-V","-p",public,"-m",canonical)
         key = public.read_bytes()
         doc["signature"] = canonical.with_suffix(".minisig").read_text()
+    archive(bundle, doc, image)
+    return key, bundle, digest(bundle)
+
+
+def archive(bundle, doc, image):
     content = json.dumps(doc).encode()
     with tarfile.open(bundle, "x:", format=tarfile.USTAR_FORMAT) as stream:
         header = tarfile.TarInfo("manifest.json")
         header.size = len(content)
         stream.addfile(header, io.BytesIO(content))
         stream.add(image, arcname="candidate.iso", recursive=False)
-    return key, bundle, digest(bundle)
