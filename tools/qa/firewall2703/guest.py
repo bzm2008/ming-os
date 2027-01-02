@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import hashlib, importlib.machinery, importlib.util, json, os, pathlib, subprocess, sys
+import hashlib, importlib.machinery, importlib.util, json, os, pathlib, socket, subprocess, sys
 def run(*args, input=None, check=True):
     p=subprocess.run(args, input=input, text=True, capture_output=True, check=False)
     if check and p.returncode:
@@ -33,10 +33,40 @@ phase=pathlib.Path('/var/lib/ming-firewall-ci-phase')
 if phase.exists():
     assert status['profile']['effective']=='home'
     assert 'udp dport 5353' in nft('list','table','inet','ming_filter')
-    assert hashlib.sha256(old_global).hexdigest()==phase.read_text().strip()
+    observed_hash=hashlib.sha256(old_global).hexdigest()
+    expected_hash=phase.read_text().strip()
+    print("MING_FW_REBOOT_GLOBAL", observed_hash, repr(expected_hash), flush=True)
+    assert observed_hash==expected_hash, (old_global, phase.read_bytes())
     print('MING_FW_REBOOT_PASS',flush=True)
     sys.exit(0)
 assert status['profile']['effective']=='public'
+# Actual packet path, private veth pair inside the offline guest only.
+run('ip','netns','add','mingci-peer')
+run('ip','link','add','mingci-host','type','veth','peer','name','mingci-peer')
+run('ip','link','set','mingci-peer','netns','mingci-peer')
+run('ip','addr','add','192.0.2.1/24','dev','mingci-host')
+run('ip','link','set','mingci-host','up')
+run('ip','netns','exec','mingci-peer','ip','addr','add','192.0.2.2/24','dev','mingci-peer')
+run('ip','netns','exec','mingci-peer','ip','link','set','mingci-peer','up')
+listener=socket.socket()
+listener.bind(('0.0.0.0',42425))
+listener.listen(4)
+client_code="import socket; s=socket.create_connection(('192.0.2.1',42425),1.0); s.close()"
+try:
+    # The same listening socket is reachable on loopback, not via the veth.
+    with socket.create_connection(('127.0.0.1',42425),1.0): pass
+    with listener.accept()[0]: pass
+    assert run('ip','netns','exec','mingci-peer','python3','-c',client_code,check=False).returncode!=0
+    assert cli('firewall','off')['firewall']['policy']=='accept' and policy()=='accept'
+    run('ip','netns','exec','mingci-peer','python3','-c',client_code)
+    with listener.accept()[0]: pass
+    assert cli('firewall','on')['firewall']['effective'] and policy()=='drop'
+    assert run('ip','netns','exec','mingci-peer','python3','-c',client_code,check=False).returncode!=0
+finally:
+    listener.close()
+    run('ip','link','del','mingci-host')
+    run('ip','netns','del','mingci-peer')
+print('MING_FW_VETH_PASS',flush=True)
 # Both transitions through the actual root entry point.
 assert cli('firewall','off')['firewall']['policy']=='accept' and policy()=='accept'
 assert cli('firewall','on')['firewall']['effective'] and policy()=='drop'
@@ -67,5 +97,10 @@ res=m.apply_firewall_atomic('table inet ming_filter { BAD }\n')
 assert not res['ok'] and nft('list','table','inet','ming_filter')==own and foreign()==foreign_before
 assert cli('profile','home')['profile']['effective']=='home'
 assert foreign()==foreign_before and pathlib.Path('/etc/nftables.conf').read_bytes()==old_global
-phase.write_text(hashlib.sha256(old_global).hexdigest())
+with phase.open('w') as handle:
+    handle.write(hashlib.sha256(old_global).hexdigest())
+    handle.flush()
+    os.fsync(handle.fileno())
+os.sync()
+print('MING_FW_FIRST_GLOBAL', hashlib.sha256(old_global).hexdigest(), repr(phase.read_text()), flush=True)
 print('MING_FW_FIRST_BOOT_PASS',flush=True)

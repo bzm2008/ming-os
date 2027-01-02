@@ -15,10 +15,10 @@ install_security_runtime() {
 
 deploy_security_policy() {
     local candidate
-    candidate="$(mktemp /etc/nftables.conf.ming.XXXXXX)"
+    candidate="$(mktemp /etc/ming-security/.firewall.XXXXXX)"
     install -m 0600 /tmp/ming-build/config/security/nftables.conf "${candidate}"
     nft -c -f "${candidate}"
-    mv -f "${candidate}" /etc/nftables.conf
+    mv -f "${candidate}" /etc/ming-security/firewall.nft
 
     cat > /etc/ming-security/control.json << 'SECURITYSTATE'
 {"firewall": true, "profile": "public", "security_updates": true, "ssh": false}

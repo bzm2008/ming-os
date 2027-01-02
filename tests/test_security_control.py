@@ -443,6 +443,14 @@ class SecurityDeploymentContracts(unittest.TestCase):
         ):
             self.assertIn(marker, source)
 
+    def test_factory_install_does_not_replace_global_nftables_config(self):
+        source = (ROOT / "modules" / "05_security_tools.sh").read_text(encoding="utf-8")
+        self.assertNotIn("/etc/nftables.conf", source)
+        self.assertIn("/etc/ming-security/firewall.nft", source)
+        self.assertIn("systemctl enable ming-owned-firewall.service", source)
+        configure = (ROOT / "tools" / "iso27" / "configure").read_text(encoding="utf-8")
+        self.assertIn("systemctl enable ming-owned-firewall.service", configure)
+
     def test_main_build_runs_security_module_before_ota_and_settings(self):
         build = (ROOT / "build_onion_os.sh").read_text(encoding="utf-8")
         security = build.index('"05_security_tools.sh"')
