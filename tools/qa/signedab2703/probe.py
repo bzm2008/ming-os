@@ -40,7 +40,7 @@ def serial_events(raw):
     # The guest also emits boot logs. Reject every unrecognised line or suffix,
     # even when it starts with a recognised event prefix.
     fixed = re.compile(
-        r"PREVIOUS_(?:(?:BOOT|DESKTOP)_[AB]_(?:seed|accepted1|upgraded|returned|persisted)"
+        r"PREVIOUS_(?:(?:BOOT|DESKTOP)_[AB]_(?:seed|accepted1|upgraded|returned|persisted|recovered|rejected)"
         r"|OOBE_OPEN|WATCH_READY|WATCH_END)"
         r"|PRESERVE_(?:DISPLAY_MANAGER|GREETER_PROCESS|USER_SESSION|PROFILE_BEGIN|STAGE_FINISHED"
         r"|WRONG_KEY_REJECTED|PRESSURE_REJECTED|VERIFIED|REMOVE_USB|(?:ERROR|METER_LINE)_[0-9]{1,4}"
@@ -84,7 +84,7 @@ def observer(role,slot,legacy):
     # Only the test observer maps phases to the pre-existing synthetic data fixture.
     # The real health service, GRUB, public key, owner and account migration are untouched.
     assert role in ("seed","intermediate","final") and slot in "AB"
-    rules = {"seed":'fresh) phase=seed; required=fresh ;;\n    confirmed) phase=returned; required=confirmed ;;',
+    rules = {"seed":'fresh) phase=seed; required=fresh ;;\n    rollback_required|rolled_back) phase=recovered; required=rolled_back ;;\n    confirmed) phase=returned; required=confirmed ;;',
              "intermediate":'pending) phase=accepted1; required=confirmed ;;\n    confirmed) phase=returned; required=confirmed ;;',
              "final":'pending) phase=upgraded; required=confirmed ;;\n    confirmed) phase=persisted; required=confirmed ;;'}
     source = guest.OBSERVE
@@ -136,7 +136,8 @@ class Machine(previous.Machine):
     def boot(self,name,iso=None):
         self.check_disk()
         self.phase = name
-        assert name in ("live","seed","first","accepted1","unplug","second","upgraded","returned","persisted")
+        assert name in ("live","seed","first","accepted1","unplug","second","upgraded","returned","persisted") or (
+            self.fault and name in ("rejected","recovered"))
         assert (iso==self.baseline_image if name=="live" else iso is None) and not self.serial.exists()
         if name in ("second","unplug"):
             assert self.usb==self.work/"readonly-usb.raw" and self.usb.resolve(strict=True)==self.usb
@@ -219,6 +220,16 @@ class Machine(previous.Machine):
         assert g.read_file("/etc/ming-version").strip().decode()==build["version"]
         assert json.loads(g.read_file(prev.SLOTS))==self.layout
         assert g.checksum("sha256",beta_stage_pin.KEY)==beta_stage_pin.KEY_SHA
+        pin="/etc/ming-update/scallion-recovery-pin.json"
+        if build["version"]=="27.0.2" or build["source_commit"]=="dee7a0cad109c962638297949df17babd016f52e":
+            assert not g.exists(pin) and not g.is_symlink(pin)
+        else:
+            assert g.realpath(pin)==pin and g.is_file(pin)
+            st=g.lstatns(pin)
+            assert st["st_uid"]==st["st_gid"]==0 and st["st_mode"]&0o7777==0o644 and st["st_nlink"]==1
+            assert g.checksum("sha256",pin)=="2f005d2e94e277d7f4ccd3938534a8bb7a3b3f64add9555c115c122cb7f31683"
+            if "recovery-pin-"+slot not in self.report:
+                self.record("recovery-pin-"+slot,dict(public_key_verified=True,mode="0644",uid=0,gid=0))
         if identity:
             assert previous.account(g)==self.identity
             if desired!=self.old:
@@ -314,9 +325,11 @@ class Machine(previous.Machine):
                 result["remaining_bytes"][name]=free(g)
                 if arm_role and name==target:
                     assert not g.exists(previous.MIGRATION)
-                    install_observer(self,g,name,arm_role,self.slots[name])
+                    if not self.fault:
+                        install_observer(self,g,name,arm_role,self.slots[name])
                 g.umount_all()
             g.mount_ro(parts["home"],"/")
+            assert not g.exists("/.ming-first-run/scallion-recovery-v1.json")
             tx = json.loads(g.read_file(prev.TRANSACTION))
             assert tx["status"]==("pending" if pending else "confirmed")
             assert tx["previous_slot"]==prior and tx["target_slot"]==target
@@ -408,6 +421,67 @@ class Machine(previous.Machine):
                 assert fixtures.digest(self.usb)==self.usb_sha
             return info
 
+    def exercise_fault(self):
+        """Only a stopped disposable B loses execute access. No test-driven rollback."""
+        assert self.legacy and self.fault and self.firmware=="uefi" and self.case=="legacy"
+        assert self.report["first-pending"]["transaction"]=="pending"
+        assert self.report["first"]["payload_sha256"]==self.candidate["iso_sha256"]
+        wm="/usr/bin/ming-wm"
+        with self.mounted(write=True) as (g,parts):
+            g.mount(parts["B"],"/")
+            self.verify_root(g,"B",False)
+            assert not g.exists(previous.MIGRATION)
+            assert not g.exists(guest.ROOT) and not g.is_symlink(guest.ROOT)
+            g.mkdir_mode(guest.ROOT,0o700)
+            assert g.realpath(wm)==wm and g.is_file(wm)
+            mode=g.lstatns(wm)["st_mode"]&0o7777
+            assert mode&0o111 and not mode&0o7000
+            digest=g.checksum("sha256",wm)
+            g.chmod(mode & ~0o111,wm)
+            witness = """[[ ! -x /usr/bin/ming-wm ]]
+jq -e '.build_id=="@BUILD@"' /etc/ming-update/account-migration.json >/dev/null
+jq -e '.status=="pending" and .checksum=="@DIGEST@"' "$tx" >/dev/null
+echo PREVIOUS_BOOT_B_rejected >/dev/ttyS0
+"""
+            script=guest.render(witness,self.candidate,"B","patch2701",self.candidate,"")
+            guest.install_unit(g,"witness",script,"After=ming-slot-users.service")
+        self.record("fault",dict(slot="B",file=wm,sha256=digest,mode_before=oct(mode),
+                                mode_after=oct(mode & ~0o111),version_unchanged=True))
+        self.boot("rejected")
+        started=time.monotonic()
+        self.await_label(b"PREVIOUS_BOOT_B_rejected",85)
+        # No key events, login or power commands. QEMU -no-reboot records a guest reset.
+        initial_owner.inspect_screen(self,False,export_blank=True,timeout=70)
+        raw=self.finish(240,"guest-reset")
+        assert raw.count(b"PREVIOUS_BOOT_B_rejected")==1 and b"PREVIOUS_DESKTOP_B_" not in raw
+        shutil.copyfile(self.out/"greeter.png",REPORT/"session-rejected.png")
+        self.record("reset",dict(guest_reset=True,actual_slot="B",no_login=True,
+                                 elapsed_seconds=round(time.monotonic()-started,3)))
+        for phase in ("rejected","recovered"):
+            if phase=="recovered":
+                self.desktop("recovered","A")
+            with self.mounted() as (g,parts):
+                state=prev.read_state(g,parts,self.candidate,phase,home_reader=self.read_home)
+                assert state["home"]==self.before
+                g.mount_ro(parts["A"],"/")
+                self.verify_root(g,"A")
+                assert g.lstatns(wm)["st_mode"]&0o111
+                g.umount_all()
+                g.mount_ro(parts["B"],"/")
+                self.verify_root(g,"B")
+                assert g.checksum("sha256",wm)==digest and not g.lstatns(wm)["st_mode"]&0o111
+                g.umount_all()
+                g.mount_ro(parts["boot"],"/")
+                assert all(g.checksum("sha256",k)==v for k,v in self.expected_boot.items())
+            state.update(migration_receipt=True,identity_preserved=True,boot_payload_intact=True,
+                         failure_reason="Ming OS A/B health check failed")
+            self.record(phase,state)
+        assert set(self.report["sessions"])=={"seed","recovered"}
+        self.record("continuity",dict(sequence="A-B(rejected)-A",automatic_health_rollback=True,
+                    manual_grub_selection=False,original_public_key_unchanged=True,
+                    owner_password_same=True,application_readback=True,oobe_repeated=False))
+        self.record("passed",True)
+
     def exercise(self):
         self.slots = {"A":self.old}
         os.environ["CANDIDATE_SHA"] = self.old["source_commit"]
@@ -421,6 +495,8 @@ class Machine(previous.Machine):
                 run.exercise(self,self.baseline_image,1)
         os.environ["CANDIDATE_SHA"] = self.candidate["source_commit"]
         first = self.update(self.old,1)
+        if self.fault:
+            return self.exercise_fault()
         if self.legacy:
             final,target,prior = first,"B","A"
         else:
@@ -442,14 +518,15 @@ def free(g):
     return stats["bavail"]*stats["frsize"]
 
 
-def main(firmware,case):
+def main(firmware,case,mode="normal"):
     if not (__debug__ and sys.flags.isolated and sys.dont_write_bytecode and sys.platform=="linux"
             and os.geteuid()==0 and owner_probe.private_network() and Path("/dev/kvm").is_char_device()
             and os.environ.get("GITHUB_ACTIONS")==os.environ.get("CI")=="true"
             and os.environ.get("GITHUB_REF")==BRANCH and os.environ.get("GITHUB_REPOSITORY")=="bzm2008/ming-os"
             and os.environ.get("RUNNER_ENVIRONMENT")=="github-hosted"
             and os.environ.get("LIBGUESTFS_BACKEND")=="direct" and TEMP.resolve(strict=True)==TEMP
-            and firmware in ("bios","uefi") and case in CASES):
+            and firmware in ("bios","uefi") and case in CASES
+            and (mode=="normal" or (mode=="fault" and firmware=="uefi" and case=="legacy"))):
         raise SystemExit("requires private hosted CI KVM and approved test case")
     previous.REPORT = REPORT
     REPORT.mkdir(mode=0o755)
@@ -457,8 +534,9 @@ def main(firmware,case):
         os.environ["HOME"] = directory
         vm = Machine(Path(directory),Path(directory),firmware,memory=2048)
         vm.start = time.monotonic()
+        vm.fault=mode=="fault"
         vm.case,vm.capacity,vm.legacy = case,CASES[case],case=="legacy"
-        vm.report = dict(case=case,firmware=firmware,passed=False,sessions={},kvm_only=True,
+        vm.report = dict(case=case,firmware=firmware,mode=mode,passed=False,sessions={},kvm_only=True,
                          production_signing=False,settings_ui=False,real_usb=False,synthetic_updates=not vm.legacy)
         try:
             vm.record("started",True)

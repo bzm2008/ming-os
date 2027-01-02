@@ -25,6 +25,8 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test -z "$(git status --porcelain)"
           test "$(cat tools/iso27/version)" = '27.0.3'
+          python3 -B -m unittest discover -s tests -p test_recovery_pinned2703.py
+          bash -n tools/qa/signedab2703/fault.sh
           [[ -f tools/iso27/request-2703 && ! -L tools/iso27/request-2703 ]]
           test "$(awk 'END {print NR}' tools/iso27/request-2703)" = 1
           grep -Eq '^27[.]0[.]3 / release-candidate [0-9]{2} / [^[:space:]].*$' tools/iso27/request-2703
@@ -185,6 +187,24 @@ jobs:
           path: |
             ${{ runner.temp }}/ab-uefi-26/report.json
             ${{ runner.temp }}/ab-uefi-26/session-*.png
+          if-no-files-found: error
+          retention-days: 14
+      - name: Reject a broken window manager and require unattended A/B recovery
+        if: ${{ !cancelled() && steps.old.outcome == 'success' }}
+        timeout-minutes: 55
+        run: |
+          set -euo pipefail
+          test ! -e "$RUNNER_TEMP/signedab2703"
+          trap 'if [[ -d "$RUNNER_TEMP/signedab2703" ]]; then sudo mv -T "$RUNNER_TEMP/signedab2703" "$RUNNER_TEMP/ab-uefi-fault"; fi' EXIT
+          bash tools/qa/signedab2703/fault.sh
+      - name: Preserve bounded evidence for uefi-fault
+        if: ${{ !cancelled() && steps.old.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ming2703-ab-uefi-fault-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/ab-uefi-fault/report.json
+            ${{ runner.temp }}/ab-uefi-fault/session-*.png
           if-no-files-found: error
           retention-days: 14
       - name: Signed offline upgrade - uefi legacy

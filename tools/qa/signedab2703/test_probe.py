@@ -26,6 +26,29 @@ class ProbeTests(unittest.TestCase):
         for name in ("check.sh","stage.sh"):
             subprocess.run(["bash","-n",HERE/name],check=True,timeout=5)
 
+    def test_unattended_return_guards(self):
+        subprocess.run(["bash","-n",HERE/"fault.sh"],check=True,timeout=5)
+        expr = (HERE/"fault.sh").read_text().split('--arg id "$GITHUB_RUN_ID" \x27')[1].split("\x27")[0]
+        home = {"document":"unchanged","completed":True}
+        good = dict(home=home,identity_preserved=True,migration_receipt=True,boot_payload_intact=True,saved="A")
+        doc = dict(passed=True,case="legacy",firmware="uefi",mode="fault",candidate=dict(INFO,run="123"),
+             baseline=dict(version="27.0.2"),first=dict(staged=True,wrong_key_rejected=True,payload_sha256="b"*64),
+             reset=dict(guest_reset=True,actual_slot="B"),fault=dict(slot="B"),before=home,production_signing=False,
+             rejected=dict(good,transaction="rollback_required",next="A"),
+             recovered=dict(good,transaction="rolled_back",next=None),
+             continuity=dict(automatic_health_rollback=True,manual_grub_selection=False),
+             sessions=dict(seed=dict(oobe_opened=True),recovered=dict(pam_login=True,oobe_opened=False,slot="A")))
+        doc["first-pending"]=dict(transaction="pending")
+        def accepts():
+            return subprocess.run(["jq","-e","--arg","sha","a"*40,"--arg","id","123",expr],
+                input=json.dumps(doc).encode(),stdout=subprocess.DEVNULL,timeout=5).returncode==0
+        self.assertTrue(accepts())
+        for obj,key,bad in [(doc["reset"],"guest_reset",False),(doc["rejected"],"saved","B"),
+                             (doc["recovered"],"transaction","confirmed"),(doc["recovered"],"home",{}),
+                             (doc["continuity"],"manual_grub_selection",True),
+                             (doc["sessions"]["recovered"],"oobe_opened",True)]:
+            with patch.dict(obj,{key:bad}):self.assertFalse(accepts())
+
     def test_identity(self):
         self.assertEqual(probe.CASES["26"],27917287424)
         self.assertEqual(probe.CASES["retail28"],28000000000)
