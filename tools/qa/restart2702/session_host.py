@@ -135,7 +135,7 @@ def collect(vm, summary):
         raw = read(g, GUEST_OUTPUT + '/session.json', 4096)
         require(raw is not None, 'no one-shot runner result')
         guest = json.loads(raw)
-        require(set(guest) <= {'source_commit', 'state', 'passed', 'probes', 'missing', 'error'}
+        require(set(guest) <= {'source_commit', 'state', 'passed', 'probes', 'missing', 'error', 'capabilities'}
                 and guest['source_commit'] == build['source_commit']
                 and guest['state'] in ('complete', 'missing-dependencies', 'runner-error')
                 and type(guest['passed']) is bool and set(guest['probes']) <= {'dock', 'notify', 'notify_policy'},
@@ -151,6 +151,12 @@ def collect(vm, summary):
         if 'error' in guest:
             require(type(guest['error']) is str and guest['error'].isidentifier() and len(guest['error']) < 60,
                     'unknown error tag')
+        if build["version"] == "27.0.3":
+            flags = guest.get("capabilities", {})
+            require(type(flags) is dict and set(flags) == {"local_seat", "private_layout_unreadable",
+                    "public_ab", "status_service", "firewall", "no_site_pin", "no_recovery_listener"}
+                    and all(type(v) is bool for v in flags.values()), "missing or unsafe capability record")
+            summary["capabilities"] = flags
         summary['guest'] = guest
         # Copy only these fixed names. There is no recursive export, user-data
         # export, guest serial or journal collection from the second login.
@@ -197,6 +203,7 @@ def collect(vm, summary):
             notify_ok = True
         summary.update(dock_accepted=dock_ok, notification_accepted=notify_ok)
         policy_ok = collect_policy(g, vm, summary)
+        require(all(summary.get("capabilities", {}).values()), "active seat or default boot policy failed")
         require(guest['passed'] is True and guest['state'] == 'complete'
                 and set(guest['probes']) == {'dock', 'notify', 'notify_policy'}
                 and all(row['status'] == 'passed' and row.get('returncode') == 0

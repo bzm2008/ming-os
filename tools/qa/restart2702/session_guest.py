@@ -84,6 +84,36 @@ def execute(name, args, timeout):
                 returncode=result.returncode, line=[int(i) for i in lines[-4:]])
 
 
+def session_checks():
+    """Read only the properties used by the owner policy. Never request a credential."""
+    def query(*args):
+        result = subprocess.run(args, timeout=8, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        return result.stdout.decode().strip() if result.returncode==0 else ""
+    seat = query("/usr/bin/loginctl", "show-user", "ming", "-p", "Display", "--value")
+    fields = ("Active","Remote","LockedHint","Seat","User","Type")
+    properties = []
+    if re.fullmatch(r"[a-zA-Z0-9]{1,24}",seat):
+        properties = query("/usr/bin/loginctl", "show-session", seat,
+                           *(arg for k in fields for arg in ("-p", k))).splitlines()
+    def active(service):
+        return query("/usr/bin/systemctl", "is-active", service)
+    public = query("/usr/local/sbin/ming-ota-ab", "public-status")
+    try:
+        state = json.loads(public)
+    except ValueError:
+        state = None
+    return dict(local_seat=set(properties)=={"Active=yes","Remote=no","LockedHint=no",
+                    "Seat=seat0","User=1000","Type=x11"},
+                private_layout_unreadable=not os.access("/etc/ming-update/slots.json",os.R_OK),
+                public_ab=state==dict(ready=True,strategy="ab_slot",active_slot="A",inactive_slot="B"),
+                status_service=active("ming-ota-ab-public-status.service")=="active",
+                firewall=active("ming-owned-firewall.service")=="active",
+                no_site_pin=not os.path.lexists("/etc/ming-update/scallion-recovery-pin.json"),
+                no_recovery_listener=not os.path.lexists("/run/ming-scallion-recovery.sock") and
+                    query("/usr/bin/systemctl","show","ming-scallion-recovery.socket",
+                          "-p","ActiveState","--value")=="inactive")
+
+
 def main(sha):
     guard(sha)
     result = dict(source_commit=sha, state='pending', passed=False, probes={})
@@ -98,6 +128,8 @@ def main(sha):
         desktop_ready()
         released = True
         result['state'] = 'complete'
+        if json.loads(Path("/etc/ming-os-build.json").read_bytes())["version"] == "27.0.3":
+            result['capabilities'] = session_checks()
         result['probes']['dock'] = execute('dock', [sha, str(OUTPUT / 'dock')], 25)
         result['probes']['notify'] = execute('notify', [str(OUTPUT / 'notify')], 75)
         if result['probes']['notify']['status'] == 'passed':
