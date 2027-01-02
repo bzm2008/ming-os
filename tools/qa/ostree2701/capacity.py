@@ -60,7 +60,7 @@ class ObservableSysroot(OfflineSysroot):
             # its C-locale diagnostic to distinguish the intended failures.
             return subprocess.check_output(("ostree", "--repo=" + str(self.repo), *args),
                                            timeout=100, stdin=subprocess.DEVNULL,
-                                           stderr=subprocess.PIPE, text=True).strip()
+                                           stderr=subprocess.PIPE, universal_newlines=True).strip()
         return super().command(*args)
 
 

@@ -93,7 +93,7 @@ def readback_payload(root, name, samples):
     for line in listing.read_text().splitlines():
         if not line.startswith("/usr/lib/firmware/"):
             continue
-        relative = line.removeprefix("/")
+        relative = line[1:]
         path = root / relative
         require(path.exists(), f"missing package payload: {name} {relative}")
         if path.is_symlink():

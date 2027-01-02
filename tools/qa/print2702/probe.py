@@ -22,7 +22,7 @@ processes = []
 
 
 def command(*args, timeout=20):
-    return subprocess.run(args, check=True, capture_output=True, text=True,
+    return subprocess.run(args, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
                           stdin=subprocess.DEVNULL, timeout=timeout).stdout
 
 

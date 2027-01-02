@@ -67,8 +67,8 @@ def default_tiles(selected):
     groups = []
     grouped = set()
     for name, stems in DEFAULT_FOLDERS:
-        members = tuple(key for stem in stems
-                        if (key := app_id(stem + ".desktop")) in visible)
+        keys = (app_id(stem + ".desktop") for stem in stems)
+        members = tuple(key for key in keys if key in visible)
         # A folder with one app collapses to a normal icon by the native contract.
         if len(members) > 1:
             groups.append((name, members))
@@ -304,7 +304,7 @@ class Inbox:
 
 def _dpkg(args):
     return subprocess.run(("/usr/bin/dpkg-query", "--admindir=/var/lib/dpkg", *args),
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
         env={"PATH":"/usr/bin:/bin","LC_ALL":"C"}, timeout=12, check=False)
 
 

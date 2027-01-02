@@ -1503,8 +1503,12 @@ class DeviceController:
                     if re.fullmatch(r"[0-9a-fA-F]{4}:[0-9a-fA-F]{4}", vendor + ":" + product):
                         return {"bus": "usb", "id": (vendor + ":" + product).lower(), "driver": driver}
                 if bus == "pci":
-                    vendor = (parent / "vendor").read_text().strip().removeprefix("0x")
-                    product = (parent / "device").read_text().strip().removeprefix("0x")
+                    vendor = (parent / "vendor").read_text().strip()
+                    product = (parent / "device").read_text().strip()
+                    if vendor.startswith("0x"):
+                        vendor = vendor[2:]
+                    if product.startswith("0x"):
+                        product = product[2:]
                     if re.fullmatch(r"[0-9a-fA-F]{4}:[0-9a-fA-F]{4}", vendor + ":" + product):
                         return {"bus": "pci", "id": (vendor + ":" + product).lower(), "driver": driver}
         except (OSError, RuntimeError):

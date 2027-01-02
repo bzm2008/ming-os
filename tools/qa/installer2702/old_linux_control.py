@@ -41,7 +41,7 @@ def module_files(kernel_release):
     names = {}
     for mod in ("virtio_pci", "virtio_blk", "ext4"):
         output = subprocess.check_output(["modprobe", "--set-version", kernel_release, "--show-depends", mod],
-                                         text=True, timeout=15)
+                                         universal_newlines=True, timeout=15)
         for line in output.splitlines():
             parts = shlex.split(line)
             if not parts or parts[0] == "builtin":
@@ -55,15 +55,15 @@ def module_files(kernel_release):
 
 
 def make_payload(work):
-    candidate = subprocess.check_output(["uname", "-r"], text=True, timeout=5).strip()
+    candidate = subprocess.check_output(["uname", "-r"], universal_newlines=True, timeout=5).strip()
     require(re.fullmatch(r"[a-zA-Z0-9.+_-]+", candidate), "invalid runner Linux kernel version")
     kernel = Path("/boot") / f"vmlinuz-{candidate}"
     if not kernel.is_file() or not (Path("/lib/modules") / candidate / "modules.dep").is_file():
         instead = sorted(Path("/boot").glob("vmlinuz-*"), reverse=True)
         kernel = next((p for p in instead if p.is_file() and
-                       (Path("/lib/modules") / p.name.removeprefix("vmlinuz-") / "modules.dep").is_file()), None)
+                       (Path("/lib/modules") / p.name[len("vmlinuz-"):] / "modules.dep").is_file()), None)
     require(kernel is not None and kernel.is_file(), "no runner Linux kernel with matching module dependency list")
-    release = kernel.name.removeprefix("vmlinuz-")
+    release = kernel.name[len("vmlinuz-"):]
     b = Path("/bin/busybox")
     require(b.is_file(), "static BusyBox is required for synthetic control")
     members = [(directory, stat.S_IFDIR | 0o755, b"") for directory in ("qa", "dev", "proc", "sys", "newroot")]

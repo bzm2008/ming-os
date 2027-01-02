@@ -51,7 +51,10 @@ def unpack(data):
                 require(0<namesize<=4096 and size<=192*1024**2,'unbounded archive member')
                 name=readn(stream,namesize)
                 require(name.endswith(b'\0') and b'\0' not in name[:-1],'invalid name')
-                name=name[:-1].decode('utf-8','surrogateescape').removeprefix('./').lstrip('/')
+                name=name[:-1].decode('utf-8','surrogateescape')
+                if name.startswith('./'):
+                    name=name[2:]
+                name=name.lstrip('/')
                 readn(stream,(-stream.tell())%4)
                 if name=='TRAILER!!!':
                     require(size==0,'invalid trailer')

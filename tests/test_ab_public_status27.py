@@ -134,12 +134,12 @@ class PublicStatusTests(unittest.TestCase):
     def test_cli_public_status_does_not_accept_a_caller_selected_layout_or_allow_publish(self):
         request = [sys.executable, "-B", str(AB_PATH), "--layout", str(self.layout)]
         for subcommand in ("public-status", "publish-status"):
-            result = subprocess.run(request + [subcommand], capture_output=True, text=True)
+            result = subprocess.run(request + [subcommand], stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
             self.assertEqual(2, result.returncode)
             self.assertIn("fixed", result.stderr)
         if os.geteuid() != 0:
             result = subprocess.run([sys.executable, "-B", str(AB_PATH), "publish-status"],
-                                    capture_output=True, text=True)
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
             self.assertEqual(2, result.returncode)
             self.assertIn("fixed root", result.stderr)
 
@@ -162,7 +162,7 @@ home_is_independent_device() {{ {fallback}; }}
 ota_backup_destination() {{ return 1; }}
 findmnt() {{ echo /dev/fake; }}
 """ + fragment + "\nhome_preservation_status_json major\n"
-            actual = json.loads(subprocess.check_output(["bash", "-c", script], text=True))
+            actual = json.loads(subprocess.check_output(["bash", "-c", script], universal_newlines=True))
             self.assertEqual(result, actual["strategy"])
             self.assertEqual(result in ("ab_slot", "separate_home"), actual["ready"])
         # Existing dual-boot override stays explicit and remains outside the

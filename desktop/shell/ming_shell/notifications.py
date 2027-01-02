@@ -585,7 +585,10 @@ class NotificationDaemon:
         if (not app_name or not app_icon) and isinstance(desktop_entry, str):
             if re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,180}", desktop_entry):
                 try:
-                    entry = Gio.DesktopAppInfo.new(desktop_entry.removesuffix(".desktop") + ".desktop")
+                    desktop_id = desktop_entry
+                    if not desktop_id.endswith(".desktop"):
+                        desktop_id += ".desktop"
+                    entry = Gio.DesktopAppInfo.new(desktop_id)
                     if entry:
                         app_name = app_name or entry.get_display_name()
                         app_icon = app_icon or entry.get_string("Icon")

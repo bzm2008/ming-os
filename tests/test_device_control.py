@@ -143,9 +143,11 @@ class WifiClassificationTests(unittest.TestCase):
         self.assertFalse(status["available"])
 
     def test_incomplete_rfkill_probe_never_assumes_an_unblocked_radio(self):
+        suffix = "Hard blocked: no"
+        self.assertTrue(self.MIXED_RFKILL.endswith(suffix))
         status = self.classify(
             wifi_devices=[("wlan0", "disconnected")],
-            rfkill_output=self.MIXED_RFKILL.removesuffix("Hard blocked: no"))
+            rfkill_output=self.MIXED_RFKILL[:-len(suffix)])
         self.assertFalse(status["available"])
         self.assertEqual("rfkill_blocked", status["state"])
 

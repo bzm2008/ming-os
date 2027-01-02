@@ -126,7 +126,7 @@ def exercise():
             client = subprocess.Popen([
                 "notify-send", "-a", "日历测试", "-i", "appointment-soon-symbolic",
                 "--wait", "--action=reply=确认提醒", "--expire-time=0", "日程提醒", "隔离会话"],
-                text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                universal_newlines=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             wait(lambda: service.model.history or client.poll() is not None, "libnotify client")
             if client.poll() is not None:
                 raise AssertionError(client.communicate(timeout=1))

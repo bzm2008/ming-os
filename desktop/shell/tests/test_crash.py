@@ -315,7 +315,7 @@ sys.exit(run_until_terminated(app, ['ming-shell-test'], GLib))
                 state = os.path.join(self.base, str(signum))
                 proc = subprocess.Popen([sys.executable, "-c", script, state],
                                         cwd=_PKG_ROOT, stdout=subprocess.PIPE,
-                                        stderr=subprocess.PIPE, text=True)
+                                        stderr=subprocess.PIPE, universal_newlines=True)
                 try:
                     self.assertTrue(select.select([proc.stdout], [], [], 10)[0],
                                     "Child did not become ready")

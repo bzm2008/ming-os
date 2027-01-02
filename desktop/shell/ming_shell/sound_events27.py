@@ -130,8 +130,9 @@ class ExternalStorageCues:
         if rows is None:
             return None
         try:
-            return {key for mount in self.monitor.get_mounts()
-                    if (key := ready_drive(mount, rows, self.sys_block)) is not None}
+            keys = (ready_drive(mount, rows, self.sys_block)
+                    for mount in self.monitor.get_mounts())
+            return {key for key in keys if key is not None}
         except Exception:
             return None
 

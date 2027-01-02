@@ -21,9 +21,9 @@ class UpdateState(unittest.TestCase):
             cmd=["bash","-c",method+'\nSTATE_FILE="$2"; PERSONAL="$1"; state_file(){ printf "%s\\n" "$PERSONAL"; };\nfind_update_state_file',"_",str(personal),str(system)]
             personal.write_text(json.dumps({**IDENT,"status":"downloaded"}))
             system.write_text(json.dumps({**IDENT,"status":"staged"}))
-            self.assertEqual(subprocess.check_output(cmd,text=True).strip(),str(system))
+            self.assertEqual(subprocess.check_output(cmd,universal_newlines=True).strip(),str(system))
             system.write_text(json.dumps({**IDENT,"status":"staged","checksum":"b"*64}))
-            self.assertEqual(subprocess.check_output(cmd,text=True).strip(),str(personal))
+            self.assertEqual(subprocess.check_output(cmd,universal_newlines=True).strip(),str(personal))
 
     @unittest.skipUnless(sys.platform=="linux" and os.geteuid()!=0, "ordinary Linux status entry")
     def test_actual_status_entry_reads_matching_staged_root_without_installing(self):
@@ -49,7 +49,7 @@ case "${1:-help}" in'''
                 script=root/"ming-update"
                 script.write_text(text)
                 def actual():
-                    return json.loads(subprocess.check_output(["bash",script,"status","--json"],text=True))
+                    return json.loads(subprocess.check_output(["bash",script,"status","--json"],universal_newlines=True))
                 self.assertEqual(actual()["action"],"reboot")
                 self.assertEqual(actual()["state_status"],"staged")
                 config.chmod(0o755)

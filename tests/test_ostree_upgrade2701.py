@@ -41,7 +41,7 @@ class UpgradeContracts(unittest.TestCase):
 
     def test_pins_cannot_be_overridden(self):
         for side, pin in (("old", contract.PIN), ("new", lab.PATCH)):
-            result = subprocess.check_output([sys.executable, "-B", NEW / "identity.py", side], text=True)
+            result = subprocess.check_output([sys.executable, "-B", NEW / "identity.py", side], universal_newlines=True)
             self.assertEqual(result.strip(), " ".join(map(str, pin)))
         self.assertEqual(lab.PATCH[0], "52952548523")
         self.assertEqual(lab.PATCH[2], "74a9bfc511672c4a1f457c110466296eb2d8fb400d71764c163d816ff2652d0a")

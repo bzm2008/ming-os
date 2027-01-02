@@ -53,7 +53,9 @@ def serial_events(raw):
         label = line.strip().decode("ascii")
         if fixed.fullmatch(label):
             safe.append(label)
-        elif match := detail.fullmatch(label):
+            continue
+        match = detail.fullmatch(label)
+        if match:
             op,code,reason = match.groups()
             rc = -int(code[3:]) if code.startswith("SIG") else int(code)
             if -127<=rc<=255 and reason.lower() in meter.REASONS:

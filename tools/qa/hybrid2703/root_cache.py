@@ -28,7 +28,7 @@ def check():
         private = lab/"sign.key"
         key = config/"ota-release.minisign.pub"
         def call(*cmd, data=None):
-            return subprocess.run(cmd,input=data,capture_output=True,timeout=12,check=True).stdout
+            return subprocess.run(cmd,input=data,stdout=subprocess.PIPE, stderr=subprocess.PIPE,timeout=12,check=True).stdout
         call("minisign","-G","-W","-p",key,"-s",private)
         original = b"temporary synthetic QA content\n" * 100000
         h = hashlib.sha256(original).hexdigest()
@@ -63,7 +63,7 @@ prepare_authoritative_ab_iso "$STATE_FILE"
 ''')
         def invoke(ok=True):
             result=subprocess.run(["bash",script],cwd=lab,env={"PATH":"/usr/bin:/bin","HOME":str(lab),"TMPDIR":str(lab)},
-                                  capture_output=True,timeout=20)
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE,timeout=20)
             if ok != (result.returncode==0):
                 print("Unexpected result",result.returncode,result.stderr.decode()[-240:])
                 raise AssertionError()

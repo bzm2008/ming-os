@@ -601,7 +601,7 @@ def run_async(cmd, on_line=None, on_done=None):
         rc = 1
         try:
             p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                 text=True, bufsize=1)
+                                 universal_newlines=True, bufsize=1)
             for line in p.stdout:
                 if on_line:
                     GLib.idle_add(on_line, line.rstrip())
@@ -638,7 +638,7 @@ def run_hybrid_async(cmd, on_line, on_done):
             with lock:
                 if not cancelled.is_set():
                     process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                               text=True, bufsize=1, start_new_session=True)
+                                               universal_newlines=True, bufsize=1, start_new_session=True)
                     state["process"] = process
             if process is not None:
                 for line in process.stdout:
@@ -671,7 +671,7 @@ def run_capture_stdin_async(cmd, input_text, timeout=20, on_done=None):
         try:
             process = subprocess.Popen(
                 cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                text=True)
+                universal_newlines=True)
             output, error = process.communicate(input_text, timeout=timeout)
             result = (process.returncode, output.strip(), error.strip())
         except subprocess.TimeoutExpired:

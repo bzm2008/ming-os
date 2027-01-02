@@ -52,7 +52,7 @@ def sign(raw, key, folder):
     sig.unlink(missing_ok=True)
     manifest.write_bytes(subprocess.check_output(["jq","del(.signature,.minisign_signature)"],input=json.dumps(raw).encode()))
     subprocess.run(["minisign","-S","-s",key,"-m",manifest,"-x",sig,"-t",raw["trusted_comment"]],
-                   check=True,capture_output=True)
+                   check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     return json.dumps({**raw,"signature":sig.read_text()}).encode()
 
 
@@ -61,7 +61,8 @@ class Fixture:
         self.directory=directory
         self.key=directory/"test.sec"
         self.pub=directory/"test.pub"
-        subprocess.run(["minisign","-G","-W","-s",self.key,"-p",self.pub],check=True,capture_output=True)
+        subprocess.run(["minisign","-G","-W","-s",self.key,"-p",self.pub],
+                       check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.manifest=sign(MANIFEST,self.key,directory)
         self.descriptor=sign(DESC,self.key,directory)
         self.raw=RAW
@@ -231,7 +232,8 @@ class Fixture:
         argv=["bash",str(paths[0]),"download"]
         if hybrid:
             argv+=["--p2p-upload-kib","128","--sha256",hashlib.sha256(self.manifest).hexdigest()]
-        return subprocess.run(argv,stdin=subprocess.DEVNULL,capture_output=True,text=True,timeout=timeout)
+        return subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              universal_newlines=True, timeout=timeout)
 
     def state(self,paths,source=None):
         _,cfg,cache=paths
@@ -439,7 +441,7 @@ def main():
         assert not (case[1]/"state.json").exists() and not target.exists()
         deadline=time.monotonic()+7
         while time.monotonic()<deadline:
-            processes=subprocess.check_output(["ps","-eo","args"],text=True)
+            processes=subprocess.check_output(["ps","-eo","args"],universal_newlines=True)
             if not any("aria2c" in line and str(workdirs[0]) in line for line in processes.splitlines()):
                 break
             time.sleep(.1)

@@ -33,7 +33,7 @@ def save():
 
 
 def run(*args, timeout=20, check=True):
-    return subprocess.run(args, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    return subprocess.run(args, universal_newlines=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           timeout=timeout, check=check, env=dict(os.environ, LC_ALL="C.UTF-8"))
 
 

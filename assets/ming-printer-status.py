@@ -161,7 +161,8 @@ def gui():
             def worker():
                 try:
                     result=subprocess.run([sys.executable,str(Path(__file__).resolve()),'--json'],
-                        stdin=subprocess.DEVNULL,capture_output=True,text=True,timeout=15,check=True)
+                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                        universal_newlines=True, timeout=15, check=True)
                     value=json.loads(result.stdout);message=describe(value)
                 except (OSError,ValueError,subprocess.SubprocessError):
                     message='检测暂时超时或不可用。请再次刷新或打开打印机管理器。'

@@ -72,7 +72,7 @@ def run_pam(confdir, method, secret='', remote=False, background=False):
     p = subprocess.Popen(['/opt/lab/pam-probe', str(confdir), method,
                           'remote' if remote else 'local'],
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                         stderr=subprocess.PIPE, text=True)
+                         stderr=subprocess.PIPE, universal_newlines=True)
     p.stdin.write(secret + '\n')
     p.stdin.close()
     # communicate() may try to flush stdin even though the only input is sent.

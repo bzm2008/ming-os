@@ -180,7 +180,7 @@ def probe(out, audit):
     client = subprocess.Popen(["/usr/bin/notify-send", "-a", "通知验收", "-i", "document-open-symbolic",
                                "--wait", "--expire-time=55000",
                                "--action=verified=" + label, summary, "一次性虚拟机 · 合成文档"],
-                              text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                              universal_newlines=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
         initial = readback(True)
         press(select(spi, pid, True, label), pid, audit)
