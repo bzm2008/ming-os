@@ -1432,7 +1432,7 @@ download_manifest_iso() {
             downloaded_url=''
             return 0
         fi
-        local signed_r2="" hybrid_status=0
+        local signed_r2="" hybrid_status=0 route=""
         local hybrid_name
         hybrid_name="$(jq -r '.filename // .iso_name // ("ming-os-" + (.version // .latest_version) + ".iso")' "${manifest_path}")"
         while IFS= read -r entry; do
@@ -1445,11 +1445,15 @@ download_manifest_iso() {
         done <<< "${candidates}"
         if [[ -n "${signed_r2}" ]]; then
             log_info "正在尝试前台种子加速；下载期间可能上传已校验的分片，限速 ${hybrid_limit} KiB/s。"
-            python3 -I /usr/lib/ming-os/ming_ota_torrent.py "${manifest_path}" \
-                "${OTA_RELEASE_PUBLIC_KEY}" "${target}" "${hybrid_limit}" || hybrid_status=$?
+            route="$(python3 -I /usr/lib/ming-os/ming_ota_torrent.py "${manifest_path}" \
+                "${OTA_RELEASE_PUBLIC_KEY}" "${target}" "${hybrid_limit}")" || hybrid_status=$?
+            if [[ "$hybrid_status" == 75 ]]; then return 75; fi
             [[ "${hybrid_status}" != 130 && "${hybrid_status}" != 143 ]] || return 130
             if [[ "${hybrid_status}" == 0 ]] && ota_iso_is_complete "${target}" "${size}" "${digest}"; then
-                downloaded_source=torrent
+                case "$route" in
+                    r2|cache|torrent) downloaded_source="$route" ;;
+                    *) return 1 ;;
+                esac
                 downloaded_url="${signed_r2}"
                 return 0
             fi
@@ -1645,6 +1649,18 @@ download_update() (
         local free_bytes need_bytes
         free_bytes=$(df --output=avail -B1 "${cdir}" | tail -n 1 | tr -d ' ')
         need_bytes=$(( expected_size + 536870912 ))
+        # With a single checksum-bound partial, account only for remaining
+        # blocks. The downloader rechecks allocation and every piece itself.
+        if [[ "$hybrid_limit" != 0 && "$EUID" != 0 ]]; then
+            local part blocks max_alloc=0
+            for part in "$tmp_file" "$tmp_file".*.bt/"$iso_name" ; do
+                [[ -f "$part" && ! -L "$part" && -O "$part" ]] || continue
+                blocks="$(stat -c %b -- "$part" 2>/dev/null)" || continue
+                [[ "$blocks" =~ ^[0-9]+$ ]] || continue
+                if ((blocks*512 > max_alloc && blocks*512 <= expected_size+4096)); then max_alloc=$((blocks*512)); fi
+            done
+            need_bytes=$((expected_size + 536870912 - max_alloc))
+        fi
         if [[ "${free_bytes:-0}" -lt "${need_bytes}" ]]; then
             log_error "磁盘空间不足。需要 $((need_bytes / 1048576))MB，当前可用 $(( ${free_bytes:-0} / 1048576 ))MB。"
             return 1
@@ -1671,6 +1687,7 @@ download_update() (
     local download_status=0
     download_manifest_iso "${manifest}" "${tmp_file}" "${expected_size}" "${checksum}" "${retries}" "${hybrid_limit}" || download_status=$?
     [[ "${download_status}" != 130 ]] || return 130
+    [[ "${download_status}" != 75 ]] || return 75
     if [[ "${download_status}" != 0 ]]; then
         identity="$(manifest_apply_identity "${manifest}")" || return 1
         sources="$(ota_sources)" || return 1

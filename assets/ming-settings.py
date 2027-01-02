@@ -5758,8 +5758,8 @@ class MingSettings(Adw.ApplicationWindow):
         source_row.append(source)
         options.append(source_row)
         hybrid_row = row("view-refresh-symbolic", "种子加速（可选）",
-                         "仅大版本下载时连接其他用户，可能公开 IP 并上传已校验分片；"
-                         "完毕即停止。不可用时自动转为 HTTPS。")
+                         "自动比较官网和种子实测速率，断线时切换续传。可能公开 IP 并上传已校验分片，"
+                         "完成即停止。关闭后只用 HTTPS。")
         self.update_hybrid_switch = Gtk.Switch(active=False, valign=Gtk.Align.CENTER, sensitive=False)
         self.update_hybrid_switch.connect("notify::active", self.on_hybrid_option)
         hybrid_row.append(self.update_hybrid_switch)
@@ -6157,7 +6157,7 @@ class MingSettings(Adw.ApplicationWindow):
         if ready:
             if active:
                 already = self.update_hybrid_prepared_sha == self.update_manifest_sha256
-                self.update_action_button.set_label("安装已下载更新" if already else "种子加速下载")
+                self.update_action_button.set_label("安装已下载更新" if already else "智能选择下载线路")
             else:
                 self.update_action_button.set_label("立即更新")
 
@@ -6180,7 +6180,7 @@ class MingSettings(Adw.ApplicationWindow):
         self.update_bar.set_visible(True)
         self.update_bar.pulse()
         self.update_bar.set_text("正在下载并校验…")
-        self.update_status.set_label("正在前台种子下载，不会自动安装或重启。")
+        self.update_status.set_label("正在比较下载线路，完成后由你确认安装。")
 
         def line(message):
             if message:

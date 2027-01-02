@@ -69,6 +69,7 @@ class Fixture:
         self.data=DATA
         self.peer=True
         self.http=True
+        self.validators=[]
         self.slow=False
         self.only_direct=False
         self.tracker_redirect=False
@@ -166,7 +167,8 @@ class Fixture:
                     start=int(match[1]); end=int(match[2]) if match[2] else len(fixture.data)-1
                     if not 0<=start<=end<len(fixture.data):
                         return self.reply(416)
-                    return self.reply(206,fixture.data[start:end+1],{"Content-Range":f"bytes {start}-{end}/{len(fixture.data)}"})
+                    fixture.validators.append(self.headers.get("If-Range"))
+                    return self.reply(206,fixture.data[start:end+1],{"Content-Range":f"bytes {start}-{end}/{len(fixture.data)}","ETag":'"fixture-v1"'})
                 return self.reply(200,fixture.data)
 
         contexts={}
@@ -261,10 +263,12 @@ def main():
         case=f.fresh("webseed")
         r=f.invoke(case)
         assert r.returncode==0,(r.stdout,r.stderr)
-        f.state(case,"torrent")
+        f.state(case,"r2")
         assert any(p.endswith(".iso") and x for p,x in f.requests)
+        assert f.validators[0] is None and len(f.validators)>1 and all(v=='"fixture-v1"' for v in f.validators[1:])
+        result["strong_if_range"] = True
         result["webseed_ranges"]=sum(p.endswith(".iso") and x is not None for p,x in f.requests)
-        print("Verified real aria2 via strict HTTPS webseed gateway",result["webseed_ranges"],flush=True)
+        print("Verified independent R2 ranges after peer sampling",result["webseed_ranges"],flush=True)
 
         f.peer=True; f.http=True; f.slow=True; f.requests.clear()
         case=f.fresh("combined")
@@ -272,19 +276,35 @@ def main():
         r=f.invoke(case)
         f.slow=False
         assert r.returncode==0,(r.stdout,r.stderr)
-        f.state(case,"torrent")
+        f.state(case)
         time.sleep(.3)
         mixed=f.handle.status().total_payload_upload-begin
         result["combined_peer_bytes"]=mixed
         result["combined_webseed_ranges"]=sum(p.endswith(".iso") and x is not None for p,x in f.requests)
         assert mixed>0 and result["combined_webseed_ranges"]>0,(mixed,f.requests)
+        assert "智能下载 · R2" in r.stderr and "智能下载 · 种子" in r.stderr,(r.stderr,r.stdout)
+        result["r2_then_peer"]=True
         print("Same transfer used both native peer and webseed",mixed,result["combined_webseed_ranges"],flush=True)
 
+        # Force a peer-to-R2 handoff after the small signed prefix. Only R2
+        # supplies the remaining holes and never repeats the first range.
+        f.requests.clear()
+        case=f.fresh("faster-r2")
+        begin=f.handle.status().total_payload_upload
+        r=f.invoke(case,timeout=70)
+        assert r.returncode==0,(r.stderr,r.stdout)
+        f.state(case,"r2")
+        delta=f.handle.status().total_payload_upload-begin
+        direct=[v for p,v in f.requests if p.endswith(".iso") and v]
+        assert delta>0 and len(direct)>=2 and direct[0]==f"bytes=0-{PIECE-1}" and not any(v.startswith("bytes=0-") for v in direct[1:]),(r.stderr,delta,direct)
+        result["peer_then_r2"]=True
+        result["r2_faster_peer_bytes"]=delta
+        result["r2_faster_ranges"]=direct
         f.peer=False; f.http=True; f.tracker_redirect=True; f.requests.clear()
         case=f.fresh("tracker-redirect")
         r=f.invoke(case)
         assert r.returncode==0,(r.stdout,r.stderr)
-        f.state(case,"torrent") # independent trusted webseed can still supply data.
+        f.state(case,"r2") # independent trusted webseed can still supply data.
         assert not any(p=="/forbidden" for p,_ in f.requests)
         assert any(p.endswith("/tracker/announce") for p,_ in f.requests)
         result["tracker_redirect_refused"]=True
@@ -298,7 +318,7 @@ def main():
         case=f.fresh("tracker-wrong-cert")
         r=f.invoke(case)
         assert r.returncode==0,(r.stdout,r.stderr)
-        f.state(case,"torrent") # HTTPS webseed still works independently.
+        f.state(case,"r2") # HTTPS webseed still works independently.
         assert ("tracker","ming.sca-hub.cn") in f.sni
         assert not any(p.endswith("/tracker/announce") for p,_ in f.requests)
         result["tracker_wrong_certificate_refused"]=True
@@ -428,7 +448,7 @@ def main():
         f.slow=False
         r=f.invoke(case)
         assert r.returncode==0,(r.stdout,r.stderr)
-        f.state(case,"torrent")
+        f.state(case)
         assert not list(case[2].glob("*.bt"))
         result["cancel_resume_no_background"]=True
         print("Verified cancellation, stopped child, clean resumed ISO",flush=True)

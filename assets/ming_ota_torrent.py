@@ -1,6 +1,8 @@
 """Optional unprivileged Ming OTA v1 hybrid transport, never an update authority."""
 from dataclasses import dataclass
 import ctypes
+import errno
+import http.client
 import fcntl
 import hashlib
 import http.server
@@ -28,7 +30,7 @@ WEB_TRACKER = "wss://ming.sca-hub.cn/ota/tracker/ws"
 COMMENT = "Ming OS OTA Torrent v1"
 MAX_META = 2 * 1024**2
 MAX_ISO = 8 * 1024**3
-RESERVE = 32 * 1024**2
+RESERVE = 512 * 1024**2
 HEX64 = re.compile(r"[a-f0-9]{64}")
 HEX40 = re.compile(r"[a-f0-9]{40}")
 NAME = re.compile(r"ming-os-[A-Za-z0-9._-]+\.iso")
@@ -242,7 +244,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def open_https(url, headers=None):
     role=https_role(url)
-    require((role=="iso" and set(headers or {})=={"Range"}) or
+    require((role=="iso" and set(headers or {}) in ({"Range"},{"Range","If-Range"})) or
             (role!="iso" and not headers), "HTTPS request outside its role")
     return urllib.request.build_opener(NoRedirect()).open(
         urllib.request.Request(url,headers={"Accept-Encoding":"identity","User-Agent":"Ming-OS-OTA",**(headers or {})}),
@@ -318,22 +320,6 @@ def private_dir(path):
             "unsafe hybrid directory")
 
 
-def seed_prefix(source,dest,metadata,release):
-    if safe_file(dest):
-        return
-    length=prefix(source,metadata,release)
-    if length==0:
-        return
-    with source.open("rb") as original, dest.open("xb") as out:
-        while length:
-            block=original.read(min(length,1024**2))
-            require(bool(block),"partial changed during resume")
-            out.write(block)
-            length-=len(block)
-        out.flush()
-        os.fsync(out.fileno())
-
-
 class Gateway(socketserver.ThreadingMixIn,http.server.HTTPServer):
     daemon_threads=True
     block_on_close=False
@@ -342,20 +328,20 @@ class Gateway(socketserver.ThreadingMixIn,http.server.HTTPServer):
         pass
 
 
-class WebSeed(http.server.BaseHTTPRequestHandler):
+class TrackerProxy(http.server.BaseHTTPRequestHandler):
     protocol_version="HTTP/1.1"
 
     def log_message(self,*args):
         pass
 
     def do_HEAD(self):
-        self.reply(True)
+        self.send_error(405)
 
     def do_GET(self):
         if urlsplit(self.path).path==self.server.tracker_path:
             self.announce()
         else:
-            self.reply(False)
+            self.send_error(404)
 
     def announce(self):
         origin=self.server
@@ -398,52 +384,6 @@ class WebSeed(http.server.BaseHTTPRequestHandler):
             self.close_connection=True
             origin.tracker_slots.release()
 
-    def reply(self,head):
-        origin=self.server
-        if self.path!=origin.path:
-            self.send_error(404)
-            return
-        if not origin.slots.acquire(blocking=False):
-            self.send_error(503)
-            return
-        sent=False
-        try:
-            value=self.headers.get("Range")
-            match=re.fullmatch(r"bytes=([0-9]+)-([0-9]*)",value or "")
-            require(value is None or match is not None,"invalid range")
-            start=int(match[1]) if match else 0
-            end=int(match[2]) if match and match[2] else origin.release.size-1
-            require(0<=start<=end<origin.release.size,"range outside ISO")
-            wanted=end-start+1
-            release_origin(origin.release)
-            require(https_role(origin.release.url)=="iso", "wrong payload authority")
-            headers={"Range":f"bytes={start}-{end}"}
-            with origin.opener(origin.release.url,headers) as response:
-                require(response.status==206 and response.geturl()==origin.release.url
-                        and response.headers.get("Content-Range")==f"bytes {start}-{end}/{origin.release.size}"
-                        and response.headers.get("Content-Length")==str(wanted)
-                        and response.headers.get("Content-Encoding","identity")=="identity","untrusted HTTPS range")
-                self.send_response(206 if match else 200)
-                self.send_header("Content-Length",str(wanted))
-                if match:
-                    self.send_header("Content-Range",f"bytes {start}-{end}/{origin.release.size}")
-                self.send_header("Connection","close")
-                self.end_headers()
-                sent=True
-                if not head:
-                    while wanted:
-                        block=response.read(min(wanted,64*1024))
-                        require(bool(block),"short HTTPS range")
-                        self.wfile.write(block)
-                        wanted-=len(block)
-        except (Refused,OSError,ValueError):
-            if not sent:
-                self.send_error(502)
-        finally:
-            self.close_connection=True
-            origin.slots.release()
-
-
 def aria_args(exe,torrent,folder,limit,*,stall=30):
     require(type(limit) is int and 1<=limit<=1024,"explicit upload limit required")
     return [exe,"--no-conf=true","--continue=true","--check-integrity=true","--file-allocation=none",
@@ -484,8 +424,253 @@ def stop_process(proc):
             proc.wait(timeout=5)
 
 
-def transfer(release, metadata, target, limit, *, exe="/usr/bin/aria2c", opener=open_https, deadline=1200, stall=30):
-    require(sys.platform=="linux" and os.geteuid()!=0,"peer transfer requires ordinary Linux user")
+class Paused(Refused):
+    """Keep the sole verified sparse payload; never start a second whole ISO."""
+
+
+class Pieces:
+    def __init__(self, path, release, metadata):
+        self.path = path
+        self.release = release
+        self.size = release.size
+        self.step = metadata.piece_size
+        self.hashes = metadata.pieces
+        self.count = (self.size + self.step - 1) // self.step
+        self.good = set()
+        self.etag = None
+        self.spent = 0
+        self.verified = 0
+
+    def length(self, i):
+        return min(self.step, self.size - i * self.step)
+
+    def matches(self, index, data):
+        return (len(data) == self.length(index) and
+                hashlib.sha1(data).digest() == self.hashes[20*index:20*index+20])
+
+    def credit(self, i):
+        if i not in self.good:
+            self.good.add(i)
+            self.verified += self.length(i)
+
+    def scan(self, *, reset=False):
+        # Sparse files may already have their final length. Never count holes,
+        # downloader counters, or persisted aria2 flags as downloaded bytes.
+        if reset:
+            self.good.clear()
+            self.verified = 0
+        if not safe_file(self.path):
+            return
+        fd = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW)
+        try:
+            size = os.fstat(fd).st_size
+            require(size <= self.size, "oversize staging file")
+            i = 0
+            while i < self.count and self.step*i + self.length(i) <= size:
+                if i not in self.good:
+                    try:
+                        data = os.lseek(fd, i*self.step, os.SEEK_DATA)
+                    except OSError as exc:
+                        if exc.errno == errno.ENXIO:
+                            break
+                        if exc.errno not in (errno.EINVAL, errno.ENOTSUP):
+                            raise
+                    else:
+                        if data // self.step > i:
+                            i = data // self.step
+                            continue
+                    if self.matches(i, os.pread(fd, self.length(i), i*self.step)):
+                        self.credit(i)
+                i += 1
+        finally:
+            os.close(fd)
+
+    def space(self):
+        free = shutil.disk_usage(self.path.parent).free
+        allocated = self.path.stat().st_blocks * 512 if safe_file(self.path) else 0
+        if free < RESERVE or free + min(allocated, self.verified) < self.size + RESERVE:
+            raise Paused("insufficient space for remaining pieces")
+
+    def https(self, opener, *, sample=False):
+        start = next(i for i in range(self.count) if i not in self.good)
+        last = start
+        while (not sample and last + 1 < self.count and last + 1 not in self.good
+               and (last - start + 2)*self.step <= 8*1024**2):
+            last += 1
+        lo, hi = start*self.step, last*self.step+self.length(last)-1
+        headers = {"Range": f"bytes={lo}-{hi}"}
+        if self.etag:
+            headers["If-Range"] = self.etag
+        began = time.monotonic()
+        url = self.release.url
+        with opener(url, headers) as response:
+            require(response.status == 206 and response.geturl() == url and
+                    response.headers.get("Content-Range") == f"bytes {lo}-{hi}/{self.size}" and
+                    response.headers.get("Content-Length") == str(hi-lo+1) and
+                    response.headers.get("Content-Encoding", "identity") == "identity",
+                    "invalid partial response")
+            tag = response.headers.get("ETag")
+            if tag is not None:
+                require(re.fullmatch(r'"[!#-~]{1,192}"', tag), "weak or malformed entity tag")
+            if self.etag:
+                require(tag == self.etag, "entity changed")
+            self.etag = tag
+            with self.path.open("r+b", buffering=0) as f:
+                for i in range(start, last+1):
+                    require(time.monotonic()-began < 75, "range deadline")
+                    block = response.read(self.length(i))
+                    self.spent += len(block)
+                    require(self.matches(i, block), "invalid R2 piece")
+                    require(os.pwrite(f.fileno(), block, self.step*i) == len(block), "short write")
+                    self.credit(i)
+                require(not response.read(1), "long range")
+                os.fsync(f.fileno())
+        return (hi-lo+1)/max(.001, time.monotonic()-began)
+
+
+class Choice:
+    """Compare verified payload rates, with a dead band and bounded re-probes."""
+    def __init__(self):
+        self.rates = {}
+        self.slow = 0
+        self.best = 0
+        self.since = 0
+
+    def begin(self, now):
+        self.slow = self.best = 0
+        self.since = now
+
+    def sample(self, route, speed, now):
+        old = self.rates.get(route, speed)
+        self.rates[route] = current = .6*speed + .4*old
+        self.best = max(self.best, current)
+        other = self.rates.get("r2" if route == "peer" else "peer", 0)
+        self.slow = self.slow+1 if (other > current*1.25 or self.best > current*2.2) else 0
+        return self.slow >= 2 and now-self.since >= 3
+
+
+def progress(route, pieces, speed):
+    print(f"智能下载 · {route} · 已校验 {pieces.verified*100//pieces.size}% · "
+          f"{speed/1048576:.2f} MiB/s", file=sys.stderr, flush=True)
+
+
+def peer_window(pieces, metadata, exe, limit, opener, stop, stall, choice):
+    folder = pieces.path.parent
+    tor = folder/"native.torrent"
+    control = folder/(pieces.release.name+".aria2")
+    # Only use the signed info dictionary. No WebSeed here: otherwise aria2
+    # would report HTTPS traffic as peer speed. Always rebuild its bitfield.
+    for path in (tor, control):
+        if safe_file(path):
+            path.unlink()
+    with Gateway(("127.0.0.1", 0), TrackerProxy) as origin:
+        origin.opener = opener
+        origin.tracker_path = "/"+secrets.token_hex(16)+"/announce"
+        origin.tracker = metadata.native_trackers[0]
+        origin.infohash = metadata.infohash
+        origin.tracker_slots = threading.BoundedSemaphore(2)
+        announce = f"http://127.0.0.1:{origin.server_port}{origin.tracker_path}".encode("ascii")
+        with tor.open("xb") as f:
+            f.write(bencode({b"info":metadata.info, b"announce":announce,
+                             b"announce-list":[[announce]]}))
+        args = aria_args(exe, tor, folder, limit, stall=stall)
+        args.extend(["--disk-cache=0", "--bt-hash-check-seed=false", "--quiet=true"])
+        worker = threading.Thread(target=origin.serve_forever, daemon=True)
+        proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, start_new_session=True, preexec_fn=child_guard())
+        try:
+            worker.start()
+            last = changed = time.monotonic()
+            choice.begin(last)
+            initial = before = pieces.verified
+            first_wait = 6 if choice.rates.get("r2", 0) > 0 else stall
+            while proc.poll() is None and time.monotonic() < stop:
+                time.sleep(.5)
+                pieces.scan()
+                now = time.monotonic()
+                if pieces.verified == pieces.size:
+                    break
+                if now-last < 1:
+                    continue
+                if pieces.verified > before:
+                    changed = now
+                    speed = (pieces.verified-before)/(now-last)
+                    progress("种子", pieces, speed)
+                    if choice.sample("peer", speed, now):
+                        break
+                elif now-changed >= (first_wait if initial == before else min(stall, 10)):
+                    break
+                if shutil.disk_usage(folder).free < RESERVE:
+                    raise Paused("space reserve reached")
+                last, before = now, pieces.verified
+        finally:
+            stop_process(proc)
+            if worker.is_alive():
+                origin.shutdown()
+                worker.join(3)
+            for path in (tor, control):
+                if safe_file(path):
+                    path.unlink()
+    pieces.scan(reset=True)
+
+
+def adaptive(pieces, metadata, exe, limit, opener, deadline, stall):
+    policy = Choice()
+    end = time.monotonic()+deadline
+    pieces.scan(reset=True)
+    pieces.space()
+    if pieces.verified == pieces.size:
+        return "cache"
+    if pieces.verified:
+        progress("继续", pieces, 0)
+    http_ok = True
+    try:
+        speed = pieces.https(opener, sample=True)
+        progress("R2", pieces, speed)
+        policy.sample("r2", speed, time.monotonic())
+    except (OSError, Refused, http.client.HTTPException):
+        http_ok = False
+    if pieces.verified == pieces.size:
+        return "r2"
+    # The R2 measurement itself is useful data. Never run two writers, and
+    # read back peer pieces after stopping the process before changing paths.
+    attempts = 0
+    while pieces.verified < pieces.size:
+        pieces.space()
+        if time.monotonic() >= end:
+            raise Paused("deadline reached")
+        before = pieces.verified
+        if attempts < 3:
+            attempts += 1
+            peer_window(pieces, metadata, exe, limit, opener, end, stall, policy)
+            if pieces.verified == pieces.size:
+                return "torrent"
+            if pieces.verified == before and not http_ok:
+                if pieces.verified:
+                    raise Paused("neither route available")
+                raise Refused("neither route available")
+        policy.begin(time.monotonic())
+        while pieces.verified < pieces.size:
+            pieces.space()
+            if time.monotonic() >= end:
+                raise Paused("deadline reached")
+            try:
+                speed = pieces.https(opener)
+                http_ok = True
+                progress("R2", pieces, speed)
+                if policy.sample("r2", speed, time.monotonic()) and attempts < 3:
+                    break
+            except (Refused, OSError, http.client.HTTPException):
+                http_ok = False
+                if attempts >= 3 or pieces.verified == before:
+                    if pieces.verified:
+                        raise Paused("preserve verified pieces for retry")
+                    raise Refused("both paths unavailable")
+                break
+    return "r2"
+
+
+def transfer(release, metadata, target, limit, *, exe="/usr/bin/aria2c", opener=open_https, deadline=3600, stall=30):
+    require(sys.platform=="linux" and os.geteuid()!=0, "peer transfer requires ordinary Linux user")
     release_origin(release)
     require(metadata.native_trackers==[NATIVE_TRACKER], "invalid native tracker authority")
     target=Path(target)
@@ -497,68 +682,53 @@ def transfer(release, metadata, target, limit, *, exe="/usr/bin/aria2c", opener=
     folder=target.with_name(target.name+"."+metadata.infohash+".bt")
     private_dir(folder)
     payload=folder/release.name
-    tor=folder/"native.torrent"
     control=folder/(release.name+".aria2")
-    require(set(folder.iterdir())<={payload,tor,control},"unexpected hybrid cache")
-    for p in (payload,tor,control):
-        safe_file(p)
-    allocated=payload.stat().st_blocks*512 if payload.exists() else 0
-    require(shutil.disk_usage(folder).free + allocated >= release.size+RESERVE,"not enough private torrent space")
-    seed_prefix(target,payload,metadata,release)
-    proc=worker=None
-    preserve=False
-    with Gateway(("127.0.0.1",0),WebSeed) as origin:
-        origin.release=release
-        origin.opener=opener
-        nonce="/"+secrets.token_hex(16)+"/"
-        origin.path=nonce+release.name
-        origin.tracker_path=nonce+"announce"
-        origin.tracker=metadata.native_trackers[0]
-        origin.infohash=metadata.infohash
-        origin.slots=threading.BoundedSemaphore(4)
-        origin.tracker_slots=threading.BoundedSemaphore(2)
-        local_announce=f"http://127.0.0.1:{origin.server_port}{origin.tracker_path}".encode("ascii")
-        native={b"info":metadata.info,b"announce":local_announce,
-                b"announce-list":[[local_announce]],
-                b"url-list":[f"http://127.0.0.1:{origin.server_port}{origin.path}".encode("ascii")]}
-        tor.write_bytes(bencode(native))
-        try:
-            proc=subprocess.Popen(aria_args(exe,tor,folder,limit,stall=stall),stdin=subprocess.DEVNULL,
-                                  start_new_session=True,preexec_fn=child_guard())
-            worker=threading.Thread(target=origin.serve_forever,daemon=True)
-            worker.start()
-            try:
-                rc=proc.wait(timeout=deadline)
-            except subprocess.TimeoutExpired:
-                rc=1
-            finally:
-                stop_process(proc)
-            if complete(payload,release):
-                with payload.open("rb") as stream:
-                    os.fsync(stream.fileno())
-                os.replace(payload,target)
-                fd=os.open(target.parent,os.O_RDONLY|os.O_DIRECTORY)
-                try:
-                    os.fsync(fd)
-                finally:
-                    os.close(fd)
-                return "torrent"
-            salvage_prefix(payload,target,metadata,release)
-            raise Refused("torrent did not finish with the release SHA256")
-        except Cancelled:
-            preserve=True
-            raise
-        finally:
-            if proc is not None:
-                stop_process(proc)
-            if worker is not None:
-                origin.shutdown()
-                worker.join(3)
-            if not preserve:
-                for p in (payload,tor,control):
-                    if safe_file(p):
-                        p.unlink()
-                folder.rmdir()
+    require(set(folder.iterdir())<={payload,folder/"native.torrent",control},"unexpected hybrid cache")
+    if not safe_file(payload):
+        if safe_file(target) and target.stat().st_size<=release.size:
+            os.replace(target,payload)
+        else:
+            with payload.open("xb"):
+                pass
+    if safe_file(target):
+        # Migrate old dual caches without replacing the better signed blocks.
+        cache=Pieces(payload, release, metadata)
+        cache.scan()
+        with target.open("rb") as source, payload.open("r+b") as out:
+            for i in range(cache.count):
+                data=source.read(cache.length(i))
+                if not data:
+                    break
+                if i not in cache.good and cache.matches(i,data):
+                    if shutil.disk_usage(folder).free < RESERVE + len(data):
+                        raise Paused("dual-cache migration would consume the reserve")
+                    out.seek(i*cache.step)
+                    out.write(data)
+            out.flush()
+            os.fsync(out.fileno())
+        target.unlink()
+    state = Pieces(payload, release, metadata)
+    route = adaptive(state, metadata, exe, limit, opener, deadline, stall)
+    if not complete(payload,release):
+        # A signed piece set that contradicts the release SHA must not loop
+        # indefinitely or occupy another full image during HTTPS recovery.
+        if safe_file(payload):
+            payload.unlink()
+        raise Refused("torrent did not finish with the release SHA256")
+    with payload.open("rb") as stream:
+        os.fsync(stream.fileno())
+    os.replace(payload,target)
+    fd=os.open(target.parent,os.O_RDONLY|os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    for path in (folder/"native.torrent",control):
+        if safe_file(path):
+            path.unlink()
+    folder.rmdir()
+    return route
+
 
 
 def main(args):
@@ -572,7 +742,9 @@ def main(args):
     descriptor=verify_json(fetch(release.torrent_url+".json",64*1024),Path(key),descriptor=True)
     raw=fetch(release.torrent_url,MAX_META)
     meta=validate_metainfo(raw,descriptor,release)
-    transfer(release,meta,Path(target),int(cap))
+    route = transfer(release,meta,Path(target),int(cap))
+    require(from_manifest(verify_json(Path(manifest).read_bytes(),Path(key)))==release, "manifest changed")
+    print(route)
 
 
 if __name__=="__main__":
@@ -584,6 +756,9 @@ if __name__=="__main__":
         main(sys.argv[1:])
     except Cancelled:
         sys.exit(130)
+    except Paused:
+        print("智能下载暂停。请检查网络和可用空间，重试会重新核验已保存分片。",file=sys.stderr)
+        sys.exit(75)
     except (Refused,OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError) as exc:
         # No remote data, credentials, addresses or traceback in UI logs.
         print("混合下载不可用，保留安全的续传进度。",file=sys.stderr)
